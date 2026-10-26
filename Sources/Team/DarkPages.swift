@@ -37,6 +37,42 @@ enum DarkPages {
     static let staffRange: ClosedRange<Double> = 0.2...1
     /// Whether the staves are shaded at all.
     static let staffOnKey = "score.darkStaffShade"
+    /// 색 강조: the colour the chords, the words and the staves are drawn
+    /// in on the dark page — white, or a highlighter's colour.
+    static let chordTintKey = "score.darkTint.chord"
+    static let lyricTintKey = "score.darkTint.lyric"
+    static let staffTintKey = "score.darkTint.staff"
+}
+
+/// A highlighter's colours, as Preview offers them, for the dark page:
+/// each of the chords, the words and the staves can take one, so what a
+/// player reads first stands out from the rest.
+enum DarkTint: String, CaseIterable, Identifiable {
+    case white, yellow, green, blue, pink, purple
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .white: return "흰색"
+        case .yellow: return "노랑"
+        case .green: return "연두"
+        case .blue: return "하늘"
+        case .pink: return "분홍"
+        case .purple: return "보라"
+        }
+    }
+
+    /// Light enough to read on black, each clearly its own.
+    var color: Color {
+        switch self {
+        case .white: return .white
+        case .yellow: return Color(red: 1.0, green: 0.86, blue: 0.25)
+        case .green: return Color(red: 0.62, green: 0.93, blue: 0.40)
+        case .blue: return Color(red: 0.45, green: 0.80, blue: 1.0)
+        case .pink: return Color(red: 1.0, green: 0.55, blue: 0.75)
+        case .purple: return Color(red: 0.78, green: 0.62, blue: 1.0)
+        }
+    }
 }
 
 /// The dark page and its staves, made once per page image.
@@ -52,6 +88,7 @@ final class DarkPageRenderer: @unchecked Sendable {
     }
 
     private let cache = NSCache<UIImage, Box>()
+    private let lyricCache = NSCache<UIImage, UIImage>()
     private let context = CIContext(options: [.cacheIntermediates: false])
     private final class Box { let result: Result; init(_ r: Result) { result = r } }
 
@@ -95,6 +132,35 @@ final class DarkPageRenderer: @unchecked Sendable {
         return result
     }
 
+    /// The words' ink: black where a lyric syllable is printed, clear
+    /// elsewhere, the page's size — to colour the words on the dark page.
+    /// Found with the chord reader's word finder, which takes a second or
+    /// two a page, so made only when a word colour is chosen and kept.
+    /// Nil on a page with no staff, where it cannot tell words apart.
+    func lyricMask(_ page: UIImage) async -> UIImage? {
+        if let done = lyricCache.object(forKey: page) { return done }
+        let made = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let cg = page.cgImage, let gray = ScoreRecognition.grayscale(cg) else { return nil }
+            let staves = ScoreRecognition.staves(in: cg).map(\.staff)
+            guard !staves.isEmpty else { return nil }
+            let words = ScoreChart.lyricWords(in: cg, staves: staves)
+            guard !words.isEmpty else { return nil }
+            let width = cg.width, height = cg.height
+            var mask = [UInt8](repeating: 0, count: width * height)
+            for word in words {
+                // A pixel or two round the box, for the soft edge of a glyph.
+                let x0 = max(0, Int(word.box.minX * CGFloat(width)) - 2), x1 = min(width - 1, Int(word.box.maxX * CGFloat(width)) + 2)
+                let y0 = max(0, Int(word.box.minY * CGFloat(height)) - 2), y1 = min(height - 1, Int(word.box.maxY * CGFloat(height)) + 2)
+                guard x1 >= x0, y1 >= y0 else { continue }
+                for y in y0...y1 { for x in x0...x1 where gray[y * width + x] < 200 { mask[y * width + x] = 255 } }
+            }
+            return Self.shadeImage(mask, width: width, height: height)
+                .map { UIImage(cgImage: $0, scale: page.scale, orientation: page.imageOrientation) }
+        }.value
+        if let made, let cg = made.cgImage { lyricCache.setObject(made, forKey: page, cost: cg.width * cg.height * 2) }
+        return made
+    }
+
     /// Black, its alpha the mask: grey and alpha, two bytes a pixel.
     private static func shadeImage(_ mask: [UInt8], width: Int, height: Int) -> CGImage? {
         var bytes = [UInt8](repeating: 0, count: width * height * 2)
@@ -116,7 +182,10 @@ struct DarkPageImage: View {
 
     @AppStorage(DarkPages.staffKey) private var staffLevel = 0.45
     @AppStorage(DarkPages.staffOnKey) private var shading = true
+    @AppStorage(DarkPages.lyricTintKey) private var lyricTint = DarkTint.white.rawValue
+    @AppStorage(DarkPages.staffTintKey) private var staffTint = DarkTint.white.rawValue
     @State private var made: DarkPageRenderer.Result?
+    @State private var lyrics: UIImage?
 
     var body: some View {
         Group {
@@ -125,8 +194,18 @@ struct DarkPageImage: View {
             } else if let made = made ?? DarkPageRenderer.shared.cached(image) {
                 Image(uiImage: made.image).resizable().aspectRatio(contentMode: .fit)
                     .overlay {
+                        // 색 강조: the colour laid on the ink the mask marks —
+                        // the staves', the words' — then the staves shaded as
+                        // dark as the knob says, over whatever colour they took.
+                        if let tint = DarkTint(rawValue: staffTint), tint != .white, let shade = made.shade {
+                            tint.color.mask { Image(uiImage: shade).resizable().aspectRatio(contentMode: .fit) }
+                                .allowsHitTesting(false)
+                        }
+                        if let tint = DarkTint(rawValue: lyricTint), tint != .white, let lyrics {
+                            tint.color.mask { Image(uiImage: lyrics).resizable().aspectRatio(contentMode: .fit) }
+                                .allowsHitTesting(false)
+                        }
                         if shading, staffLevel < 0.99, let shade = made.shade {
-                            // As dark as the knob says.
                             Image(uiImage: shade).resizable().aspectRatio(contentMode: .fit)
                                 .opacity(1 - staffLevel)
                                 .allowsHitTesting(false)
@@ -140,6 +219,11 @@ struct DarkPageImage: View {
         .task(id: dark ? ObjectIdentifier(image) : nil) {
             guard dark else { return }
             made = await DarkPageRenderer.shared.render(image)
+        }
+        // The words' ink, found only once a word colour is chosen.
+        .task(id: dark && lyricTint != DarkTint.white.rawValue ? ObjectIdentifier(image) : nil) {
+            guard dark, lyricTint != DarkTint.white.rawValue else { return }
+            lyrics = await DarkPageRenderer.shared.lyricMask(image)
         }
     }
 }
@@ -183,9 +267,21 @@ struct DarkPagesPanel: View {
     var onLight: (() -> Void)?
     @AppStorage(DarkPages.staffKey) private var staffLevel = 0.45
     @AppStorage(DarkPages.staffOnKey) private var shading = true
+    @AppStorage(DarkPages.chordTintKey) private var chordTint = DarkTint.white.rawValue
+    @AppStorage(DarkPages.lyricTintKey) private var lyricTint = DarkTint.white.rawValue
+    @AppStorage(DarkPages.staffTintKey) private var staffTint = DarkTint.white.rawValue
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            // 색 강조: a highlighter's colour for the chords, the words,
+            // the staves — what a player reads first, in its own colour.
+            Text("색 강조").font(.headline)
+            tintRow("코드", $chordTint)
+            tintRow("가사", $lyricTint)
+            tintRow("오선·음표", $staffTint)
+            Text("가사 색은 오선이 있는 악보에서, 코드 색은 읽은 코드에 듭니다.")
+                .font(.caption).foregroundStyle(.secondary)
+            Divider()
             Toggle(isOn: $shading) {
                 Text("오선·음표 흐리게 (베타)").font(.headline)
             }
@@ -206,6 +302,25 @@ struct DarkPagesPanel: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    /// One row: what it colours, and a swatch for each colour, the chosen
+    /// one ringed.
+    private func tintRow(_ title: String, _ chosen: Binding<String>) -> some View {
+        HStack(spacing: 8) {
+            Text(title).font(.subheadline).frame(width: 68, alignment: .leading)
+            ForEach(DarkTint.allCases) { tint in
+                Button { chosen.wrappedValue = tint.rawValue } label: {
+                    Circle().fill(tint.color)
+                        .frame(width: 24, height: 24)
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: chosen.wrappedValue == tint.rawValue ? 3 : 0))
+                        .overlay(Circle().strokeBorder(Color.black.opacity(0.35), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(title) \(tint.name)")
+                .accessibilityAddTraits(chosen.wrappedValue == tint.rawValue ? .isSelected : [])
             }
         }
     }

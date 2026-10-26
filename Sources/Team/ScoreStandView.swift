@@ -1531,6 +1531,7 @@ private struct ScorePageView: View {
     @State private var dragging: (id: UUID, by: CGSize)?
 
     @AppStorage(DarkPages.key) private var darkPages = false
+    @AppStorage(DarkPages.chordTintKey) private var chordTint = DarkTint.white.rawValue
 
     private var dark: Bool { darkPages && !original }
 
@@ -1646,7 +1647,8 @@ private struct ScorePageView: View {
         let moving = dragging?.id == label.id ? dragging!.by : .zero
         return Text(label.text)
             .font(.system(size: label.fontSize, weight: .bold))
-            .foregroundStyle(dark ? Color.white : Color.black)
+            // On the dark page, in the colour chosen for chords (색 강조).
+            .foregroundStyle(dark ? (DarkTint(rawValue: chordTint) ?? .white).color : Color.black)
             .lineLimit(1)
             .fixedSize()
             .padding(.leading, label.textOrigin.x - label.patch.minX)
