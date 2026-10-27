@@ -85,6 +85,10 @@ final class DarkPageRenderer: @unchecked Sendable {
         /// elsewhere, the page's size: laid over the page at the knob's
         /// strength. Nil on a page with no staff.
         let shade: UIImage?
+        /// Black where the printed chords are — the ink in the strip above
+        /// each staff that is not the staff's own — to colour them (색 강조)
+        /// before the chords have been read. Nil on a page with no staff.
+        let chords: UIImage?
     }
 
     private let cache = NSCache<UIImage, Box>()
@@ -118,13 +122,42 @@ final class DarkPageRenderer: @unchecked Sendable {
             hue.setValue(Float.pi, forKey: kCIInputAngleKey)
             guard let output = hue.outputImage,
                   let dark = context.createCGImage(output, from: input.extent) else { return nil }
-            let found = ScoreRecognition.staves(in: cg).map(\.staff)
-            let shade = found.isEmpty ? nil : gray.flatMap {
-                Self.shadeImage(StaffShade.mask(gray: $0, width: cg.width, height: cg.height, staves: found),
-                                width: cg.width, height: cg.height)
+            let staves = ScoreRecognition.staves(in: cg)
+            let found = staves.map(\.staff)
+            var shade: CGImage?, chords: CGImage?
+            if !found.isEmpty, let gray {
+                let staffMask = StaffShade.mask(gray: gray, width: cg.width, height: cg.height, staves: found)
+                shade = Self.shadeImage(staffMask, width: cg.width, height: cg.height)
+                // The chords: ink in the strip above each staff that the
+                // staff's own ink does not reach.
+                // Not the measure number over the clef, and not a volta's
+                // bracket — a stroke longer than two staff spacings.
+                var chordMask = [UInt8](repeating: 0, count: cg.width * cg.height)
+                for (band, staff) in staves {
+                    let y0 = max(0, Int(band.minY * CGFloat(cg.height))), y1 = min(cg.height - 1, Int(band.maxY * CGFloat(cg.height)))
+                    guard y1 >= y0 else { continue }
+                    let spacing = staff.height * CGFloat(cg.height) / 4
+                    let gapX = spacing * 2
+                    let left = ScoreRecognition.staffStart(staff, in: cg).map { Int($0 * CGFloat(cg.width) + gapX) } ?? 0
+                    let longRun = Int(spacing * 2)
+                    for y in y0...y1 {
+                        var x = left
+                        while x < cg.width {
+                            guard gray[y * cg.width + x] < 200 else { x += 1; continue }
+                            var end = x
+                            while end < cg.width, gray[y * cg.width + end] < 200 { end += 1 }
+                            if end - x < longRun {
+                                for i in x..<end where staffMask[y * cg.width + i] == 0 { chordMask[y * cg.width + i] = 255 }
+                            }
+                            x = end
+                        }
+                    }
+                }
+                chords = Self.shadeImage(chordMask, width: cg.width, height: cg.height)
             }
+            let wrap = { (image: CGImage?) in image.map { UIImage(cgImage: $0, scale: page.scale, orientation: page.imageOrientation) } }
             return Result(image: UIImage(cgImage: dark, scale: page.scale, orientation: page.imageOrientation),
-                          shade: shade.map { UIImage(cgImage: $0, scale: page.scale, orientation: page.imageOrientation) })
+                          shade: wrap(shade), chords: wrap(chords))
         }.value
         if let result, let cg = result.image.cgImage {
             cache.setObject(Box(result), forKey: page, cost: cg.width * cg.height * 6)
@@ -184,6 +217,7 @@ struct DarkPageImage: View {
     @AppStorage(DarkPages.staffOnKey) private var shading = true
     @AppStorage(DarkPages.lyricTintKey) private var lyricTint = DarkTint.white.rawValue
     @AppStorage(DarkPages.staffTintKey) private var staffTint = DarkTint.white.rawValue
+    @AppStorage(DarkPages.chordTintKey) private var chordTint = DarkTint.white.rawValue
     @State private var made: DarkPageRenderer.Result?
     @State private var lyrics: UIImage?
 
@@ -199,6 +233,10 @@ struct DarkPageImage: View {
                         // dark as the knob says, over whatever colour they took.
                         if let tint = DarkTint(rawValue: staffTint), tint != .white, let shade = made.shade {
                             tint.color.mask { Image(uiImage: shade).resizable().aspectRatio(contentMode: .fit) }
+                                .allowsHitTesting(false)
+                        }
+                        if let tint = DarkTint(rawValue: chordTint), tint != .white, let chords = made.chords {
+                            tint.color.mask { Image(uiImage: chords).resizable().aspectRatio(contentMode: .fit) }
                                 .allowsHitTesting(false)
                         }
                         if let tint = DarkTint(rawValue: lyricTint), tint != .white, let lyrics {
@@ -279,7 +317,7 @@ struct DarkPagesPanel: View {
             tintRow("코드", $chordTint)
             tintRow("가사", $lyricTint)
             tintRow("오선·음표", $staffTint)
-            Text("가사 색은 오선이 있는 악보에서, 코드 색은 읽은 코드에 듭니다.")
+            Text("오선이 있는 악보에서 듭니다.")
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
             Toggle(isOn: $shading) {
