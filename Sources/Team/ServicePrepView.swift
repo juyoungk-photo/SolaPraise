@@ -120,8 +120,7 @@ struct ServicePrepView: View {
     @State private var rowError: [String: String] = [:]
     /// Done once per appearance of the list, not on every layout pass.
     @State private var didLandOnUpcoming = false
-    /// Months whose weeks are hidden. Filled on first load with every month
-    /// but the one in hand — see monthHeader.
+    /// Months whose weeks are hidden, folded by hand — see monthHeader.
     @State private var foldedMonths: Set<Date> = []
     /// A chart the team already made, opened from a 콘티 row.
     @State private var openChart: SavedSong?
@@ -906,9 +905,6 @@ struct ServicePrepView: View {
                 // thing that was wrong before.
                 guard !didLandOnUpcoming, let next = team.upcoming else { return }
                 didLandOnUpcoming = true
-                let here = monthStart(next.date)
-                foldedMonths = Set(team.services.map { monthStart($0.date) })
-                    .subtracting([here])
                 proxy.scrollTo(Calendar.current.startOfDay(for: next.date),
                                anchor: .top)
             }
@@ -2149,10 +2145,11 @@ struct ServicePrepView: View {
 
     /// A month, and whether its weeks are showing.
     ///
-    /// A year of Sundays is a long scroll to answer three of them, so months
-    /// other than the one in hand arrive folded: the header says how many
-    /// are in there and opens them when tapped. The month holding the open
-    /// service is always showing, because that is the one you came for.
+    /// Every month arrives open — the next month's Sundays are the ones a
+    /// member answers for next, and folded they had to be found first. Each
+    /// service in it stays a closed row; only the one in hand is open. A
+    /// month can still be folded by its header, which then says how many
+    /// are in there. The month holding the open service never folds.
     private func monthHeader(for service: TeamService,
                              in list: [TeamService]) -> some View {
         let month = monthStart(service.date)
