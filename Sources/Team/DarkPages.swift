@@ -6,8 +6,12 @@
 //  notes, words and chords white on a dark stand, as the 코드표 already is.
 //
 //  The page image is inverted, then its hues turned half round, so a red
-//  mark stays red and a blue chord blue while black becomes white. On
-//  screen only: a PDF, a photo, a print stay as the page is.
+//  mark stays red and a blue chord blue while black becomes white — pixel
+//  by pixel on the sRGB values, not through Core Image, which inverts in
+//  linear light: there a scan's paper (253) came out dark grey (36) and
+//  the soft grey edge of every stroke (200) came out BRIGHTER than its
+//  core, so the words read hollow and the page grey. On screen only: a
+//  PDF, a photo, a print stay as the page is.
 //
 //  Made once per page, off the main thread, and kept. It was a filter on
 //  the whole page as drawn — image, chords, drawings — which the system
@@ -27,7 +31,6 @@
 //
 
 import SwiftUI
-import CoreImage
 
 enum DarkPages {
     static let key = "score.darkPages"
@@ -39,6 +42,10 @@ enum DarkPages {
     static let staffOnKey = "score.darkStaffShade"
     /// 색 강조: the colour the chords, the words and the staves are drawn
     /// in on the dark page — white, or a highlighter's colour.
+    /// 워터마크 지우기: a publisher's grey logo taken off the dark page
+    /// (WatermarkClean). Off unless asked: most charts have none, and on
+    /// a scan the rule can take grey it should not.
+    static let watermarkKey = "score.darkWatermark"
     static let chordTintKey = "score.darkTint.chord"
     static let lyricTintKey = "score.darkTint.lyric"
     static let staffTintKey = "score.darkTint.staff"
@@ -89,39 +96,38 @@ final class DarkPageRenderer: @unchecked Sendable {
         /// each staff that is not the staff's own — to colour them (색 강조)
         /// before the chords have been read. Nil on a page with no staff.
         let chords: UIImage?
+        /// Whether the watermark was taken off: a page made one way is not
+        /// shown when the other is asked for.
+        let watermarkCleaned: Bool
     }
 
     private let cache = NSCache<UIImage, Box>()
     private let lyricCache = NSCache<UIImage, UIImage>()
-    private let context = CIContext(options: [.cacheIntermediates: false])
     private final class Box { let result: Result; init(_ r: Result) { result = r } }
 
     /// A dark page is the page's size in colour, its shade a quarter of
     /// that: kept within a few charts' worth.
     private init() { cache.totalCostLimit = 300 * 1024 * 1024 }
 
-    func cached(_ page: UIImage) -> Result? { cache.object(forKey: page)?.result }
+    func cached(_ page: UIImage, watermark: Bool) -> Result? {
+        guard let result = cache.object(forKey: page)?.result, result.watermarkCleaned == watermark else { return nil }
+        return result
+    }
 
-    func render(_ page: UIImage) async -> Result? {
-        if let done = cached(page) { return done }
-        let result = await Task.detached(priority: .userInitiated) { [context] () -> Result? in
+    func render(_ page: UIImage, watermark: Bool) async -> Result? {
+        if let done = cached(page, watermark: watermark) { return done }
+        let result = await Task.detached(priority: .userInitiated) { () -> Result? in
             guard let cg = page.cgImage else { return nil }
-            // A publisher's grey logo across the page goes first: inverted
-            // it would be a slab over the words (WatermarkClean).
+            // A publisher's grey logo across the page goes first, when
+            // asked: inverted it would be a slab over the words
+            // (WatermarkClean).
             let gray = ScoreRecognition.grayscale(cg)
-            let source = gray.flatMap { g in
+            let source = !watermark ? cg : gray.flatMap { g in
                 WatermarkClean.mask(gray: g, width: cg.width, height: cg.height).flatMap { WatermarkClean.cleaned(cg, mask: $0, gray: g) }
             } ?? cg
             #if DEBUG
             #endif
-            let input = CIImage(cgImage: source)
-            guard let invert = CIFilter(name: "CIColorInvert"),
-                  let hue = CIFilter(name: "CIHueAdjust") else { return nil }
-            invert.setValue(input, forKey: kCIInputImageKey)
-            hue.setValue(invert.outputImage, forKey: kCIInputImageKey)
-            hue.setValue(Float.pi, forKey: kCIInputAngleKey)
-            guard let output = hue.outputImage,
-                  let dark = context.createCGImage(output, from: input.extent) else { return nil }
+            guard let dark = Self.inverted(source) else { return nil }
             let staves = ScoreRecognition.staves(in: cg)
             let found = staves.map(\.staff)
             var shade: CGImage?, chords: CGImage?
@@ -157,7 +163,7 @@ final class DarkPageRenderer: @unchecked Sendable {
             }
             let wrap = { (image: CGImage?) in image.map { UIImage(cgImage: $0, scale: page.scale, orientation: page.imageOrientation) } }
             return Result(image: UIImage(cgImage: dark, scale: page.scale, orientation: page.imageOrientation),
-                          shade: wrap(shade), chords: wrap(chords))
+                          shade: wrap(shade), chords: wrap(chords), watermarkCleaned: watermark)
         }.value
         if let result, let cg = result.image.cgImage {
             cache.setObject(Box(result), forKey: page, cost: cg.width * cg.height * 6)
@@ -194,13 +200,39 @@ final class DarkPageRenderer: @unchecked Sendable {
         return made
     }
 
-    /// Black, its alpha the mask: grey and alpha, two bytes a pixel.
+    /// The page light on black, its colours kept: each channel becomes
+    /// 255 − min − max + channel, which is an inversion followed by a half
+    /// turn of hue — black to white, white to black, a grey to its
+    /// opposite grey, a red mark still red. On the sRGB values as stored.
+    static func inverted(_ page: CGImage) -> CGImage? {
+        let width = page.width, height = page.height
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(data: &rgba, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.draw(page, in: CGRect(x: 0, y: 0, width: width, height: height))
+        rgba.withUnsafeMutableBufferPointer { px in
+            var i = 0
+            while i < px.count {
+                let r = Int(px[i]), g = Int(px[i + 1]), b = Int(px[i + 2])
+                let span = 255 - min(r, min(g, b)) - max(r, max(g, b))
+                px[i] = UInt8(clamping: span + r); px[i + 1] = UInt8(clamping: span + g); px[i + 2] = UInt8(clamping: span + b)
+                i += 4
+            }
+        }
+        return context.makeImage()
+    }
+
+    /// Black, its alpha the mask. RGBA, not grey-and-alpha: a two-byte
+    /// grey image laid over the page came out with every stroke under it
+    /// hollowed — the words grey inside with white rims — on a large scan,
+    /// where the system resampled the two-channel bitmap wrongly.
     private static func shadeImage(_ mask: [UInt8], width: Int, height: Int) -> CGImage? {
-        var bytes = [UInt8](repeating: 0, count: width * height * 2)
-        for i in 0..<(width * height) { bytes[i * 2 + 1] = mask[i] }
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        for i in 0..<(width * height) { bytes[i * 4 + 3] = mask[i] }
         guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 16, bytesPerRow: width * 2,
-                       space: CGColorSpaceCreateDeviceGray(),
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                       space: CGColorSpaceCreateDeviceRGB(),
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
@@ -218,6 +250,7 @@ struct DarkPageImage: View {
     @AppStorage(DarkPages.lyricTintKey) private var lyricTint = DarkTint.white.rawValue
     @AppStorage(DarkPages.staffTintKey) private var staffTint = DarkTint.white.rawValue
     @AppStorage(DarkPages.chordTintKey) private var chordTint = DarkTint.white.rawValue
+    @AppStorage(DarkPages.watermarkKey) private var watermark = false
     @State private var made: DarkPageRenderer.Result?
     @State private var lyrics: UIImage?
 
@@ -225,26 +258,29 @@ struct DarkPageImage: View {
         Group {
             if !dark {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
-            } else if let made = made ?? DarkPageRenderer.shared.cached(image) {
-                Image(uiImage: made.image).resizable().aspectRatio(contentMode: .fit)
+            } else if let made = (made?.watermarkCleaned == watermark ? made : nil) ?? DarkPageRenderer.shared.cached(image, watermark: watermark) {
+                // Drawn with the better filter: with an overlay on it, the
+                // page was composited offscreen and every stroke came out
+                // hollow — grey inside, white-rimmed — on a large scan.
+                Image(uiImage: made.image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                     .overlay {
                         // 색 강조: the colour laid on the ink the mask marks —
                         // the staves', the words' — then the staves shaded as
                         // dark as the knob says, over whatever colour they took.
                         if let tint = DarkTint(rawValue: staffTint), tint != .white, let shade = made.shade {
-                            tint.color.mask { Image(uiImage: shade).resizable().aspectRatio(contentMode: .fit) }
+                            tint.color.mask { Image(uiImage: shade).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
                                 .allowsHitTesting(false)
                         }
                         if let tint = DarkTint(rawValue: chordTint), tint != .white, let chords = made.chords {
-                            tint.color.mask { Image(uiImage: chords).resizable().aspectRatio(contentMode: .fit) }
+                            tint.color.mask { Image(uiImage: chords).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
                                 .allowsHitTesting(false)
                         }
                         if let tint = DarkTint(rawValue: lyricTint), tint != .white, let lyrics {
-                            tint.color.mask { Image(uiImage: lyrics).resizable().aspectRatio(contentMode: .fit) }
+                            tint.color.mask { Image(uiImage: lyrics).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
                                 .allowsHitTesting(false)
                         }
                         if shading, staffLevel < 0.99, let shade = made.shade {
-                            Image(uiImage: shade).resizable().aspectRatio(contentMode: .fit)
+                            Image(uiImage: shade).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                                 .opacity(1 - staffLevel)
                                 .allowsHitTesting(false)
                         }
@@ -254,9 +290,9 @@ struct DarkPageImage: View {
                     .colorInvert().hueRotation(.degrees(180))
             }
         }
-        .task(id: dark ? ObjectIdentifier(image) : nil) {
+        .task(id: dark ? "\(ObjectIdentifier(image).hashValue)-\(watermark)" : nil) {
             guard dark else { return }
-            made = await DarkPageRenderer.shared.render(image)
+            made = await DarkPageRenderer.shared.render(image, watermark: watermark)
         }
         // The words' ink, found only once a word colour is chosen.
         .task(id: dark && lyricTint != DarkTint.white.rawValue ? ObjectIdentifier(image) : nil) {
@@ -308,6 +344,7 @@ struct DarkPagesPanel: View {
     @AppStorage(DarkPages.chordTintKey) private var chordTint = DarkTint.white.rawValue
     @AppStorage(DarkPages.lyricTintKey) private var lyricTint = DarkTint.white.rawValue
     @AppStorage(DarkPages.staffTintKey) private var staffTint = DarkTint.white.rawValue
+    @AppStorage(DarkPages.watermarkKey) private var watermark = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -333,6 +370,14 @@ struct DarkPagesPanel: View {
             Text(shading
                  ? "오선과 음표를 흐리게 하면 코드와 가사가 더 잘 보입니다. 이상하게 보이는 악보면 끄세요."
                  : "악보를 그대로 어둡게 보여 줍니다.")
+                .font(.caption).foregroundStyle(.secondary)
+            Divider()
+            // Off unless asked: most charts have no logo, and on a scan the
+            // rule can take grey it should not.
+            Toggle(isOn: $watermark) {
+                Text("워터마크 지우기 (베타)").font(.headline)
+            }
+            Text("악보 뒤에 옅게 찍힌 출판사 로고를 지웁니다. 로고가 있는 악보에서만 켜세요.")
                 .font(.caption).foregroundStyle(.secondary)
             if let onLight {
                 Button(action: onLight) {

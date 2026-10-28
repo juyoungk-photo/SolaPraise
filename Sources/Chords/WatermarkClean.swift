@@ -92,6 +92,10 @@ enum WatermarkClean {
         let r = max(1, radius / step)
         let core = eroded(band, width: sw, height: sh, by: r)
         guard core.contains(1) else { return nil }
+        // A logo is a patch: its largest piece covers a real part of the
+        // page. Scan texture and the shading round glyphs survive the
+        // erosion in crumbs, and a page of crumbs is no watermark.
+        guard largestPiece(core, width: sw, height: sh) >= sw * sh / 400 else { return nil }
         // Grown back past its rim, within the grey, to take the soft edge
         // a scan or a JPEG leaves round the logo.
         let region = dilated(core, width: sw, height: sh, by: r + 2)
@@ -118,6 +122,27 @@ enum WatermarkClean {
             }
         }
         return found ? out : nil
+    }
+
+    /// The size in pixels of the largest connected piece of a mask.
+    static func largestPiece(_ m: [UInt8], width: Int, height: Int) -> Int {
+        var seen = [Bool](repeating: false, count: m.count)
+        var best = 0
+        var stack: [Int] = []
+        for start in 0..<m.count where m[start] != 0 && !seen[start] {
+            var size = 0
+            stack = [start]; seen[start] = true
+            while let p = stack.popLast() {
+                size += 1
+                let x = p % width, y = p / width
+                if x > 0, m[p - 1] != 0, !seen[p - 1] { seen[p - 1] = true; stack.append(p - 1) }
+                if x + 1 < width, m[p + 1] != 0, !seen[p + 1] { seen[p + 1] = true; stack.append(p + 1) }
+                if y > 0, m[p - width] != 0, !seen[p - width] { seen[p - width] = true; stack.append(p - width) }
+                if y + 1 < height, m[p + width] != 0, !seen[p + width] { seen[p + width] = true; stack.append(p + width) }
+            }
+            best = max(best, size)
+        }
+        return best
     }
 
     /// Where ink ends and grey begins: Otsu's split of the page's grey
