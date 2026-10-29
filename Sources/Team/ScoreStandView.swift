@@ -116,6 +116,19 @@ struct ScoreStandView: View {
     /// The song the pager was swiped to — as opposed to one turned to by
     /// the arrows or the leader, which the pager is brought to.
     @State private var swipedTo: Int?
+    /// 확대: how large the pages are laid out, 1 being the screen's width
+    /// (a phone) or the screen (an iPad), up to `maxZoom`. Two fingers
+    /// pinch it, as in Preview on a Mac; zoomed, the page pans both ways.
+    /// The pages are laid out again at the new size, not scaled as a
+    /// picture, so the words and chords stay sharp.
+    @State private var zoom: CGFloat = 1
+    static let maxZoom: CGFloat = 4
+    /// The pinch in progress: the pages scaled on screen as a picture
+    /// until it ends, then laid out at the new zoom.
+    @State private var pagePinch: (scale: CGFloat, anchor: UnitPoint)?
+    /// The scroll view under the pages, to keep what is under the fingers
+    /// where it is when the pages are laid out at a new zoom.
+    @State private var pagesScroll = ScrollHandle()
     private var showsChrome: Bool { !fullPage || editing }
     /// How far apart the 코드표's lyrics sit, apart from their size.
     @AppStorage("score.chartSpacing") private var chartSpacing: Double = 1.35
@@ -273,6 +286,26 @@ struct ScoreStandView: View {
     /// where it is as it comes on screen — mid-swipe, as the pager slides
     /// to it — and writing that every time redrew the stand under the
     /// pager's own animation, which then stopped between two songs.
+    /// The pages laid out at `target` zoom, the spot that was under the
+    /// fingers — `point`, in the pages' own coordinates before the change
+    /// — kept where it is on screen: the scroll's offset moves with it.
+    /// Set once the layout has caught up, a frame later.
+    private func setZoom(_ target: CGFloat, keeping point: CGPoint) {
+        let ratio = target / zoom
+        let offset = pagesScroll.scrollView?.contentOffset ?? .zero
+        pagePinch = nil
+        zoom = target
+        guard ratio != 1 else { return }
+        DispatchQueue.main.async {
+            guard let scroll = pagesScroll.scrollView else { return }
+            let wanted = CGPoint(x: offset.x + point.x * (ratio - 1), y: offset.y + point.y * (ratio - 1))
+            let maxX = max(0, scroll.contentSize.width - scroll.bounds.width + scroll.adjustedContentInset.right)
+            let maxY = max(0, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+            scroll.setContentOffset(CGPoint(x: min(max(wanted.x, -scroll.adjustedContentInset.left), maxX),
+                                            y: min(max(wanted.y, -scroll.adjustedContentInset.top), maxY)), animated: false)
+        }
+    }
+
     private func pagePosition(_ item: ScoreStandItem) -> Binding<Int?> {
         Binding(get: { pagePositions[item.id] }, set: { page in
             guard let page, page != (pagePositions[item.id] ?? 0) else { return }
@@ -951,7 +984,9 @@ struct ScoreStandView: View {
             // the screen had its last staff below the fold mid-song. A phone
             // keeps pages the width of the screen, to read them large.
             let fits = sizeClass == .regular
-            ScrollView {
+            GeometryReader { container in
+            let screen = container.size
+            ScrollView(zoom > 1 ? [.vertical, .horizontal] : .vertical) {
                 VStack(spacing: fits ? 0 : 12) {
                     // The 헌금송's prayer and call, read before the song. On
                     // a phone, above its first page. On an iPad, on the first
@@ -992,7 +1027,9 @@ struct ScoreStandView: View {
                             drawing: drawing,
                             onInk: { data in model.setMyInk(item, page: pageIndex, drawing: data) }) }
                         }
-                        .modifier(ScreenPage(on: fits))
+                        .modifier(ScreenPage(on: fits, zoom: zoom, screen: screen))
+                        // A phone's page is the screen's width, times the zoom.
+                        .frame(width: fits ? nil : max(0, screen.width - 24) * zoom)
                         .id(pageIndex)
                     }
                 }
@@ -1006,10 +1043,27 @@ struct ScoreStandView: View {
                 // chart taller than the screen could not be edited below
                 // the fold; with one-finger scrolling, a drag that missed a
                 // chord by a little moved the page instead.
-                .background(ScrollTouches(minimum: editing || drawing ? 2 : 1))
+                .background(ScrollTouches(minimum: editing || drawing ? 2 : 1, handle: pagesScroll))
+                // The pinch, live: the pages scaled as a picture about the
+                // fingers until it ends.
+                .scaleEffect(pagePinch?.scale ?? 1, anchor: pagePinch?.anchor ?? .center)
+                .simultaneousGesture(
+                    MagnifyGesture(minimumScaleDelta: 0.02)
+                        .onChanged { value in
+                            let target = min(max(zoom * value.magnification, 1), Self.maxZoom)
+                            pagePinch = (target / zoom, value.startAnchor)
+                        }
+                        .onEnded { value in
+                            let target = min(max(zoom * value.magnification, 1), Self.maxZoom)
+                            setZoom(target, keeping: value.startLocation)
+                        }
+                )
             }
             .scrollPosition(id: pagePosition(item), anchor: .top)
-            .scrollTargetBehavior(.viewAligned(limitBehavior: fits ? .always : .never))
+            // Page by page on an iPad, where a page is the screen; zoomed,
+            // a page is bigger than the screen and the scroll runs free.
+            .scrollTargetBehavior(PageTargets(aligned: fits ? .always : .never, free: zoom > 1))
+            }
             // Reading the chords takes seconds a page: said over the page,
             // where the eye is, not in a line at the top.
             .overlay {
@@ -1489,6 +1543,8 @@ struct ScoreStandView: View {
 /// ScrollView has no such setting; its UIScrollView does.
 private struct ScrollTouches: UIViewRepresentable {
     let minimum: Int
+    /// Where the scroll view found is kept, for whoever needs to move it.
+    var handle: ScrollHandle?
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
@@ -1502,8 +1558,29 @@ private struct ScrollTouches: UIViewRepresentable {
         DispatchQueue.main.async {
             var ancestor = view.superview
             while let current = ancestor, !(current is UIScrollView) { ancestor = current.superview }
-            (ancestor as? UIScrollView)?.panGestureRecognizer.minimumNumberOfTouches = minimum
+            let scroll = ancestor as? UIScrollView
+            scroll?.panGestureRecognizer.minimumNumberOfTouches = minimum
+            handle?.scrollView = scroll
         }
+    }
+}
+
+/// The UIKit scroll view behind a SwiftUI ScrollView, once found: SwiftUI
+/// has no way to set a scroll's offset in points, and the zoom needs one.
+final class ScrollHandle {
+    weak var scrollView: UIScrollView?
+}
+
+/// Pages aligned to the screen as an iPad shows them, or the scroll left
+/// to run free: a page zoomed past the screen cannot be read if every
+/// scroll snaps back to its top.
+private struct PageTargets: ScrollTargetBehavior {
+    let aligned: ViewAlignedScrollTargetBehavior.LimitBehavior
+    let free: Bool
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        guard !free else { return }
+        ViewAlignedScrollTargetBehavior(limitBehavior: aligned).updateTarget(&target, context: context)
     }
 }
 
@@ -3317,9 +3394,17 @@ private struct NearbyBadge: View {
 /// into what the scroll shows, centred, with a little room around it.
 private struct ScreenPage: ViewModifier {
     let on: Bool
+    /// Zoomed, the page is the screen times the zoom: the same layout,
+    /// larger, scrolled both ways.
+    var zoom: CGFloat = 1
+    var screen: CGSize = .zero
 
     func body(content: Content) -> some View {
-        if on {
+        if on, zoom > 1 {
+            content
+                .padding(8)
+                .frame(width: screen.width * zoom, height: screen.height * zoom)
+        } else if on {
             content
                 .padding(8)
                 .containerRelativeFrame([.horizontal, .vertical])
