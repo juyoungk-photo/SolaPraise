@@ -612,7 +612,8 @@ enum ScoreChart {
     }
 
     /// Lines of lyrics in an image, word by word.
-    private static func readWords(_ image: CGImage) -> [Word] {
+    /// One Vision pass over the image: every line of text it finds.
+    private static func recognisedLines(in image: CGImage) -> [VNRecognizedTextObservation] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
@@ -620,9 +621,92 @@ enum ScoreChart {
         request.minimumTextHeight = 0
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         do { try handler.perform([request]) } catch { return [] }
+        return request.results ?? []
+    }
 
+    /// The lines a player reads on a page, normalised, origin top-left,
+    /// for 가사 외 흐리게 (DarkPages), which spares these and shades the
+    /// rest: `kept`, the heading — every line above the first staff:
+    /// title, subtitle, writer, key — and the marks of the song's shape
+    /// wherever they stand — Intro, Verse, Chorus, Bridge, Outro, 간주,
+    /// 후렴, 1절, D.S., Coda — each the box of its line; and `lyricRows`,
+    /// each row of lyrics under a staff as one box, from its first
+    /// syllable found to its last, a syllable's width to spare each side.
+    struct ReadableLines {
+        var kept: [CGRect] = []
+        var lyricRows: [CGRect] = []
+        var isEmpty: Bool { kept.isEmpty && lyricRows.isEmpty }
+    }
+
+    /// One pass over the page, not the three reads and the vote of
+    /// `lyricWords`: that is for the words' spelling, and takes three
+    /// seconds a page; a line's place Vision gives in a third of one, and
+    /// a line read with a syllable wrong still has its box. A row is kept
+    /// whole: Vision boxes a hymn's spaced syllables one by one and misses
+    /// a third of them, and a syllable shaded among bright ones reads as
+    /// a smudge. Nothing on a page with no staff, where there is nothing
+    /// to shade.
+    static func readableLines(in image: CGImage, staves: [CGRect]) -> ReadableLines {
+        guard let first = staves.min(by: { $0.minY < $1.minY }) else { return ReadableLines() }
+        let ceiling = first.minY - first.height / 4
+        var lines = ReadableLines()
+        var lyricBoxes: [CGRect] = []
+        for observation in recognisedLines(in: image) {
+            guard let candidate = observation.topCandidates(1).first else { continue }
+            let box = flipped(observation.boundingBox)
+            let text = candidate.string
+            if box.maxY < ceiling || isStructureLabel(text) { lines.kept.append(box); continue }
+            // A lyric line stands clear below its staff and on no other:
+            // a run of notes read as letters lies across a staff, and is
+            // not one. Nor is a row of chords with a measure number — the
+            // chords are kept on their own, and the number is not a word.
+            let onAStaff = staves.contains { box.maxY > $0.minY && box.minY < $0.maxY }
+            let underStaff = staves.contains { box.minY > $0.maxY - $0.height * 0.1 && box.midY < $0.maxY + $0.height * 4.5 }
+            if underStaff, !onAStaff, isLyricLine(text), !isChordRow(text) { lyricBoxes.append(box) }
+        }
+        for row in verseLines(lyricBoxes.map { Word(text: "", box: $0) }) {
+            let top = row.map(\.box.minY).min()!, bottom = row.map(\.box.maxY).max()!
+            let spare = (bottom - top) * CGFloat(image.height) / CGFloat(image.width)
+            let left = max(0, row.map(\.box.minX).min()! - spare), right = min(1, row.map(\.box.maxX).max()! + spare)
+            lines.lyricRows.append(CGRect(x: left, y: top, width: right - left, height: bottom - top))
+        }
+        return lines
+    }
+
+    /// A row of chord names — 「D A A/C♯ Bm」, with or without a measure
+    /// number before it — rather than words: no Hangul, and most of its
+    /// tokens spelt as a chord, as Vision spells one: a root letter, then
+    /// nothing but what a chord holds — and its misreadings, 「DIA」 for
+    /// D/A, 「Ctm7」 and 「DIF$」 for C♯m7 and D/F♯, 「Bm?」 for Bm7.
+    static func isChordRow(_ text: String) -> Bool {
+        guard !text.unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }) else { return false }
+        let tokens = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !tokens.isEmpty else { return false }
+        let chordLike = tokens.filter { token in
+            guard token.count <= 8, let root = token.first, ("A"..."G").contains(root) else { return false }
+            return token.dropFirst().allSatisfy { $0.isNumber || "ABCDEFGabdgijmnosuSMU#♯b♭It$?/+-°ø()".contains($0) }
+        }.count
+        return chordLike * 2 >= tokens.count
+    }
+
+    /// A mark of the song's shape or its road map, not a line of lyrics:
+    /// whole words, so 「universe」 is not a verse — and short, so a lyric
+    /// line that happens to hold 「bridge」 is not a label.
+    static func isStructureLabel(_ text: String) -> Bool {
+        let letters = text.filter(\.isLetter)
+        guard !letters.isEmpty, letters.count <= 24 else { return false }
+        let tokens = text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "." }.map(String.init)
+        let marks: Set<String> = ["intro", "verse", "chorus", "pre", "bridge", "outro", "ending", "interlude",
+                                  "tag", "coda", "refrain", "vamp", "instrumental", "solo", "turnaround",
+                                  "d.s", "d.s.", "d.c", "d.c.", "fine", "간주", "후렴", "전주", "후주", "브릿지"]
+        return tokens.contains { token in
+            marks.contains(token) || (token.hasSuffix("절") && token.dropLast().allSatisfy(\.isNumber) && token.count > 1)
+        }
+    }
+
+    private static func readWords(_ image: CGImage) -> [Word] {
         var words: [Word] = []
-        for observation in request.results ?? [] {
+        for observation in recognisedLines(in: image) {
             guard let candidate = observation.topCandidates(1).first else { continue }
             let lineStart = words.count
             let text = candidate.string

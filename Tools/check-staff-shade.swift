@@ -15,7 +15,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/staff-shade \
-//          Sources/Chords/StaffShade.swift Tools/check-staff-shade.swift
+//          Sources/Chords/StaffShade.swift Sources/Chords/WatermarkClean.swift Tools/check-staff-shade.swift
 //      /tmp/staff-shade
 //
 
@@ -73,6 +73,38 @@ struct CheckStaffShade {
 
         expect(!StaffShade.mask(gray: gray, width: width, height: height, staves: []).contains(255),
                "no staff, nothing shaded")
+
+        // 가사 외 흐리게: with the lyric lines' boxes kept and the chord's
+        // ink spared, the staff, the note and the stem are shaded, and
+        // the words, the chord and the paper are not. A title above the
+        // first staff, kept by its box, stays too.
+        fill(100, 40, 500, 70)
+        func box(_ x0: Int, _ y0: Int, _ x1: Int, _ y1: Int) -> CGRect {
+            CGRect(x: CGFloat(x0) / CGFloat(width), y: CGFloat(y0) / CGFloat(height),
+                   width: CGFloat(x1 - x0) / CGFloat(width), height: CGFloat(y1 - y0) / CGFloat(height))
+        }
+        var chordInk = [UInt8](repeating: 0, count: width * height)
+        for y in 172..<186 { for x in 400..<460 { chordInk[y * width + x] = 255 } }
+        let all = StaffShade.allButWords(gray: gray, width: width, height: height,
+                                         keep: [box(100, 262, 1100, 280), box(100, 545, 1100, 560), box(100, 40, 500, 70)],
+                                         spare: chordInk)
+        expect(all.count == width * height, "a mask the page's size")
+        func dim(_ x: Int, _ y: Int) -> Bool { all[y * width + x] != 0 }
+        expect(dim(700, 220), "all but words: the staff's lines")
+        expect(dim(305, 252), "all but words: the note")
+        expect(dim(311, 182), "all but words: the stem")
+        expect(dim(700, 242), "all but words: the edge below a line")
+        expect(!dim(500, 270), "all but words: not the lyric line")
+        expect(!dim(500, 261), "all but words: not the rim above the lyric")
+        expect(!dim(500, 550), "all but words: not the second lyric")
+        expect(!dim(300, 55), "all but words: not the title")
+        expect(!dim(430, 180), "all but words: not the chord spared")
+        expect(!dim(700, 100), "all but words: not the paper")
+
+        let words = StaffShade.inkWithin(gray: gray, width: width, height: height, boxes: [box(100, 262, 1100, 280)])
+        expect(words[270 * width + 500] != 0, "the words' ink within the box")
+        expect(words[100 * width + 700] == 0, "and not the paper in it")
+        expect(words[220 * width + 700] == 0, "and not the staff outside it")
 
         if failures == 0 {
             print("all staff shade checks passed")

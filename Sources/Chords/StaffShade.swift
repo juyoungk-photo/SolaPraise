@@ -2,7 +2,16 @@
 //  StaffShade.swift
 //  SolaPraise
 //
-//  What 오선·음표 밝기 shades: each staff and the ink joined to it — note
+//  What 가사 외 흐리게 shades on a dark page: everything printed that is
+//  not a word a player reads — not the lyrics, not the heading, not a
+//  mark of the song's shape, not a chord — found by `allButWords` from
+//  the boxes Vision gives for those. It is the whole rule now: the staff
+//  with its notes, a volta, a dynamic, a page number, a publisher's line,
+//  all go grey together, and the words stand out. The staff mask below
+//  came first and still stands in for the first moment, before the words
+//  have been read, and tells the printed chords' ink from the staff's.
+//
+//  `mask`, the first rule: each staff and the ink joined to it — note
 //  heads, stems, beams, ties, a ledger note on its stem, a fifth line the
 //  finder missed, held to the rest by the bar lines and the clef — pixel
 //  by pixel, and nothing that stands apart from it. Words and chords are
@@ -88,5 +97,44 @@ enum StaffShade {
             }
         }
         return grown
+    }
+
+    /// 255 where the page's ink is anything but the words kept — `keep`,
+    /// the boxes of the lyrics, the heading and the labels, normalised,
+    /// origin top-left — and not where `spare` marks (the printed chords),
+    /// 0 elsewhere. Ink and the two pixels round it, for the soft edge a
+    /// scan leaves; a kept box and the two pixels round it stay clear
+    /// entire, so no rim of a word is shaded.
+    static func allButWords(gray: [UInt8], width: Int, height: Int, keep: [CGRect], spare: [UInt8]? = nil) -> [UInt8] {
+        guard width > 2, height > 2, gray.count >= width * height else { return [] }
+        var ink = [UInt8](repeating: 0, count: width * height)
+        for i in 0..<(width * height) where gray[i] < 200 { ink[i] = 1 }
+        var mask = WatermarkClean.dilated(ink, width: width, height: height, by: 2)
+        for i in 0..<(width * height) where mask[i] != 0 { mask[i] = 255 }
+        if let spare, spare.count >= width * height {
+            for i in 0..<(width * height) where spare[i] != 0 { mask[i] = 0 }
+        }
+        for box in keep {
+            let x0 = max(0, Int(box.minX * CGFloat(width)) - 2), x1 = min(width - 1, Int(box.maxX * CGFloat(width)) + 2)
+            let y0 = max(0, Int(box.minY * CGFloat(height)) - 2), y1 = min(height - 1, Int(box.maxY * CGFloat(height)) + 2)
+            guard x1 >= x0, y1 >= y0 else { continue }
+            for y in y0...y1 { for x in x0...x1 { mask[y * width + x] = 0 } }
+        }
+        return mask
+    }
+
+    /// 255 where the ink of the words in `boxes` is — each box and a pixel
+    /// or two round it, for the soft edge of a glyph — 0 elsewhere: the
+    /// lyrics' own ink, to colour them.
+    static func inkWithin(gray: [UInt8], width: Int, height: Int, boxes: [CGRect]) -> [UInt8] {
+        var mask = [UInt8](repeating: 0, count: width * height)
+        guard gray.count >= width * height else { return mask }
+        for box in boxes {
+            let x0 = max(0, Int(box.minX * CGFloat(width)) - 2), x1 = min(width - 1, Int(box.maxX * CGFloat(width)) + 2)
+            let y0 = max(0, Int(box.minY * CGFloat(height)) - 2), y1 = min(height - 1, Int(box.maxY * CGFloat(height)) + 2)
+            guard x1 >= x0, y1 >= y0 else { continue }
+            for y in y0...y1 { for x in x0...x1 where gray[y * width + x] < 200 { mask[y * width + x] = 255 } }
+        }
+        return mask
     }
 }

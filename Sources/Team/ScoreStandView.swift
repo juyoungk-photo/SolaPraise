@@ -127,6 +127,10 @@ struct ScoreStandView: View {
     /// 코드표: the page read as bars of chords and lyrics, instead of the
     /// page itself. Remembered on this device.
     @AppStorage("score.showsChart") private var showsChart = false
+    /// 어둡게 보기 with 가사 외 흐리게: the page's printed chords go grey
+    /// with the rest, so the chords are read and drawn clean over them.
+    @AppStorage(DarkPages.key) private var darkPages = false
+    @AppStorage(DarkPages.staffOnKey) private var darkShading = true
     @State private var chordAction: ChordAction?
     @State private var entry: ChordEntry?
     /// A 코드표 line being corrected.
@@ -1022,6 +1026,13 @@ struct ScoreStandView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: state.isReading || probing)
+            // 가사 외 흐리게 shades everything printed but the words: the
+            // chords are read, so they are drawn clean over the page — not
+            // in 연주 모드, where nothing is read unasked.
+            .task(id: "\(item.id)-\(darkPages && darkShading && !fullPage)") {
+                guard darkPages, darkShading, !fullPage else { return }
+                await model.readForDarkPage(item)
+            }
         } else if let failure = state?.failure {
             VStack(spacing: 12) {
                 Image(systemName: "exclamationmark.triangle")
@@ -2685,6 +2696,13 @@ final class ScoreStandModel: ObservableObject {
 
     /// 연주 모드 is on: nothing is read that was not asked for.
     var performing = false
+
+    /// The chords for a dark page with 가사 외 흐리게: the room's reading
+    /// if there is a room, else this device's — unless 연주 모드 is on.
+    func readForDarkPage(_ item: ScoreStandItem) async {
+        guard let state = states[item.id], state.isReady, !state.isRead, !state.isReading, !performing else { return }
+        if RehearsalLink.shared.peers.isEmpty { await ensureRead(item) } else { askRoom(item) }
+    }
 
     private func send(_ kind: RehearsalLink.Message.Kind, _ item: ScoreStandItem, xfdf: String? = nil,
                       digest: String? = nil, corrected: Date? = nil, root: Int? = nil, to: String? = nil) {

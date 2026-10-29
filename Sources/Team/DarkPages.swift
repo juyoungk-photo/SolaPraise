@@ -18,27 +18,33 @@
 //  renders offscreen on every frame, and the stand took seconds to open.
 //  The chords and drawings laid on the page are now drawn dark themselves.
 //
-//  오선·음표 밝기: what a player reads is the chords and the words. The
-//  staves — lines, notes, stems — are found on the page (the same finder
-//  the chord reader uses) and shaded to a grey the player chooses, so the
-//  words below them and the chords above stand out. A page with no staff,
-//  a lyric sheet, has nothing to shade.
+//  가사 외 흐리게: what a player reads is the words — the lyrics, the
+//  title, 「Chorus」 — and the chords. Those are found on the page (the
+//  chord reader's word finder, Vision) and everything else printed is
+//  shaded to a grey the player chooses: the staves, the notes, a volta, a
+//  page number. It was the other way about — the staves found and shaded,
+//  the rest left — and a dynamic, a bracket, a mark the finder did not
+//  know stayed bright among the words. A page with no staff, a lyric
+//  sheet, has nothing to shade.
 //
-//  The shade covers each staff and the ink joined to it, pixel by pixel,
-//  and never the words or chords beside it (StaffShade). Still a beta, so
-//  it has its own switch beside its knob: a chart it reads badly can be
-//  shown plain.
+//  Two steps, since finding the words is a Vision pass of its own: the
+//  dark page comes with the staves shaded (StaffShade.mask, at once), and
+//  the shade of all but the words takes its place when they are found. The
+//  printed chords are never shaded: read, the chords drawn over them
+//  cover them; before that, they are what the player has. Still a beta,
+//  so it has its own switch beside its knob: a chart whose words it
+//  misses can be shown plain.
 //
 
 import SwiftUI
 
 enum DarkPages {
     static let key = "score.darkPages"
-    /// How bright the staves stay in the dark: 1 as the words, down to a
-    /// faint grey.
+    /// How bright all but the words stays in the dark: 1 as the words,
+    /// down to a faint grey.
     static let staffKey = "score.darkStaffLevel"
     static let staffRange: ClosedRange<Double> = 0.2...1
-    /// Whether the staves are shaded at all.
+    /// Whether anything is shaded at all.
     static let staffOnKey = "score.darkStaffShade"
     /// 색 강조: the colour the chords, the words and the staves are drawn
     /// in on the dark page — white, or a highlighter's colour.
@@ -90,7 +96,8 @@ final class DarkPageRenderer: @unchecked Sendable {
         let image: UIImage
         /// Black where the staves and the notes joined to them are, clear
         /// elsewhere, the page's size: laid over the page at the knob's
-        /// strength. Nil on a page with no staff.
+        /// strength until the words are read (`Detail`). Nil on a page
+        /// with no staff.
         let shade: UIImage?
         /// Black where the printed chords are — the ink in the strip above
         /// each staff that is not the staff's own — to colour them (색 강조)
@@ -101,9 +108,20 @@ final class DarkPageRenderer: @unchecked Sendable {
         let watermarkCleaned: Bool
     }
 
+    /// What the words' reading gives, seconds after the page.
+    struct Detail {
+        /// Black where everything printed but the words and the chords is
+        /// — the shade of 가사 외 흐리게 — the page's size.
+        let shade: UIImage
+        /// Black where the lyrics' own ink is, to colour them. Nil when no
+        /// lyric was read.
+        let lyrics: UIImage?
+    }
+
     private let cache = NSCache<UIImage, Box>()
-    private let lyricCache = NSCache<UIImage, UIImage>()
+    private let detailCache = NSCache<UIImage, DetailBox>()
     private final class Box { let result: Result; init(_ r: Result) { result = r } }
+    private final class DetailBox { let detail: Detail; init(_ d: Detail) { detail = d } }
 
     /// A dark page is the page's size in colour, its shade a quarter of
     /// that: kept within a few charts' worth.
@@ -125,41 +143,13 @@ final class DarkPageRenderer: @unchecked Sendable {
             let source = !watermark ? cg : gray.flatMap { g in
                 WatermarkClean.mask(gray: g, width: cg.width, height: cg.height).flatMap { WatermarkClean.cleaned(cg, mask: $0, gray: g) }
             } ?? cg
-            #if DEBUG
-            #endif
             guard let dark = Self.inverted(source) else { return nil }
             let staves = ScoreRecognition.staves(in: cg)
-            let found = staves.map(\.staff)
             var shade: CGImage?, chords: CGImage?
-            if !found.isEmpty, let gray {
-                let staffMask = StaffShade.mask(gray: gray, width: cg.width, height: cg.height, staves: found)
-                shade = Self.shadeImage(staffMask, width: cg.width, height: cg.height)
-                // The chords: ink in the strip above each staff that the
-                // staff's own ink does not reach.
-                // Not the measure number over the clef, and not a volta's
-                // bracket — a stroke longer than two staff spacings.
-                var chordMask = [UInt8](repeating: 0, count: cg.width * cg.height)
-                for (band, staff) in staves {
-                    let y0 = max(0, Int(band.minY * CGFloat(cg.height))), y1 = min(cg.height - 1, Int(band.maxY * CGFloat(cg.height)))
-                    guard y1 >= y0 else { continue }
-                    let spacing = staff.height * CGFloat(cg.height) / 4
-                    let gapX = spacing * 2
-                    let left = ScoreRecognition.staffStart(staff, in: cg).map { Int($0 * CGFloat(cg.width) + gapX) } ?? 0
-                    let longRun = Int(spacing * 2)
-                    for y in y0...y1 {
-                        var x = left
-                        while x < cg.width {
-                            guard gray[y * cg.width + x] < 200 else { x += 1; continue }
-                            var end = x
-                            while end < cg.width, gray[y * cg.width + end] < 200 { end += 1 }
-                            if end - x < longRun {
-                                for i in x..<end where staffMask[y * cg.width + i] == 0 { chordMask[y * cg.width + i] = 255 }
-                            }
-                            x = end
-                        }
-                    }
-                }
-                chords = Self.shadeImage(chordMask, width: cg.width, height: cg.height)
+            if !staves.isEmpty, let gray {
+                let masks = Self.masks(gray: gray, cg: cg, staves: staves)
+                shade = Self.shadeImage(masks.staff, width: cg.width, height: cg.height)
+                chords = Self.shadeImage(masks.chords, width: cg.width, height: cg.height)
             }
             let wrap = { (image: CGImage?) in image.map { UIImage(cgImage: $0, scale: page.scale, orientation: page.imageOrientation) } }
             return Result(image: UIImage(cgImage: dark, scale: page.scale, orientation: page.imageOrientation),
@@ -171,32 +161,69 @@ final class DarkPageRenderer: @unchecked Sendable {
         return result
     }
 
-    /// The words' ink: black where a lyric syllable is printed, clear
-    /// elsewhere, the page's size — to colour the words on the dark page.
-    /// Found with the chord reader's word finder, which takes a second or
-    /// two a page, so made only when a word colour is chosen and kept.
-    /// Nil on a page with no staff, where it cannot tell words apart.
-    func lyricMask(_ page: UIImage) async -> UIImage? {
-        if let done = lyricCache.object(forKey: page) { return done }
-        let made = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-            guard let cg = page.cgImage, let gray = ScoreRecognition.grayscale(cg) else { return nil }
-            let staves = ScoreRecognition.staves(in: cg).map(\.staff)
-            guard !staves.isEmpty else { return nil }
-            let words = ScoreChart.lyricWords(in: cg, staves: staves)
-            guard !words.isEmpty else { return nil }
-            let width = cg.width, height = cg.height
-            var mask = [UInt8](repeating: 0, count: width * height)
-            for word in words {
-                // A pixel or two round the box, for the soft edge of a glyph.
-                let x0 = max(0, Int(word.box.minX * CGFloat(width)) - 2), x1 = min(width - 1, Int(word.box.maxX * CGFloat(width)) + 2)
-                let y0 = max(0, Int(word.box.minY * CGFloat(height)) - 2), y1 = min(height - 1, Int(word.box.maxY * CGFloat(height)) + 2)
-                guard x1 >= x0, y1 >= y0 else { continue }
-                for y in y0...y1 { for x in x0...x1 where gray[y * width + x] < 200 { mask[y * width + x] = 255 } }
+    /// The staff's ink and the printed chords' ink, each 255 where it is:
+    /// the chords are the ink in the strip above each staff that the
+    /// staff's own ink does not reach — not the measure number over the
+    /// clef, and not a volta's bracket, a stroke longer than two staff
+    /// spacings.
+    private static func masks(gray: [UInt8], cg: CGImage, staves: [(band: CGRect, staff: CGRect)]) -> (staff: [UInt8], chords: [UInt8]) {
+        let staffMask = StaffShade.mask(gray: gray, width: cg.width, height: cg.height, staves: staves.map(\.staff))
+        var chordMask = [UInt8](repeating: 0, count: cg.width * cg.height)
+        for (band, staff) in staves {
+            let y0 = max(0, Int(band.minY * CGFloat(cg.height))), y1 = min(cg.height - 1, Int(band.maxY * CGFloat(cg.height)))
+            guard y1 >= y0 else { continue }
+            let spacing = staff.height * CGFloat(cg.height) / 4
+            let gapX = spacing * 2
+            let left = ScoreRecognition.staffStart(staff, in: cg).map { Int($0 * CGFloat(cg.width) + gapX) } ?? 0
+            let longRun = Int(spacing * 2)
+            for y in y0...y1 {
+                var x = left
+                while x < cg.width {
+                    guard gray[y * cg.width + x] < 200 else { x += 1; continue }
+                    var end = x
+                    while end < cg.width, gray[y * cg.width + end] < 200 { end += 1 }
+                    if end - x < longRun {
+                        for i in x..<end where staffMask[y * cg.width + i] == 0 { chordMask[y * cg.width + i] = 255 }
+                    }
+                    x = end
+                }
             }
-            return Self.shadeImage(mask, width: width, height: height)
-                .map { UIImage(cgImage: $0, scale: page.scale, orientation: page.imageOrientation) }
+        }
+        return (staffMask, chordMask)
+    }
+
+    /// The shade of all but the words, and the words' own ink, once the
+    /// words are found: one Vision pass over the page for the lines a
+    /// player reads (ScoreChart.readableLines), a third of a second.
+    /// Made only when the shade or a word colour is asked for, and kept.
+    /// Nil on a page with no staff, or where no line at all was read —
+    /// there the staff shade stands.
+    func detail(for page: UIImage) async -> Detail? {
+        if let done = detailCache.object(forKey: page) { return done.detail }
+        let made = await Task.detached(priority: .userInitiated) { () -> Detail? in
+            guard let cg = page.cgImage, let gray = ScoreRecognition.grayscale(cg) else { return nil }
+            let staves = ScoreRecognition.staves(in: cg)
+            guard !staves.isEmpty else { return nil }
+            let found = staves.map(\.staff)
+            let lines = ScoreChart.readableLines(in: cg, staves: found)
+            guard !lines.isEmpty else { return nil }
+            let width = cg.width, height = cg.height
+            let masks = Self.masks(gray: gray, cg: cg, staves: staves)
+            // A lyric row is spared across the whole page: a syllable at
+            // either end that Vision missed stays bright with the rest. A
+            // row between two staves holds nothing else but the next
+            // staff's chords, where they share a height — kept anyway.
+            let rows = lines.lyricRows.map { CGRect(x: 0, y: $0.minY, width: 1, height: $0.height) }
+            let shade = StaffShade.allButWords(gray: gray, width: width, height: height, keep: lines.kept + rows, spare: masks.chords)
+            guard let shadeImage = Self.shadeImage(shade, width: width, height: height) else { return nil }
+            let wrap = { (image: CGImage?) in image.map { UIImage(cgImage: $0, scale: page.scale, orientation: page.imageOrientation) } }
+            // The lyrics' ink, for their colour: the rows as read, not
+            // across the page — there the clef's tail took the colour.
+            let lyrics = lines.lyricRows.isEmpty ? nil
+                : Self.shadeImage(StaffShade.inkWithin(gray: gray, width: width, height: height, boxes: lines.lyricRows), width: width, height: height)
+            return Detail(shade: wrap(shadeImage)!, lyrics: wrap(lyrics))
         }.value
-        if let made, let cg = made.cgImage { lyricCache.setObject(made, forKey: page, cost: cg.width * cg.height * 2) }
+        if let made, let cg = made.shade.cgImage { detailCache.setObject(DetailBox(made), forKey: page, cost: cg.width * cg.height * 8) }
         return made
     }
 
@@ -252,7 +279,7 @@ struct DarkPageImage: View {
     @AppStorage(DarkPages.chordTintKey) private var chordTint = DarkTint.white.rawValue
     @AppStorage(DarkPages.watermarkKey) private var watermark = false
     @State private var made: DarkPageRenderer.Result?
-    @State private var lyrics: UIImage?
+    @State private var detail: DarkPageRenderer.Detail?
 
     var body: some View {
         Group {
@@ -265,9 +292,12 @@ struct DarkPageImage: View {
                 Image(uiImage: made.image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                     .overlay {
                         // 색 강조: the colour laid on the ink the mask marks —
-                        // the staves', the words' — then the staves shaded as
-                        // dark as the knob says, over whatever colour they took.
-                        if let tint = DarkTint(rawValue: staffTint), tint != .white, let shade = made.shade {
+                        // the staves', the words' — then all but the words
+                        // shaded as dark as the knob says, over whatever
+                        // colour they took. The staves alone until the words
+                        // are read.
+                        let shade = detail?.shade ?? made.shade
+                        if let tint = DarkTint(rawValue: staffTint), tint != .white, let shade {
                             tint.color.mask { Image(uiImage: shade).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
                                 .allowsHitTesting(false)
                         }
@@ -275,11 +305,11 @@ struct DarkPageImage: View {
                             tint.color.mask { Image(uiImage: chords).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
                                 .allowsHitTesting(false)
                         }
-                        if let tint = DarkTint(rawValue: lyricTint), tint != .white, let lyrics {
+                        if let tint = DarkTint(rawValue: lyricTint), tint != .white, let lyrics = detail?.lyrics {
                             tint.color.mask { Image(uiImage: lyrics).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
                                 .allowsHitTesting(false)
                         }
-                        if shading, staffLevel < 0.99, let shade = made.shade {
+                        if shading, staffLevel < 0.99, let shade {
                             Image(uiImage: shade).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                                 .opacity(1 - staffLevel)
                                 .allowsHitTesting(false)
@@ -294,17 +324,17 @@ struct DarkPageImage: View {
             guard dark else { return }
             made = await DarkPageRenderer.shared.render(image, watermark: watermark)
         }
-        // The words' ink, found only once a word colour is chosen.
-        .task(id: dark && lyricTint != DarkTint.white.rawValue ? ObjectIdentifier(image) : nil) {
-            guard dark, lyricTint != DarkTint.white.rawValue else { return }
-            lyrics = await DarkPageRenderer.shared.lyricMask(image)
+        // The words, read only when the shade or a word colour asks for them.
+        .task(id: dark && (shading || lyricTint != DarkTint.white.rawValue) ? ObjectIdentifier(image) : nil) {
+            guard dark, shading || lyricTint != DarkTint.white.rawValue else { return }
+            detail = await DarkPageRenderer.shared.detail(for: image)
         }
     }
 }
 
 /// 🌙 on the stand's header: 악보 어둡게 보기, where it is seen. It was in
 /// 설정 and at the foot of the 저장·공유 menu, and could not be found.
-/// Off, a tap turns it on; on, a tap opens the 오선·음표 밝기 knob, with
+/// Off, a tap turns it on; on, a tap opens the 가사 외 흐리게 knob, with
 /// the way back to a light page beside it.
 struct DarkPagesButton: View {
     @AppStorage(DarkPages.key) private var on = false
@@ -322,7 +352,7 @@ struct DarkPagesButton: View {
                             in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(on ? "오선·음표 밝기, 악보 밝게 보기" : "악보 어둡게 보기 (베타)")
+        .accessibilityLabel(on ? "가사 외 흐리게, 악보 밝게 보기" : "악보 어둡게 보기 (베타)")
         // White on the button only: set on the button, it reached the
         // popover's text, which then vanished on a light popover.
         .popover(isPresented: $adjusting) {
@@ -335,8 +365,8 @@ struct DarkPagesButton: View {
     }
 }
 
-/// The knob: whether the staves are shaded, and how far, so the chords
-/// and words stand out. Seen on the page behind it as it moves.
+/// The knob: whether all but the words is shaded, and how far, so the
+/// chords and words stand out. Seen on the page behind it as it moves.
 struct DarkPagesPanel: View {
     var onLight: (() -> Void)?
     @AppStorage(DarkPages.staffKey) private var staffLevel = 0.45
@@ -358,7 +388,7 @@ struct DarkPagesPanel: View {
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
             Toggle(isOn: $shading) {
-                Text("오선·음표 흐리게 (베타)").font(.headline)
+                Text("가사 외 흐리게 (베타)").font(.headline)
             }
             HStack(spacing: 10) {
                 Image(systemName: "music.note").foregroundStyle(.secondary)
@@ -368,7 +398,7 @@ struct DarkPagesPanel: View {
             .disabled(!shading)
             .opacity(shading ? 1 : 0.4)
             Text(shading
-                 ? "오선과 음표를 흐리게 하면 코드와 가사가 더 잘 보입니다. 이상하게 보이는 악보면 끄세요."
+                 ? "가사·제목·구조 표시와 코드만 남기고 오선·음표 등 나머지를 흐리게 합니다. 가사를 찾기 전에는 오선·음표만 흐려집니다. 가사를 못 찾는 악보면 끄세요."
                  : "악보를 그대로 어둡게 보여 줍니다.")
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
