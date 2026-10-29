@@ -120,8 +120,9 @@ struct ServicePrepView: View {
     @State private var rowError: [String: String] = [:]
     /// Done once per appearance of the list, not on every layout pass.
     @State private var didLandOnUpcoming = false
-    /// Months whose weeks are hidden, folded by hand — see monthHeader.
-    @State private var foldedMonths: Set<Date> = []
+    /// Months folded or opened by hand, kept on this device — "2026-10:0"
+    /// folded, ":1" open, one a line — see monthHeader.
+    @AppStorage("team.monthFolds") private var monthFoldsRaw = ""
     /// A chart the team already made, opened from a 콘티 row.
     @State private var openChart: SavedSong?
     /// The song a picked audio file will be analysed as.
@@ -2145,20 +2146,25 @@ struct ServicePrepView: View {
 
     /// A month, and whether its weeks are showing.
     ///
-    /// Every month arrives open — the next month's Sundays are the ones a
-    /// member answers for next, and folded they had to be found first. Each
-    /// service in it stays a closed row; only the one in hand is open. A
-    /// month can still be folded by its header, which then says how many
-    /// are in there. The month holding the open service never folds.
+    /// This month and last arrive open, the rest folded; each service in
+    /// them stays a closed row, only the one in hand open. A month folded or
+    /// opened by its header stays that way the next time — the user: 폴드
+    /// 하면 다음에는 열지 말아줘. Folded, the header says how many are in
+    /// there. The month holding the open service never folds.
     private func monthHeader(for service: TeamService,
                              in list: [TeamService]) -> some View {
         let month = monthStart(service.date)
         let count = list.filter { monthStart($0.date) == month }.count
-        let folded = foldedMonths.contains(month)
+        // As shown: the month of the open service is open whatever was set.
+        let folded = isFolded(service)
         return Button {
             withAnimation(.snappy(duration: 0.22)) {
-                if folded { foldedMonths.remove(month) }
-                else { foldedMonths.insert(month) }
+                // Folding the open service's month closes the service too,
+                // or the tap would change nothing on the screen.
+                if !folded, let open = self.service, monthStart(open.date) == month {
+                    expansion = .none
+                }
+                setFolded(month, !folded)
             }
         } label: {
             HStack(spacing: 8) {
@@ -2191,11 +2197,42 @@ struct ServicePrepView: View {
             Calendar.current.dateComponents([.year, .month], from: date)) ?? date
     }
 
-    /// The month holding the open service never folds, whatever is in the set.
+    /// The month holding the open service never folds, whatever was set.
     private func isFolded(_ service: TeamService) -> Bool {
         let month = monthStart(service.date)
         if let open = self.service, monthStart(open.date) == month { return false }
-        return foldedMonths.contains(month)
+        return isFolded(month)
+    }
+
+    /// As set by hand, else open for this month and the one before.
+    private func isFolded(_ month: Date) -> Bool {
+        if let set = monthFolds[monthKey(month)] { return set }
+        let now = monthStart(.now)
+        let last = Calendar.current.date(byAdding: .month, value: -1, to: now) ?? now
+        return month != now && month != last
+    }
+
+    private func setFolded(_ month: Date, _ folded: Bool) {
+        var folds = monthFolds
+        folds[monthKey(month)] = folded
+        monthFoldsRaw = folds.sorted { $0.key < $1.key }
+            .map { "\($0.key):\($0.value ? 0 : 1)" }
+            .joined(separator: "\n")
+    }
+
+    private var monthFolds: [String: Bool] {
+        var folds: [String: Bool] = [:]
+        for line in monthFoldsRaw.split(separator: "\n") {
+            let parts = line.split(separator: ":")
+            guard parts.count == 2 else { continue }
+            folds[String(parts[0])] = parts[1] == "0"
+        }
+        return folds
+    }
+
+    private func monthKey(_ month: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month], from: month)
+        return String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
     }
 
     /// The gold rule beside a week still waiting on you.
