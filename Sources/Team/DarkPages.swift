@@ -139,11 +139,16 @@ final class DarkPageRenderer: @unchecked Sendable {
             // A publisher's grey logo across the page goes first, when
             // asked: inverted it would be a slab over the words
             // (WatermarkClean).
-            let gray = ScoreRecognition.grayscale(cg)
+            // A scanner's black frame along an edge would invert to a
+            // white line round the page: made paper for everything
+            // judged from the grey, and black on the dark page.
+            let raw = ScoreRecognition.grayscale(cg)
+            let frame = raw.map { ScanEdges.frame(gray: $0, width: cg.width, height: cg.height) } ?? .init()
+            let gray = raw.map { ScanEdges.erased($0, width: cg.width, height: cg.height, frame: frame) }
             let source = !watermark ? cg : gray.flatMap { g in
                 WatermarkClean.mask(gray: g, width: cg.width, height: cg.height).flatMap { WatermarkClean.cleaned(cg, mask: $0, gray: g) }
             } ?? cg
-            guard let dark = Self.inverted(source) else { return nil }
+            guard let dark = Self.inverted(source, blanking: frame) else { return nil }
             let staves = ScoreRecognition.staves(in: cg)
             var shade: CGImage?, chords: CGImage?
             if !staves.isEmpty, let gray {
@@ -201,7 +206,9 @@ final class DarkPageRenderer: @unchecked Sendable {
     func detail(for page: UIImage) async -> Detail? {
         if let done = detailCache.object(forKey: page) { return done.detail }
         let made = await Task.detached(priority: .userInitiated) { () -> Detail? in
-            guard let cg = page.cgImage, let gray = ScoreRecognition.grayscale(cg) else { return nil }
+            guard let cg = page.cgImage, let raw = ScoreRecognition.grayscale(cg) else { return nil }
+            let gray = ScanEdges.erased(raw, width: cg.width, height: cg.height,
+                                        frame: ScanEdges.frame(gray: raw, width: cg.width, height: cg.height))
             let staves = ScoreRecognition.staves(in: cg)
             guard !staves.isEmpty else { return nil }
             let found = staves.map(\.staff)
@@ -231,7 +238,8 @@ final class DarkPageRenderer: @unchecked Sendable {
     /// 255 − min − max + channel, which is an inversion followed by a half
     /// turn of hue — black to white, white to black, a grey to its
     /// opposite grey, a red mark still red. On the sRGB values as stored.
-    static func inverted(_ page: CGImage) -> CGImage? {
+    /// The pixels of `blanking`, a scanner's frame, come out black.
+    static func inverted(_ page: CGImage, blanking frame: ScanEdges.Frame = .init()) -> CGImage? {
         let width = page.width, height = page.height
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
         guard let context = CGContext(data: &rgba, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
@@ -245,6 +253,9 @@ final class DarkPageRenderer: @unchecked Sendable {
                 let span = 255 - min(r, min(g, b)) - max(r, max(g, b))
                 px[i] = UInt8(clamping: span + r); px[i + 1] = UInt8(clamping: span + g); px[i + 2] = UInt8(clamping: span + b)
                 i += 4
+            }
+            ScanEdges.forEachPixel(of: frame, width: width, height: height) { p in
+                px[p * 4] = 0; px[p * 4 + 1] = 0; px[p * 4 + 2] = 0
             }
         }
         return context.makeImage()
