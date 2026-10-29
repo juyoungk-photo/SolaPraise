@@ -2559,9 +2559,10 @@ struct ServicePrepView: View {
 
         return HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 7) {
-                // The whole head of the row opens it — the chips, the space
-                // between — not only the tile and the name; the answer on the
-                // right and the part menu keep their own taps.
+                // The whole head of the row opens it — the space between,
+                // and the chips of anyone who cannot assign — not only the
+                // tile and the name; the answer, the part menu and a
+                // leader's chips keep their own taps.
                 VStack(alignment: .leading, spacing: 7) {
                 HStack(alignment: .top, spacing: 10) {
                     // The tile and the service name are one target. The tile
@@ -2896,8 +2897,9 @@ struct ServicePrepView: View {
     }
 
     /// A chip a leader can act on, wrapped so it opens the assignment sheet
-    /// — on an open row only. On a closed one a tap on a chip opens the row,
-    /// like a tap anywhere else on it but the answer.
+    /// — in one tap, on a closed row as on an open one; the user: 파트나
+    /// 응답을 탭할 때는 unfold가 아니라 한번에. For anyone who cannot
+    /// assign, a chip is part of the row and a tap opens it.
     ///
     /// onTapGesture rather than a Button: these sit inside a row that is
     /// itself a Button, and nesting them swallowed the tap entirely — the
@@ -2910,7 +2912,7 @@ struct ServicePrepView: View {
                             @ViewBuilder _ content: () -> some View) -> some View {
         // Same rule as the answer control: a Sunday that has happened is a
         // record. Re-assigning it by mis-tap would rewrite who actually led.
-        if canAssign, !service.isPast, isOpen(service) {
+        if canAssign, !service.isPast {
             content()
                 .contentShape(Capsule())
                 .onTapGesture {
