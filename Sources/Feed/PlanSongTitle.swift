@@ -31,7 +31,27 @@ enum PlanSongTitle {
         let meta: [String]
     }
 
+    /// Remembered by title and channel: asked for every song on every
+    /// redraw of 예배 준비, scrolling included, and it runs a dozen patterns.
     static func split(_ raw: String, channel: String? = nil) -> Parts {
+        let key = "\(channel ?? "")\u{1F}\(raw)" as NSString
+        if let known = splitCache.object(forKey: key) { return known.parts }
+        let parts = splitting(raw, channel: channel)
+        splitCache.setObject(SplitBox(parts), forKey: key)
+        return parts
+    }
+
+    private final class SplitBox {
+        let parts: Parts
+        init(_ parts: Parts) { self.parts = parts }
+    }
+    private nonisolated(unsafe) static let splitCache: NSCache<NSString, SplitBox> = {
+        let cache = NSCache<NSString, SplitBox>()
+        cache.countLimit = 500
+        return cache
+    }()
+
+    private static func splitting(_ raw: String, channel: String?) -> Parts {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let hymn = SongSearchSuggestions.hymnNumber(in: trimmed)
         // A year, wherever it stands, is the recording's — and a part with

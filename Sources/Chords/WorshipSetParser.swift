@@ -56,6 +56,26 @@ enum WorshipSetParser {
     /// at the source rather than competing with it.
     static func sheetMusicLinks(_ description: String) -> [SheetMusicLink] {
         guard !description.isEmpty else { return [] }
+        // Remembered by the description: each song's 악보 button asks on
+        // every redraw of 예배 준비, scrolling included.
+        let key = description as NSString
+        if let known = linkCache.object(forKey: key) { return known.links }
+        let links = findingSheetMusicLinks(description)
+        linkCache.setObject(LinkBox(links), forKey: key)
+        return links
+    }
+
+    private final class LinkBox {
+        let links: [SheetMusicLink]
+        init(_ links: [SheetMusicLink]) { self.links = links }
+    }
+    private nonisolated(unsafe) static let linkCache: NSCache<NSString, LinkBox> = {
+        let cache = NSCache<NSString, LinkBox>()
+        cache.countLimit = 300
+        return cache
+    }()
+
+    private static func findingSheetMusicLinks(_ description: String) -> [SheetMusicLink] {
 
         // Domains known to publish worship sheet music.
         let knownHosts = ["anointingmusic.com", "markersworship.com",
@@ -71,9 +91,15 @@ enum WorshipSetParser {
             // out as the team's chart, because the bare-domain match below
             // took the domain out of the e-mail address.
             let lower = line.lowercased()
+            // Most of a description is lyrics and timestamps: a line with no
+            // address in it is passed over before any pattern is run. Run
+            // on every one, compiled each time, this was the bulk of drawing
+            // a service's 순서 — and so of the hitch as 예배 준비 began to
+            // scroll.
+            guard lower.contains("http") || [".com", ".kr", ".net", ".org"].contains(where: lower.contains)
+            else { continue }
             guard !["paypal", "후원", "donat", "계좌", "venmo", "zelle"].contains(where: lower.contains) else { continue }
-            guard let urlRange = line.range(of: #"https?://[^\s]+"#, options: .regularExpression)
-                    ?? line.range(of: #"(?<![@\w.-])[a-z0-9.-]+\.(com|kr|net|org)(/[^\s]*)?"#, options: .regularExpression)
+            guard let urlRange = match(urlPattern, in: line) ?? match(barePattern, in: line)
             else { continue }
 
             var raw = String(line[urlRange])
@@ -94,6 +120,15 @@ enum WorshipSetParser {
             found.append(SheetMusicLink(label: label, url: url))
         }
         return found
+    }
+
+    private static let urlPattern = try! NSRegularExpression(pattern: #"https?://[^\s]+"#)
+    private static let barePattern = try! NSRegularExpression(
+        pattern: #"(?<![@\w.-])[a-z0-9.-]+\.(com|kr|net|org)(/[^\s]*)?"#)
+
+    private static func match(_ pattern: NSRegularExpression, in line: String) -> Range<String.Index>? {
+        pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line))
+            .flatMap { Range($0.range, in: line) }
     }
 
     /// A timestamp at the start of a line, then the song title.

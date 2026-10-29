@@ -329,10 +329,24 @@ final class TeamStore: ObservableObject {
         #endif
         // On a sheet answered on the 응답 tab, Signups is history: checked
         // as live, its old duplicates counted against a sheet with none.
-        return SheetAudit.run(SheetAudit.Input(
-            schedule: rawSchedule, songs: rawSongs, signups: usesGrid ? nil : rawSignups,
-            members: rawMembers, plan: rawPlan, grid: rawGrid, accounts: accounts))
+        let key = AuditKey(schedule: rawSchedule, songs: rawSongs, signups: usesGrid ? nil : rawSignups,
+                           members: rawMembers, plan: rawPlan, grid: rawGrid, accounts: accounts)
+        // Asked on every redraw of 예배 준비 — scrolling included, where
+        // running it each time held up the first frames — so kept until
+        // what it reads changes. Unchanged arrays compare by their storage.
+        if let lastAudit, lastAudit.key == key { return lastAudit.findings }
+        let findings = SheetAudit.run(SheetAudit.Input(
+            schedule: key.schedule, songs: key.songs, signups: key.signups,
+            members: key.members, plan: key.plan, grid: key.grid, accounts: accounts))
+        lastAudit = (key, findings)
+        return findings
     }
+
+    private struct AuditKey: Equatable {
+        var schedule, songs, signups, members, plan, grid: [[String]]?
+        var accounts: SheetAudit.Accounts
+    }
+    private var lastAudit: (key: AuditKey, findings: [SheetAudit.Finding])?
 
     @Published private(set) var isLoading = false
     @Published var errorMessage: String?

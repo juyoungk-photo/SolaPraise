@@ -543,10 +543,17 @@ struct ServicePrepView: View {
                             opened = [Calendar.current.startOfDay(for: option.date)]
                             scrollTo?(option.date)
                         } label: {
-                            Label(
-                                option.date.formatted(.dateTime.month().day()) + " " + option.title,
-                                systemImage: option.id == service?.id ? "checkmark" : ""
-                            )
+                            // No image rather than an image named "": that
+                            // one fails to load, and SwiftUI logged the
+                            // failure with a backtrace for every service on
+                            // every pass — work on the main thread as a
+                            // scroll began.
+                            let name = option.date.formatted(.dateTime.month().day()) + " " + option.title
+                            if option.id == service?.id {
+                                Label(name, systemImage: "checkmark")
+                            } else {
+                                Text(name)
+                            }
                         }
                     }
                 } label: {
@@ -1887,10 +1894,15 @@ struct ServicePrepView: View {
                 .replacingOccurrences(of: #"(?i)[\s_\-(]*v(?:er)?\.?\s*\d{1,2}\)?\s*$"#, with: "", options: .regularExpression)
             return "\(stem) v\(next)"
         }
+        return "\(Self.contiDayFormatter.string(from: service.date)) \(service.title) 찬양 v\(next)"
+    }
+
+    /// Made once: the 콘티 menu asks for a name on every redraw.
+    private static let contiDayFormatter: DateFormatter = {
         let day = DateFormatter()
         day.dateFormat = "yyyyMMdd"
-        return "\(day.string(from: service.date)) \(service.title) 찬양 v\(next)"
-    }
+        return day
+    }()
 
     /// Works out, once per file, which page of the latest 콘티 versions is
     /// which song.
