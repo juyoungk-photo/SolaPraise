@@ -2559,6 +2559,10 @@ struct ServicePrepView: View {
 
         return HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 7) {
+                // The whole head of the row opens it — the chips, the space
+                // between — not only the tile and the name; the answer on the
+                // right and the part menu keep their own taps.
+                VStack(alignment: .leading, spacing: 7) {
                 HStack(alignment: .top, spacing: 10) {
                     // The tile and the service name are one target. The tile
                     // sat outside the button and did nothing when pressed —
@@ -2631,6 +2635,9 @@ struct ServicePrepView: View {
                     chipsLine(upcoming, answers: answers, open: open)
                         .padding(.leading, 54)
                 }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { toggle(upcoming) }
 
                 // Why this row's answer did not take, where the answer was
                 // given. It used to land in a section at the very bottom of a
@@ -2888,7 +2895,9 @@ struct ServicePrepView: View {
         team.canAssign(email: team.actingEmail(auth: auth, planning: planning))
     }
 
-    /// A chip a leader can act on, wrapped so it opens the assignment sheet.
+    /// A chip a leader can act on, wrapped so it opens the assignment sheet
+    /// — on an open row only. On a closed one a tap on a chip opens the row,
+    /// like a tap anywhere else on it but the answer.
     ///
     /// onTapGesture rather than a Button: these sit inside a row that is
     /// itself a Button, and nesting them swallowed the tap entirely — the
@@ -2901,7 +2910,7 @@ struct ServicePrepView: View {
                             @ViewBuilder _ content: () -> some View) -> some View {
         // Same rule as the answer control: a Sunday that has happened is a
         // record. Re-assigning it by mis-tap would rewrite who actually led.
-        if canAssign, !service.isPast {
+        if canAssign, !service.isPast, isOpen(service) {
             content()
                 .contentShape(Capsule())
                 .onTapGesture {
@@ -3048,12 +3057,17 @@ private struct AnswerControl: View {
     @State private var picked: SignupStatus??
     @State private var sending = false
     @State private var queued: SignupStatus??
+    /// The answer under a finger sliding along the track, until it lifts.
+    @State private var sliding: SignupStatus?
+    /// When a slide last ended: the segment it started on is released at
+    /// the same moment and would answer again, as a tap.
+    @State private var slidAt: Date?
 
     private static let order: [SignupStatus] = [.available, .maybe, .declined]
     private static let symbols = ["checkmark", "questionmark", "xmark"]
     private static let width: CGFloat = 34
 
-    private var shown: SignupStatus? { picked ?? saved }
+    private var shown: SignupStatus? { sliding ?? picked ?? saved }
     // An unanswered week wears the accent until it is answered. A grey
     // track reads the same whether you have answered or not, and the screen
     // exists to collect answers. Only for weeks still ahead.
@@ -3066,6 +3080,24 @@ private struct AnswerControl: View {
                 segment(status, symbol: Self.symbols[index])
             }
         }
+        // Slid like a switch, as well as tapped: the highlight follows the
+        // finger along the track and the answer is the one it lifts on.
+        // A UIKit pan that starts only when the finger moves sideways: a
+        // SwiftUI drag here held the list still for a swipe up or down that
+        // began on the track.
+        .modifier(Slide(enabled: !isReadOnly, width: Self.width, count: Self.order.count) { index in
+            guard let index else {
+                guard let status = sliding else { return }
+                sliding = nil
+                slidAt = .now
+                if status != (picked ?? saved) { commit(status) }
+                return
+            }
+            let status = Self.order[index]
+            guard status != sliding else { return }
+            if sliding != nil { UISelectionFeedbackGenerator().selectionChanged() }
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { sliding = status }
+        })
         // One highlight behind the three, moved to the answer.
         .background(alignment: .leading) {
             Capsule()
@@ -3107,7 +3139,11 @@ private struct AnswerControl: View {
     }
 
     private func press(_ status: SignupStatus) {
-        let target: SignupStatus? = shown == status ? nil : status
+        if let slidAt, Date.now.timeIntervalSince(slidAt) < 0.4 { return }
+        commit(shown == status ? nil : status)
+    }
+
+    private func commit(_ target: SignupStatus?) {
         withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) { picked = .some(target) }
         UISelectionFeedbackGenerator().selectionChanged()
         if sending {
@@ -3132,5 +3168,56 @@ private struct AnswerControl: View {
         }
         sending = false
         withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) { picked = nil }
+    }
+}
+
+/// AnswerControl's slide: the segment under the finger as it moves, nil
+/// when it lifts. Nothing before iOS 18, where taps still answer.
+private struct Slide: ViewModifier {
+    let enabled: Bool
+    let width: CGFloat
+    let count: Int
+    let moved: (Int?) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *), enabled {
+            content.gesture(SidewaysPan { x in
+                moved(x.map { min(max(Int($0 / width), 0), count - 1) })
+            })
+        } else {
+            content
+        }
+    }
+}
+
+/// A pan that begins only when it is more sideways than up or down, so the
+/// list keeps every vertical swipe.
+@available(iOS 18.0, *)
+private struct SidewaysPan: UIGestureRecognizerRepresentable {
+    /// Where the finger is along the view; nil when it lifts.
+    let moved: (CGFloat?) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        switch pan.state {
+        case .began, .changed: moved(context.converter.localLocation.x)
+        case .ended, .cancelled, .failed: moved(nil)
+        default: break
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard let pan = gesture as? UIPanGestureRecognizer else { return true }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.x) > abs(velocity.y)
+        }
     }
 }
