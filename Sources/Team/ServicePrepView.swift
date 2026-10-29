@@ -76,21 +76,47 @@ struct ServicePrepView: View {
     }
 
     private func isOpen(_ candidate: TeamService) -> Bool {
-        service.map { Calendar.current.isDate($0.date, inSameDayAs: candidate.date) } ?? false
+        openDays.contains(Calendar.current.startOfDay(for: candidate.date))
     }
 
+    /// Every row showing its 순서: the one in hand, and any opened since and
+    /// not closed. While nothing has been tapped, the one in hand alone.
+    private var openDays: Set<Date> {
+        opened ?? Set(service.map { [Calendar.current.startOfDay(for: $0.date)] } ?? [])
+    }
+
+    /// A tap opens a row where it is and leaves the others as they are.
+    ///
+    /// Opening one used to close the one that was open. When that one was
+    /// above, the list moved its rows for the closing while it opened the
+    /// row below, and the weeks between slid through each other; closed
+    /// first, the list lost its place and the tapped week jumped. The user:
+    /// 자연스럽게 아래로 unfold. Left open, nothing above the tap moves, and
+    /// the rows below make room.
     private func toggle(_ candidate: TeamService) {
-        withAnimation(.snappy(duration: 0.22)) {
-            if isOpen(candidate) {
-                expansion = .none
+        let day = Calendar.current.startOfDay(for: candidate.date)
+        var days = openDays
+        withAnimation(.snappy(duration: 0.25)) {
+            if days.remove(day) != nil {
+                // The one in hand closed: the latest still open is, if any.
+                if isCurrent(candidate) {
+                    expansion = days.max().map { .day($0) } ?? .none
+                }
             } else {
                 // No scrolling. Opening a row used to pull it to the top of
                 // the screen, which moved everything the eye was holding on
-                // to — you tapped a week and the list jumped somewhere else.
-                // The row opens where it already is.
+                // to — you tapped a week and the list jumped somewhere
+                // else. The row opens where it already is.
+                days.insert(day)
                 expansion = .day(candidate.date)
             }
+            opened = days
         }
+    }
+
+    /// The service the toolbar, the push and the archive act on.
+    private func isCurrent(_ candidate: TeamService) -> Bool {
+        service.map { Calendar.current.isDate($0.date, inSameDayAs: candidate.date) } ?? false
     }
 
     /// The part you usually take, remembered by ResponseSheet. Lets the
@@ -104,6 +130,8 @@ struct ServicePrepView: View {
     /// tapping it again closes everything.
     private enum Expansion: Equatable { case auto, none, day(Date) }
     @State private var expansion: Expansion = .auto
+    /// The rows open by hand — see openDays; nil until the first tap.
+    @State private var opened: Set<Date>?
 
     /// Set by the List's ScrollViewReader so opening a row can bring it into
     /// view — a row near the bottom would otherwise unfold off screen.
@@ -512,6 +540,7 @@ struct ServicePrepView: View {
                     ForEach(team.services) { option in
                         Button {
                             expansion = .day(option.date)
+                            opened = [Calendar.current.startOfDay(for: option.date)]
                             scrollTo?(option.date)
                         } label: {
                             Label(
@@ -2138,19 +2167,60 @@ struct ServicePrepView: View {
                         // whatever padding the list felt like adding.
                         .listRowInsets(EdgeInsets(top: 0, leading: 8,
                                                   bottom: 0, trailing: 12))
+                    if isOpen(upcoming) {
+                        serviceDetailRow(upcoming)
+                    }
                     }
                 }
             }
         }
     }
 
+    /// The open service's 순서, as a row of its own under the service's.
+    ///
+    /// It was inside the service's row, and a List cannot grow a row
+    /// smoothly: it redrew the row at its new height and cross-faded the
+    /// two, so the 순서 seemed to appear over the weeks below rather than
+    /// open downward and push them along — the user: 자연스럽게 아래로
+    /// unfold. Inserted as a row, the list slides what is below out of the
+    /// way, as it does for any row.
+    private func serviceDetailRow(_ upcoming: TeamService) -> some View {
+        serviceDetail(upcoming)
+            // One tap, one action.
+            //
+            // Every action under a service — 찬양만 이어 듣기, 순서
+            // 추가, 순서 바꾸기, 채우기 — sits inside a single row
+            // of the schedule List, and a List treats default-
+            // style Buttons in one row as one tap target: they
+            // ALL fired, and the last sheet set won. Pressing
+            // 순서 바꾸기 opened 재생목록에서 채우기; pressing 순서
+            // 추가 also started a song. Borderless makes each
+            // button its own target, and propagates to every one
+            // inside, including those added later.
+            .buttonStyle(.borderless)
+            .padding(.leading, (isWide ? 62 : 54) + 9)
+            .padding(.bottom, Self.rowVerticalPadding)
+            .background(
+                UnevenRoundedRectangle(bottomLeadingRadius: 10, bottomTrailingRadius: 10,
+                                       style: .continuous)
+                    .fill(Color.primary.opacity(0.10))
+                    .padding(.horizontal, -8)
+                    .padding(.bottom, -2)
+            )
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 12))
+            .id("detail-\(upcoming.id)")
+    }
+
     /// A month, and whether its weeks are showing.
     ///
-    /// This month and last arrive open, the rest folded; each service in
-    /// them stays a closed row, only the one in hand open. A month folded or
+    /// This month and last arrive open, and the next service's; the rest
+    /// folded; each service in them stays a closed row, only the one in hand
+    /// open. A month folded or
     /// opened by its header stays that way the next time — the user: 폴드
     /// 하면 다음에는 열지 말아줘. Folded, the header says how many are in
-    /// there. The month holding the open service never folds.
+    /// there. A month holding an open service never folds.
     private func monthHeader(for service: TeamService,
                              in list: [TeamService]) -> some View {
         let month = monthStart(service.date)
@@ -2159,10 +2229,13 @@ struct ServicePrepView: View {
         let folded = isFolded(service)
         return Button {
             withAnimation(.snappy(duration: 0.22)) {
-                // Folding the open service's month closes the service too,
+                // Folding a month closes the services open in it too,
                 // or the tap would change nothing on the screen.
-                if !folded, let open = self.service, monthStart(open.date) == month {
-                    expansion = .none
+                if !folded {
+                    opened = openDays.filter { monthStart($0) != month }
+                    if let open = self.service, monthStart(open.date) == month {
+                        expansion = opened?.max().map { .day($0) } ?? .none
+                    }
                 }
                 setFolded(month, !folded)
             }
@@ -2197,19 +2270,22 @@ struct ServicePrepView: View {
             Calendar.current.dateComponents([.year, .month], from: date)) ?? date
     }
 
-    /// The month holding the open service never folds, whatever was set.
+    /// A month holding an open service never folds, whatever was set.
     private func isFolded(_ service: TeamService) -> Bool {
         let month = monthStart(service.date)
-        if let open = self.service, monthStart(open.date) == month { return false }
+        if openDays.contains(where: { monthStart($0) == month }) { return false }
         return isFolded(month)
     }
 
-    /// As set by hand, else open for this month and the one before.
+    /// As set by hand, else open for this month, the one before, and the
+    /// one the next service is in — at the end of October next Sunday is
+    /// November's, and closing it folded the month it was in.
     private func isFolded(_ month: Date) -> Bool {
         if let set = monthFolds[monthKey(month)] { return set }
         let now = monthStart(.now)
         let last = Calendar.current.date(byAdding: .month, value: -1, to: now) ?? now
-        return month != now && month != last
+        let next = team.upcoming.map { monthStart($0.date) }
+        return month != now && month != last && month != next
     }
 
     private func setFolded(_ month: Date, _ folded: Bool) {
@@ -2577,6 +2653,10 @@ struct ServicePrepView: View {
                                     Text(upcoming.title)
                                         .font(.subheadline.weight(open ? .semibold : .regular))
                                         .lineLimit(1)
+                                        // Bold at once, not cross-faded:
+                                        // the two weights showed through
+                                        // each other while it opened.
+                                        .transaction { $0.animation = nil }
                                     Image(systemName: open ? "chevron.up" : "chevron.down")
                                         .font(.system(size: 9, weight: .semibold))
                                         .foregroundStyle(.tint)
@@ -2651,45 +2731,26 @@ struct ServicePrepView: View {
                         .padding(.leading, isWide ? 62 : 54)
                 }
 
-                if open {
-                    // Grows downward from the row rather than appearing all
-                    // at once: the 순서 belongs to the service above it, and
-                    // seeing it unroll from there is what says so.
-                    serviceDetail(upcoming)
-                        // One tap, one action.
-                        //
-                        // Every action under a service — 찬양만 이어 듣기, 순서
-                        // 추가, 순서 바꾸기, 채우기 — sits inside a single row
-                        // of the schedule List, and a List treats default-
-                        // style Buttons in one row as one tap target: they
-                        // ALL fired, and the last sheet set won. Pressing
-                        // 순서 바꾸기 opened 재생목록에서 채우기; pressing 순서
-                        // 추가 also started a song. Borderless makes each
-                        // button its own target, and propagates to every one
-                        // inside, including those added later.
-                        .buttonStyle(.borderless)
-                        .padding(.leading, isWide ? 62 : 54)
-                        .transition(.asymmetric(
-                            insertion: .move(edge: .top)
-                                .combined(with: .opacity),
-                            removal: .opacity
-                        ))
-                }
             }
         }
-        .padding(.vertical, Self.rowVerticalPadding)
+        .padding(.top, Self.rowVerticalPadding)
+        .padding(.bottom, open ? 7 : Self.rowVerticalPadding)
         .padding(.leading, 9)
         // The open service stands slightly off the page.
         //
         // Its 순서 sits inside it, so without a boundary the detail read as
         // loose rows belonging to the whole list rather than to one Sunday.
         // A lit panel rather than a border: it says "this one" without
-        // drawing a box around half the screen.
+        // drawing a box around half the screen. Its top half here, the rest
+        // under the 순서 row below — see serviceDetailRow.
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            UnevenRoundedRectangle(topLeadingRadius: 10, bottomLeadingRadius: open ? 0 : 10,
+                                   bottomTrailingRadius: open ? 0 : 10, topTrailingRadius: 10,
+                                   style: .continuous)
                 .fill(open ? Color.primary.opacity(0.10) : Color.clear)
                 .padding(.horizontal, -8)
-                .padding(.vertical, -2)
+                .padding(.top, -2)
+                .padding(.bottom, open ? 0 : -2)
         )
         // A rule down the edge of a week still waiting on you.
         //
