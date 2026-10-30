@@ -150,6 +150,11 @@ struct ScoreStandView: View {
     /// where it is when the pages are laid out at a new zoom.
     @State private var pagesScroll = ScrollHandle()
     private var showsChrome: Bool { !fullPage || editing }
+    /// A phone's header and bottom bars, as last measured while shown: the
+    /// room the page keeps clear of them in every mode, so it does not move
+    /// when they go.
+    @State private var phoneBars = PhoneBars()
+    struct PhoneBars { var top: CGFloat = 0; var bottom: CGFloat = 0 }
     /// How far apart the 코드표's lyrics sit, apart from their size.
     @AppStorage("score.chartSpacing") private var chartSpacing: Double = 1.35
     static let spacings: [(title: String, value: Double)] = [
@@ -491,8 +496,7 @@ struct ScoreStandView: View {
                     // over it — a little of the page under them, which 연주
                     // 모드 takes away — so the page never moves: not for 연주
                     // 모드, not for 편집 or 그리기, where a chord is checked
-                    // against the page where it was. A phone keeps them
-                    // beside it: its pages scroll anyway.
+                    // against the page where it was.
                     if sizeClass == .regular {
                         ZStack {
                             pagerArea
@@ -509,11 +513,33 @@ struct ScoreStandView: View {
                             }
                         }
                     } else {
-                        VStack(spacing: 0) {
-                            if showsChrome { Built { header(item) }.transition(.move(edge: .top).combined(with: .opacity)) }
+                        // A phone's bars lie over the page too, and the page
+                        // keeps their room as its scroll's margins in every
+                        // mode (phoneBars). Stacked beside it, the page rose
+                        // by the header's height on entering 연주 모드 — a
+                        // player lost their place. Now 연주 모드 leaves it
+                        // where it was, and the room is the page's once it
+                        // is scrolled.
+                        ZStack {
                             pagerArea
-                            practiceRow
-                            if showsChrome { Built { controls(item) }.transition(.move(edge: .bottom).combined(with: .opacity)) }
+                            VStack(spacing: 0) {
+                                if showsChrome {
+                                    Built { header(item) }
+                                        .background(Color.black)
+                                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { phoneBars.top = $0 }
+                                        .transition(.move(edge: .top).combined(with: .opacity))
+                                }
+                                Spacer(minLength: 0)
+                                if showsChrome {
+                                    VStack(spacing: 0) {
+                                        practiceRow
+                                        Built { controls(item) }
+                                    }
+                                    .background(Color.black)
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { phoneBars.bottom = $0 }
+                                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                                }
+                            }
                         }
                     }
                 }
@@ -1138,6 +1164,10 @@ struct ScoreStandView: View {
                         }
                 )
             }
+            // A phone's bars lie over the page; their room is kept in every
+            // mode, so the page stays put when they go.
+            .contentMargins(.top, fits ? 0 : phoneBars.top)
+            .contentMargins(.bottom, fits ? 0 : phoneBars.bottom)
             .scrollPosition(id: pagePosition(item), anchor: .top)
             // Page by page on an iPad, where a page is the screen; zoomed,
             // a page is bigger than the screen and the scroll runs free.
@@ -1273,6 +1303,8 @@ struct ScoreStandView: View {
     private func songContent(_ song: ScoreStandItem) -> some View {
         if showsChartFor(song) {
             chart(song)
+                .padding(.top, sizeClass == .regular ? 0 : phoneBars.top)
+                .padding(.bottom, sizeClass == .regular ? 0 : phoneBars.bottom)
                 .task(id: chartKey(song)) {
                     guard showsChart else { return }
                     await model.ensureRead(song)
