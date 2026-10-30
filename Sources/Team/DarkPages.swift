@@ -99,10 +99,6 @@ final class DarkPageRenderer: @unchecked Sendable {
         /// strength until the words are read (`Detail`). Nil on a page
         /// with no staff.
         let shade: UIImage?
-        /// Black where the printed chords are — the ink in the strip above
-        /// each staff that is not the staff's own — to colour them (색 강조)
-        /// before the chords have been read. Nil on a page with no staff.
-        let chords: UIImage?
         /// Whether the watermark was taken off: a page made one way is not
         /// shown when the other is asked for.
         let watermarkCleaned: Bool
@@ -228,7 +224,7 @@ final class DarkPageRenderer: @unchecked Sendable {
             let frame = ScanEdges.frame(gray: gray, width: cg.width, height: cg.height)
             guard let dark = Self.inverted(cg, blanking: frame) else { return nil }
             return Result(image: UIImage(cgImage: dark, scale: page.scale, orientation: page.imageOrientation),
-                          shade: nil, chords: nil, watermarkCleaned: watermark)
+                          shade: nil, watermarkCleaned: watermark)
         }.value
     }
 
@@ -248,15 +244,14 @@ final class DarkPageRenderer: @unchecked Sendable {
                 : WatermarkClean.mask(gray: gray, width: cg.width, height: cg.height).flatMap { WatermarkClean.cleaned(cg, mask: $0, gray: gray) } ?? cg
             guard let dark = Self.inverted(source, blanking: frame) else { return nil }
             let staves = ready.analysis.pairs
-            var shade: CGImage?, chords: CGImage?
+            var shade: CGImage?
             if !staves.isEmpty {
                 let masks = Self.masks(gray: gray, cg: cg, staves: staves)
                 shade = Self.shadeImage(masks.staff, width: cg.width, height: cg.height)
-                chords = Self.shadeImage(masks.chords, width: cg.width, height: cg.height)
             }
             let wrap = { (image: CGImage?) in image.map { UIImage(cgImage: $0, scale: page.scale, orientation: page.imageOrientation) } }
             let result = Result(image: UIImage(cgImage: dark, scale: page.scale, orientation: page.imageOrientation),
-                                shade: wrap(shade), chords: wrap(chords), watermarkCleaned: watermark)
+                                shade: wrap(shade), watermarkCleaned: watermark)
             self.byKey.setObject(Box(result), forKey: cacheKey, cost: cg.width * cg.height * 6)
             return result
         }.value
@@ -357,6 +352,11 @@ final class DarkPageRenderer: @unchecked Sendable {
         guard let context = CGContext(data: &rgba, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        // White beneath: a transparent pixel — the half-covered last row of
+        // a page enlarged to a fractional height — would be drawn black and
+        // inverted into a light line.
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.draw(page, in: CGRect(x: 0, y: 0, width: width, height: height))
         rgba.withUnsafeMutableBufferPointer { px in
             var i = 0
@@ -399,7 +399,6 @@ struct DarkPageImage: View {
     @AppStorage(DarkPages.staffOnKey) private var shading = true
     @AppStorage(DarkPages.lyricTintKey) private var lyricTint = DarkTint.white.rawValue
     @AppStorage(DarkPages.staffTintKey) private var staffTint = DarkTint.white.rawValue
-    @AppStorage(DarkPages.chordTintKey) private var chordTint = DarkTint.white.rawValue
     @AppStorage(DarkPages.watermarkKey) private var watermark = false
     @State private var made: DarkPageRenderer.Result?
     @State private var detail: DarkPageRenderer.Detail?
@@ -422,10 +421,6 @@ struct DarkPageImage: View {
                         let shade = detail?.shade ?? made.shade
                         if let tint = DarkTint(rawValue: staffTint), tint != .white, let shade {
                             tint.color.mask { Image(uiImage: shade).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
-                                .allowsHitTesting(false)
-                        }
-                        if let tint = DarkTint(rawValue: chordTint), tint != .white, let chords = made.chords {
-                            tint.color.mask { Image(uiImage: chords).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
                                 .allowsHitTesting(false)
                         }
                         if let tint = DarkTint(rawValue: lyricTint), tint != .white, let lyrics = detail?.lyrics {

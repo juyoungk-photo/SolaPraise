@@ -104,10 +104,18 @@ enum ScoreTransposer {
             let pixelWidth = image.size.width * image.scale
             if pixelWidth < 1400 {
                 let factor = 1600 / max(pixelWidth, 1)
-                let size = CGSize(width: 1600, height: image.size.height * image.scale * factor)
+                // Whole pixels, opaque, white beneath: at a fractional
+                // height (966 × 795 became 1600 × 1316.8) the canvas was
+                // rounded up and its last row left half transparent, which
+                // the dark page inverted into a light line along the foot
+                // of the page.
+                let size = CGSize(width: 1600, height: (image.size.height * image.scale * factor).rounded())
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = 1
+                format.opaque = true
                 image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                    UIColor.white.setFill()
+                    context.fill(CGRect(origin: .zero, size: size))
                     context.cgContext.interpolationQuality = .high
                     image.draw(in: CGRect(origin: .zero, size: size))
                 }
@@ -274,7 +282,12 @@ private extension UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let pixels = CGSize(width: size.width * scale, height: size.height * scale)
-        return UIGraphicsImageRenderer(size: pixels, format: format).image { _ in
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: pixels, format: format).image { context in
+            // White beneath, as for an enlarged page: no transparent edge
+            // for the dark page to invert into a light line.
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: pixels))
             draw(in: CGRect(origin: .zero, size: pixels))
         }
     }
