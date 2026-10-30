@@ -123,6 +123,11 @@ struct ScoreStandView: View {
     /// picture, so the words and chords stay sharp.
     @State private var zoom: CGFloat = 1
     static let maxZoom: CGFloat = 4
+    /// 두 손가락을 모으면 닫기: a pinch in at 1× past this closes the stand.
+    /// Zoomed, the same pinch only brings the page back to 1×; editing
+    /// or drawing, it never closes — two fingers there scroll the page.
+    static let closePinch: CGFloat = 0.75
+    private var closesByPinch: Bool { zoom <= 1 && !editing && !drawing }
     /// The pinch in progress: the pages scaled on screen as a picture
     /// until it ends, then laid out at the new zoom.
     @State private var pagePinch: (scale: CGFloat, anchor: UnitPoint)?
@@ -1020,6 +1025,7 @@ struct ScoreStandView: View {
                             onTapChord: { id in chordAction = ChordAction(page: pageIndex, chord: id) },
                             onRestore: { id in model.restore(item, page: pageIndex, chord: id) },
                             onTapPage: { point in probe(item, page: pageIndex, at: point) },
+                            bare: fullPage && !editing,
                             popoverAt: sizeClass == .regular && entry?.page == pageIndex ? entry?.point : nil,
                             popover: { entry.map { AnyView(chordEntryView($0)) } ?? AnyView(EmptyView()) },
                             onPopoverDismiss: { entry = nil },
@@ -1050,11 +1056,23 @@ struct ScoreStandView: View {
                 .simultaneousGesture(
                     MagnifyGesture(minimumScaleDelta: 0.02)
                         .onChanged { value in
+                            // At 1×, a pinch inward shrinks the page with the
+                            // fingers — the stand closing, as a photo does.
+                            if closesByPinch {
+                                pagePinch = (max(value.magnification, 0.5), value.startAnchor)
+                                return
+                            }
                             let target = min(max(zoom * value.magnification, 1), Self.maxZoom)
                             pagePinch = (target / zoom, value.startAnchor)
                         }
                         .onEnded { value in
+                            if closesByPinch, value.magnification < Self.closePinch {
+                                pagePinch = nil
+                                dismiss()
+                                return
+                            }
                             let target = min(max(zoom * value.magnification, 1), Self.maxZoom)
+                            withAnimation(.easeOut(duration: 0.15)) { pagePinch = nil }
                             setZoom(target, keeping: value.startLocation)
                         }
                 )
@@ -1606,6 +1624,9 @@ private struct ScorePageView: View {
     var onRestore: (UUID) -> Void = { _ in }
     /// A tap on the page, off any chord, while editing — normalised.
     var onTapPage: (CGPoint) -> Void = { _ in }
+    /// 연주 모드: the page alone, to play from — the chords without their
+    /// outline, which is there to check a reading, not to play from.
+    var bare = false
     /// On iPad, 코드 추가 / 고치기 as a popover pointing at this spot.
     var popoverAt: CGPoint? = nil
     var popover: () -> AnyView = { AnyView(EmptyView()) }
@@ -1745,7 +1766,7 @@ private struct ScorePageView: View {
             // Outlined lightly, so a reader can see which symbols were
             // changed — and which were not, the thing to check on a chart
             // that was read badly. Stronger while editing.
-            .overlay(Rectangle().stroke(Color.accentColor.opacity(editing ? 0.9 : 0.35),
+            .overlay(Rectangle().stroke(Color.accentColor.opacity(editing ? 0.9 : bare ? 0 : 0.35),
                                         lineWidth: editing ? 1.5 : 1))
             // A finger-sized target. On a phone a chord on a dense chart is
             // eight points tall — too small to press, let alone drag — so
