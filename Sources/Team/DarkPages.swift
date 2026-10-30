@@ -118,47 +118,144 @@ final class DarkPageRenderer: @unchecked Sendable {
         let lyrics: UIImage?
     }
 
+    /// What is worked out from a page once and kept — the slow parts,
+    /// small enough to write down: a scanner's frame, the staves, and the
+    /// lines a player reads (a Vision pass, the slowest of all). On disk
+    /// under the page's own key, so a chart opened again, even after the
+    /// app was relaunched, shows its dark page and its shade at once;
+    /// the user saw the shade arrive late on every opening, and the
+    /// frame's white line before the page was made.
+    struct Analysis: Codable {
+        static let version = 1
+        var version = Self.version
+        var frame = ScanEdges.Frame()
+        var staves: [Staff] = []
+        /// Nil until the words are looked for.
+        var lines: ScoreChart.ReadableLines?
+        struct Staff: Codable { var band: CGRect; var staff: CGRect }
+        var pairs: [(band: CGRect, staff: CGRect)] { staves.map { ($0.band, $0.staff) } }
+    }
+
+    /// By the page image itself — the fast lookup from a view's body —
+    /// and by the page's key, which outlives the image: a chart read
+    /// again is a new image of the same page.
     private let cache = NSCache<UIImage, Box>()
+    private let byKey = NSCache<NSString, Box>()
     private let detailCache = NSCache<UIImage, DetailBox>()
+    private let detailByKey = NSCache<NSString, DetailBox>()
     private final class Box { let result: Result; init(_ r: Result) { result = r } }
     private final class DetailBox { let detail: Detail; init(_ d: Detail) { detail = d } }
+    private var analyses: [String: Analysis] = [:]
+    private let lock = NSLock()
 
     /// A dark page is the page's size in colour, its shade a quarter of
     /// that: kept within a few charts' worth.
-    private init() { cache.totalCostLimit = 300 * 1024 * 1024 }
+    private init() {
+        cache.totalCostLimit = 300 * 1024 * 1024
+        byKey.totalCostLimit = 300 * 1024 * 1024
+        detailByKey.totalCostLimit = 200 * 1024 * 1024
+    }
 
     func cached(_ page: UIImage, watermark: Bool) -> Result? {
         guard let result = cache.object(forKey: page)?.result, result.watermarkCleaned == watermark else { return nil }
         return result
     }
 
+    /// The page's key: its size and a hash over its grey, every 61st
+    /// pixel — the same page read again from its file has the same key,
+    /// another page or another scan of it does not.
+    static func key(gray: [UInt8], width: Int, height: Int) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        var i = 0
+        while i < gray.count {
+            hash = (hash ^ UInt64(gray[i])) &* 0x100000001b3
+            i += 61
+        }
+        return "\(width)x\(height)-\(String(hash, radix: 16))"
+    }
+
+    private static let folder: URL = {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        let folder = base.appendingPathComponent("DarkPages", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }()
+
+    /// The analysis kept for a key: in memory, else on disk.
+    private func analysis(for key: String) -> Analysis? {
+        lock.lock(); defer { lock.unlock() }
+        if let known = analyses[key] { return known }
+        guard let data = try? Data(contentsOf: Self.folder.appendingPathComponent(key + ".json")),
+              let read = try? JSONDecoder().decode(Analysis.self, from: data), read.version == Analysis.version else { return nil }
+        analyses[key] = read
+        return read
+    }
+
+    private func store(_ analysis: Analysis, for key: String) {
+        lock.lock(); analyses[key] = analysis; lock.unlock()
+        if let data = try? JSONEncoder().encode(analysis) {
+            try? data.write(to: Self.folder.appendingPathComponent(key + ".json"), options: .atomic)
+        }
+    }
+
+    /// The page's grey, its key and its analysis — the frame and the
+    /// staves found now if never before.
+    private func prepare(_ cg: CGImage) -> (gray: [UInt8], key: String, analysis: Analysis)? {
+        guard let raw = ScoreRecognition.grayscale(cg) else { return nil }
+        let key = Self.key(gray: raw, width: cg.width, height: cg.height)
+        var analysis = self.analysis(for: key)
+        if analysis == nil {
+            var made = Analysis()
+            made.frame = ScanEdges.frame(gray: raw, width: cg.width, height: cg.height)
+            made.staves = ScoreRecognition.staves(in: cg).map { Analysis.Staff(band: $0.band, staff: $0.staff) }
+            store(made, for: key)
+            analysis = made
+        }
+        guard let analysis else { return nil }
+        return (ScanEdges.erased(raw, width: cg.width, height: cg.height, frame: analysis.frame), key, analysis)
+    }
+
+    /// The dark page alone, before its shade: a frame or two sooner than
+    /// `render`, for the moment the page is first shown — the filter the
+    /// view shows until then cannot take a scanner's frame off.
+    func base(_ page: UIImage, watermark: Bool) async -> Result? {
+        if let done = cached(page, watermark: watermark) { return done }
+        return await Task.detached(priority: .userInitiated) { () -> Result? in
+            guard let cg = page.cgImage, let ready = self.prepare(cg) else { return nil }
+            if let done = self.byKey.object(forKey: "\(ready.key)-\(watermark)" as NSString)?.result { return done }
+            guard let dark = Self.inverted(cg, blanking: ready.analysis.frame) else { return nil }
+            return Result(image: UIImage(cgImage: dark, scale: page.scale, orientation: page.imageOrientation),
+                          shade: nil, chords: nil, watermarkCleaned: watermark)
+        }.value
+    }
+
     func render(_ page: UIImage, watermark: Bool) async -> Result? {
         if let done = cached(page, watermark: watermark) { return done }
         let result = await Task.detached(priority: .userInitiated) { () -> Result? in
-            guard let cg = page.cgImage else { return nil }
+            guard let cg = page.cgImage, let ready = self.prepare(cg) else { return nil }
+            let cacheKey = "\(ready.key)-\(watermark)" as NSString
+            if let done = self.byKey.object(forKey: cacheKey)?.result { return done }
+            let gray = ready.gray, frame = ready.analysis.frame
             // A publisher's grey logo across the page goes first, when
             // asked: inverted it would be a slab over the words
-            // (WatermarkClean).
-            // A scanner's black frame along an edge would invert to a
-            // white line round the page: made paper for everything
-            // judged from the grey, and black on the dark page.
-            let raw = ScoreRecognition.grayscale(cg)
-            let frame = raw.map { ScanEdges.frame(gray: $0, width: cg.width, height: cg.height) } ?? .init()
-            let gray = raw.map { ScanEdges.erased($0, width: cg.width, height: cg.height, frame: frame) }
-            let source = !watermark ? cg : gray.flatMap { g in
-                WatermarkClean.mask(gray: g, width: cg.width, height: cg.height).flatMap { WatermarkClean.cleaned(cg, mask: $0, gray: g) }
-            } ?? cg
+            // (WatermarkClean). A scanner's black frame along an edge
+            // would invert to a white line round the page: paper for
+            // everything judged from the grey, black on the dark page.
+            let source = !watermark ? cg
+                : WatermarkClean.mask(gray: gray, width: cg.width, height: cg.height).flatMap { WatermarkClean.cleaned(cg, mask: $0, gray: gray) } ?? cg
             guard let dark = Self.inverted(source, blanking: frame) else { return nil }
-            let staves = ScoreRecognition.staves(in: cg)
+            let staves = ready.analysis.pairs
             var shade: CGImage?, chords: CGImage?
-            if !staves.isEmpty, let gray {
+            if !staves.isEmpty {
                 let masks = Self.masks(gray: gray, cg: cg, staves: staves)
                 shade = Self.shadeImage(masks.staff, width: cg.width, height: cg.height)
                 chords = Self.shadeImage(masks.chords, width: cg.width, height: cg.height)
             }
             let wrap = { (image: CGImage?) in image.map { UIImage(cgImage: $0, scale: page.scale, orientation: page.imageOrientation) } }
-            return Result(image: UIImage(cgImage: dark, scale: page.scale, orientation: page.imageOrientation),
-                          shade: wrap(shade), chords: wrap(chords), watermarkCleaned: watermark)
+            let result = Result(image: UIImage(cgImage: dark, scale: page.scale, orientation: page.imageOrientation),
+                                shade: wrap(shade), chords: wrap(chords), watermarkCleaned: watermark)
+            self.byKey.setObject(Box(result), forKey: cacheKey, cost: cg.width * cg.height * 6)
+            return result
         }.value
         if let result, let cg = result.image.cgImage {
             cache.setObject(Box(result), forKey: page, cost: cg.width * cg.height * 6)
@@ -206,13 +303,21 @@ final class DarkPageRenderer: @unchecked Sendable {
     func detail(for page: UIImage) async -> Detail? {
         if let done = detailCache.object(forKey: page) { return done.detail }
         let made = await Task.detached(priority: .userInitiated) { () -> Detail? in
-            guard let cg = page.cgImage, let raw = ScoreRecognition.grayscale(cg) else { return nil }
-            let gray = ScanEdges.erased(raw, width: cg.width, height: cg.height,
-                                        frame: ScanEdges.frame(gray: raw, width: cg.width, height: cg.height))
-            let staves = ScoreRecognition.staves(in: cg)
+            guard let cg = page.cgImage, let ready = self.prepare(cg) else { return nil }
+            if let done = self.detailByKey.object(forKey: ready.key as NSString)?.detail { return done }
+            let gray = ready.gray
+            let staves = ready.analysis.pairs
             guard !staves.isEmpty else { return nil }
-            let found = staves.map(\.staff)
-            let lines = ScoreChart.readableLines(in: cg, staves: found)
+            // The lines as kept, or found now and kept.
+            let lines: ScoreChart.ReadableLines
+            if let kept = ready.analysis.lines {
+                lines = kept
+            } else {
+                lines = ScoreChart.readableLines(in: cg, staves: staves.map(\.staff))
+                var analysis = ready.analysis
+                analysis.lines = lines
+                self.store(analysis, for: ready.key)
+            }
             guard !lines.isEmpty else { return nil }
             let width = cg.width, height = cg.height
             let masks = Self.masks(gray: gray, cg: cg, staves: staves)
@@ -228,7 +333,9 @@ final class DarkPageRenderer: @unchecked Sendable {
             // across the page — there the clef's tail took the colour.
             let lyrics = lines.lyricRows.isEmpty ? nil
                 : Self.shadeImage(StaffShade.inkWithin(gray: gray, width: width, height: height, boxes: lines.lyricRows), width: width, height: height)
-            return Detail(shade: wrap(shadeImage)!, lyrics: wrap(lyrics))
+            let detail = Detail(shade: wrap(shadeImage)!, lyrics: wrap(lyrics))
+            self.detailByKey.setObject(DetailBox(detail), forKey: ready.key as NSString, cost: width * height * 8)
+            return detail
         }.value
         if let made, let cg = made.shade.cgImage { detailCache.setObject(DetailBox(made), forKey: page, cost: cg.width * cg.height * 8) }
         return made
@@ -333,6 +440,12 @@ struct DarkPageImage: View {
         }
         .task(id: dark ? "\(ObjectIdentifier(image).hashValue)-\(watermark)" : nil) {
             guard dark else { return }
+            // The page first, its shade a moment after — unless both are
+            // already made.
+            if DarkPageRenderer.shared.cached(image, watermark: watermark) == nil,
+               let quick = await DarkPageRenderer.shared.base(image, watermark: watermark) {
+                made = quick
+            }
             made = await DarkPageRenderer.shared.render(image, watermark: watermark)
         }
         // The words, read only when the shade or a word colour asks for them.

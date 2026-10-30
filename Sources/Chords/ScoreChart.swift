@@ -632,7 +632,7 @@ enum ScoreChart {
     /// 후렴, 1절, D.S., Coda — each the box of its line; and `lyricRows`,
     /// each row of lyrics under a staff as one box, from its first
     /// syllable found to its last, a syllable's width to spare each side.
-    struct ReadableLines {
+    struct ReadableLines: Codable {
         var kept: [CGRect] = []
         var lyricRows: [CGRect] = []
         var isEmpty: Bool { kept.isEmpty && lyricRows.isEmpty }

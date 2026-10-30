@@ -22,7 +22,7 @@ enum ScanEdges {
     static let depth = 12
 
     /// How many rows and columns of frame each edge carries: 0 where none.
-    struct Frame: Equatable {
+    struct Frame: Equatable, Codable {
         var top = 0, bottom = 0, left = 0, right = 0
         var isEmpty: Bool { top == 0 && bottom == 0 && left == 0 && right == 0 }
     }
