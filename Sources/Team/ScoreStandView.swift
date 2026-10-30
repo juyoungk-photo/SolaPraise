@@ -90,6 +90,21 @@ struct ScoreStandView: View {
     /// Names the whole-set PDF: 「10월 12일 주일예배」.
     var setTitle: String?
 
+    /// Which 콘티 the stand shows — the one put up, or the one being
+    /// prepared — and the way to the other.
+    struct SetMode {
+        let label: String
+        let other: String
+        let switchTo: () -> Void
+    }
+    var setMode: SetMode?
+    /// The versions as the team has them now: a chart a teammate proposes
+    /// while the stand is open comes into its song's versions, read with
+    /// the sheet — never polled.
+    var refreshVersions: (() -> [String: [ScoreStandItem]])?
+    /// A teammate's proposal: compared, not taken for the 콘티 by itself.
+    var isProposal: ((ScoreStandItem) -> Bool)?
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var index: Int
@@ -186,7 +201,13 @@ struct ScoreStandView: View {
          contiScope: String? = nil,
          removeVersion: ((ScoreStandItem) async -> String?)? = nil,
          shareChoice: ((ScoreStandItem) async -> String?)? = nil,
-         uploadSet: ((Data, String) async -> String)? = nil) {
+         uploadSet: ((Data, String) async -> String)? = nil,
+         setMode: SetMode? = nil,
+         refreshVersions: (() -> [String: [ScoreStandItem]])? = nil,
+         isProposal: ((ScoreStandItem) -> Bool)? = nil) {
+        self.setMode = setMode
+        self.refreshVersions = refreshVersions
+        self.isProposal = isProposal
         _items = State(initialValue: items)
         _versions = State(initialValue: versions)
         self.contiScope = contiScope
@@ -209,6 +230,19 @@ struct ScoreStandView: View {
     // checker would take.
     var body: some View {
         editPresentations(followingLeader(stand))
+            .onReceive(team.$attachments.dropFirst()) { _ in takeNewVersions() }
+    }
+
+    /// Charts put up since the stand opened, among their songs' versions —
+    /// after the one in front, so nothing on screen moves.
+    private func takeNewVersions() {
+        guard let fresh = refreshVersions?() else { return }
+        for (song, list) in fresh {
+            let have = versions[song] ?? []
+            let added = list.filter { new in !have.contains { $0.id == new.id } }
+            guard !added.isEmpty else { continue }
+            versions[song] = have.isEmpty ? added : [have[0]] + added + have.dropFirst()
+        }
     }
 
     /// 세션 리더 따라가기: turning to where the leader is, and — leading — saying
@@ -637,7 +671,7 @@ struct ScoreStandView: View {
                                         : team.rosterName(for: option.attachment.addedBy),
                                      note: option.earlierDay.map { "지난 " + $0.formatted(.dateTime.month(.defaultDigits).day()) })
             }, songs: [item.song, PlanSongTitle.split(item.song).title])
-            let inConti = contiScope.flatMap { ContiChoice.pick(options, scope: $0, song: item.song)?.id }
+            let inConti = contiScope.flatMap { ContiChoice.pick(options, scope: $0, song: item.song, isProposal: isProposal)?.id }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(Array(options.enumerated()), id: \.element.id) { offset, option in
@@ -759,7 +793,7 @@ struct ScoreStandView: View {
         }
         choiceTick += 1
         guard let at = items.firstIndex(where: { $0.id == version.id }) else { return }
-        let next = contiScope.flatMap { ContiChoice.pick(rest, scope: $0, song: version.song) } ?? rest.first
+        let next = contiScope.flatMap { ContiChoice.pick(rest, scope: $0, song: version.song, isProposal: isProposal) } ?? rest.first
         if let next {
             items[at] = next
             await model.load(next)
@@ -778,8 +812,25 @@ struct ScoreStandView: View {
         let songs = setCaptions.isEmpty ? items : items.filter { setCaptions[$0.song] != nil }
         guard let contiScope else { return songs }
         return songs.map { item in
-            versions[item.song].flatMap { ContiChoice.pick($0, scope: contiScope, song: item.song) } ?? item
+            versions[item.song].flatMap { ContiChoice.pick($0, scope: contiScope, song: item.song, isProposal: isProposal) } ?? item
         }
+    }
+
+    /// 「올린 v2 · 준비 중 보기」: which 콘티 this is, and the other one.
+    private func setModeChip(_ mode: SetMode) -> some View {
+        Button(action: mode.switchTo) {
+            HStack(spacing: 4) {
+                Text(mode.label).fontWeight(.semibold)
+                Text("· \(mode.other) 보기").foregroundStyle(.white.opacity(0.65))
+            }
+            .font(.caption)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color.white.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .fixedSize()
     }
 
     private func header(_ item: ScoreStandItem) -> some View {
@@ -837,6 +888,7 @@ struct ScoreStandView: View {
             ZStack(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
+                        if let setMode { setModeChip(setMode) }
                         NearbyBadge(inRow: false)
                         leadControl(inRow: false)
                         if sizeClass != .regular {
@@ -3616,5 +3668,85 @@ private struct StandShareMenu: View {
         .disabled(model.isExporting)
         .accessibilityLabel("저장·공유")
 
+    }
+}
+
+// MARK: - A 콘티 put up (ContiManifest)
+
+/// A chart as the leader's stand had it, carried in a 콘티 put up: its
+/// chords as read and corrected, and its lyric fixes.
+struct ContiManifestChart: Codable {
+    var pages: [[ScoreChord]]
+    var lyrics: [LyricFix]
+}
+
+extension ScoreStandModel {
+
+    /// The key a chart is played in on this device, without the stand: its
+    /// printed key — from its name, else its chords — moved by the shift
+    /// chosen here, else to the 순서's key. Nil until its chords are read.
+    static func playedKey(_ item: ScoreStandItem) -> String? {
+        guard let saved = ScoreEditStore.load(item.id) else { return nil }
+        let symbols = saved.pages.flatMap { $0.map(\.original) }
+        let hint = ScoreChordText.keyHint(in: item.attachment.name) ?? ScoreChordText.keyHint(in: item.song)
+        guard let root = hint?.root ?? ScoreChordText.likelyRoot(of: symbols) else { return nil }
+        let fallback = ScoreRecognition.shift(fromRoot: root, toKey: item.teamKey) ?? 0
+        let target = ((root + (savedShift(for: item.id) ?? fallback)) % 12 + 12) % 12
+        let name = Self.name(target, flats: [5, 10, 3, 8, 1, 6].contains(target))
+        guard name.count == 2 else { return name }
+        return String(name.prefix(1)) + (name.hasSuffix("b") ? "♭" : "♯")
+    }
+
+    /// The song as it goes into a 콘티 put up from this device.
+    static func manifestSong(_ item: ScoreStandItem, videoId: String?) -> ContiManifest.Song {
+        let saved = ScoreEditStore.load(item.id)
+        let chart = saved.map { ContiManifestChart(pages: $0.pages, lyrics: ScoreLyricFixStore.load(item.id)) }
+        let text = chart.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
+        return .init(title: item.song, videoId: videoId, key: playedKey(item) ?? item.teamKey,
+                     fileId: item.attachment.fileId, pages: item.pages, chart: text,
+                     correctedAt: saved?.edited == true ? saved?.correctedAt : nil)
+    }
+
+    /// Reads a chart's chords on this device and keeps them — before a 콘티
+    /// is put up, so the team gets the leader's reading rather than each
+    /// stand reading the page on its own. Pressed for, never on its own.
+    static func readAndKeep(_ item: ScoreStandItem) async -> Bool {
+        if ScoreEditStore.load(item.id) != nil { return true }
+        var data = ScoreFileCache.load(item.attachment.fileId)
+        if data == nil {
+            data = try? await URLSession.shared.data(from: item.attachment.url.directDownload).0
+            if let data, ScoreFileCache.isChart(data) { ScoreFileCache.save(data, for: item.attachment.fileId) }
+        }
+        guard let data, ScoreFileCache.isChart(data),
+              let read = await ScoreTransposer.read(data: data, only: item.pages) else { return false }
+        ScoreEditStore.save(read.pages.map(\.chords), edited: false, for: item.id)
+        return true
+    }
+
+    /// The 콘티 put up, laid onto this device before its stand opens: each
+    /// chart's reading — the leader's, unless a correction made here is
+    /// later — and, the first time a version is seen, the key it gives: a
+    /// key chosen here for an older version gives way to the new one.
+    static func adopt(_ manifest: ContiManifest, items: [ScoreStandItem]) {
+        let key = ContiManifest.fileKey(scope: manifest.scope, version: manifest.version)
+        for song in manifest.songs {
+            guard let item = items.first(where: { $0.attachment.fileId == song.fileId && $0.pages == song.pages })
+            else { continue }
+            let mark = "conti.adopted.\(item.id)"
+            if UserDefaults.standard.string(forKey: mark) != key {
+                saveShift(nil, for: item.id)
+                UserDefaults.standard.set(key, forKey: mark)
+            }
+            guard let text = song.chart,
+                  let chart = try? JSONDecoder().decode(ContiManifestChart.self, from: Data(text.utf8)) else { continue }
+            let mine = ScoreEditStore.load(item.id)
+            guard ContiManifest.takesPublished(localEdited: mine?.edited ?? false, localCorrectedAt: mine?.correctedAt,
+                                               publishedCorrectedAt: song.correctedAt) else { continue }
+            if mine?.pages == chart.pages, ScoreLyricFixStore.load(item.id) == chart.lyrics { continue }
+            ScoreEditStore.write(.init(pages: chart.pages, edited: song.correctedAt != nil, version: ScoreRecognition.version,
+                                       marksCorrections: true, correctedAt: song.correctedAt), for: item.id)
+            ScoreLyricFixStore.save(chart.lyrics, for: item.id)
+            cache[item.id] = nil
+        }
     }
 }

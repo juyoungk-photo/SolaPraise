@@ -246,6 +246,12 @@ enum TeamSampleData {
             churchNotes: churchNotes,
             attachments: attachments
         )
+        // A 콘티 put up by another leader — v1, then a v2 with a key
+        // changed and a song taken off — as a member sees it arrive.
+        if DebugHarness.samplePublished,
+           let service = services.filter({ !$0.isRehearsal && $0.date >= calendar.startOfDay(for: Date()) }).first {
+            store.installSamplePublished(for: service)
+        }
         Task { await store.loadContiFolder() }
     }
 }

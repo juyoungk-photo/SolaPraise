@@ -142,6 +142,10 @@ enum DebugHarness {
     /// Open 악보 연주모드 for the first service: -uiTestOpenStand
     static var openStand: Bool { args.contains("-uiTestOpenStand") }
 
+    /// The sample team's nearest service with a 콘티 put up by another
+    /// leader, v1 and v2 (with -uiTestTeam): what a member sees arrive.
+    static var samplePublished: Bool { args.contains("-uiTestPublished") }
+
     /// 가사 확인 opened on the stand's 코드표 with this video's description
     /// (with -uiTestScore): -uiTestLyricCheck VIDEOID
     static var lyricCheckVideo: String? {

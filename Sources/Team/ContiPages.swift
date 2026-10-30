@@ -63,11 +63,18 @@ enum ContiPages {
     }
 
     /// The app's own output — never split into songs' charts (chartContis).
-    /// Its 「콘티 PDF 만들기」 by name; a 콘티 made on the stand by the mark.
+    /// Its 「콘티 PDF 만들기」 by name; a 콘티 made on the stand by the list
+    /// the team shares on the 교정 tab (read with the sheet, so known before
+    /// the file is downloaded), by this device's own list, or by the mark.
     static func isBuilt(_ attachment: Attachment) -> Bool {
         attachment.name.hasSuffix("-콘티.pdf")
+            || sharedBuilt.contains(attachment.fileId)
             || (UserDefaults.standard.stringArray(forKey: key + ".built") ?? []).contains(attachment.fileId)
     }
+
+    /// The files the 교정 tab lists as the app's own (ContiManifest.builtPart),
+    /// set by TeamStore on every read of the sheet.
+    nonisolated(unsafe) static var sharedBuilt: Set<String> = []
 
     static func isBuilt(data: Data) -> Bool {
         (PDFDocument(data: data)?.documentAttributes?[PDFDocumentAttribute.creatorAttribute] as? String) == creator

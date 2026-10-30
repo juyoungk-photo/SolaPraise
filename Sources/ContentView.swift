@@ -47,6 +47,7 @@ struct ContentView: View {
         )
     }
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selection: Tab = Tab.defaultForNow()
     @State private var showDailyGate = false
 
@@ -213,6 +214,19 @@ struct ContentView: View {
                 print("[SharedList] publish \(channelId.prefix(6))… → \(outcome)")
                 #endif
             }
+        }
+        // Back to the app after a while: the sheet read again, so a 콘티
+        // put up since — or a chart a teammate proposed — is here without a
+        // pull to refresh. Nothing pushes it; this is when a member looks.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, !team.services.isEmpty,
+                  auth.canUseSheets || planning.isSignedIn,
+                  let sheetId = TeamSheetSource.current,
+                  Date().timeIntervalSince(team.lastLoaded ?? .distantPast) > 5 * 60 else { return }
+            #if DEBUG
+            if team.isSample { return }
+            #endif
+            Task { await team.load(sheetId: sheetId) }
         }
         .task {
             team.configure(auth: auth, planning: planning)

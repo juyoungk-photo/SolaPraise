@@ -63,6 +63,19 @@ enum SheetAudit {
         var acting: String? { churchEmail ?? mainEmail }
     }
 
+    struct Contis: Equatable {
+        struct File: Equatable {
+            let id: String
+            let name: String
+            /// The service day it is for, 「2026-11-01」.
+            let day: String
+        }
+        var records = ContiManifest.Records()
+        var manifests: [String: ContiManifest] = [:]
+        /// The 콘티 folder's files and every Attachments row.
+        var files: [File] = []
+    }
+
     struct Input {
         var schedule: [[String]]?
         var songs: [[String]]?
@@ -74,6 +87,10 @@ enum SheetAudit {
         /// The 응답 tab, when there is one (AvailabilityGrid).
         var grid: [[String]]? = nil
         var accounts = Accounts()
+        /// What the app knows of 콘티s: the 교정 tab's records, the 콘티s
+        /// put up that were read, and the files a 콘티 may be. Nil from
+        /// outside the app.
+        var contis: Contis? = nil
         /// False for a read from outside the app (Tools/audit-live-sheet),
         /// which has no sign-in to judge.
         var checksAccounts = true
@@ -94,6 +111,8 @@ enum SheetAudit {
         if let members = input.members { out += membersTab(members, grid: input.grid != nil) }
         if let grid = input.grid { out += gridTab(grid, schedule: input.schedule, members: input.members, today: input.today) }
         if let plan = input.plan, plan.count > 1 { out += undatedRows(plan, tab: "Plan", id: "plan.undated") }
+        if let plan = input.plan, let songs = input.songs { out += songsHiddenByPlan(songs: songs, plan: plan, today: input.today) }
+        if let contis = input.contis { out += contiChecks(contis, today: input.today) }
         return out.sorted { $0.severity != $1.severity ? $0.severity > $1.severity : $0.id < $1.id }
     }
 
@@ -499,6 +518,117 @@ enum SheetAudit {
     // MARK: - Shared pieces
 
     /// Rows with content but a date no parser can read — invisible rows.
+    // MARK: - Plan over Songs
+
+    /// A day the Plan tab has rows for shows the Plan tab's order, so a song
+    /// written to Songs for that day is on the sheet and nowhere in the app.
+    /// 「콘티에 추가」 wrote there and said it had added the song.
+    private static func songsHiddenByPlan(songs: [[String]], plan: [[String]], today: Date) -> [Finding] {
+        guard let planHeader = plan.first, let songHeader = songs.first,
+              TeamSheet.column(planHeader, ["type", "구분", "순서종류"]) != nil,
+              let planTitle = TeamSheet.column(planHeader, ["title", "내용", "순서"]) else { return [] }
+        let planDate = TeamSheet.column(planHeader, ["date", "날짜"]) ?? 0
+        let songDate = TeamSheet.column(songHeader, ["date", "날짜"]) ?? 0
+        let songTitle = TeamSheet.column(songHeader, ["title", "곡", "곡명", "찬양"]) ?? 2
+        let from = today.addingTimeInterval(-7 * 86_400)
+        var planned: [Date: [String]] = [:]
+        for cells in plan.dropFirst() {
+            guard let day = TeamSheet.day(cell(cells, planDate)) else { continue }
+            planned[day, default: []].append(cell(cells, planTitle))
+        }
+        var hidden: [String] = []
+        for (offset, cells) in songs.enumerated() where offset > 0 {
+            let title = cell(cells, songTitle)
+            guard !title.isEmpty, let day = TeamSheet.day(cell(cells, songDate)), day >= from,
+                  let titles = planned[day], !titles.contains(where: { PlanSongTitle.sameSong($0, title) }) else { continue }
+            hidden.append("\(offset + 1)번 줄 「\(PlanSongTitle.split(title).title)」")
+        }
+        guard !hidden.isEmpty else { return [] }
+        return [.init(id: "plan.hidesSongs", severity: .warning, area: "Plan 탭",
+                      title: "순서에 보이지 않는 곡 \(hidden.count)개",
+                      detail: "Plan 탭에 순서가 있는 날이라 Songs 탭의 \(hidden.prefix(4).joined(separator: ", "))이 앱의 순서에 나오지 않습니다. Plan 탭에 옮겨 적어 주세요.")]
+    }
+
+    // MARK: - 콘티 put up
+
+    /// What can go wrong once a 콘티 is put up and PDFs are made of it.
+    private static func contiChecks(_ c: Contis, today: Date) -> [Finding] {
+        var out: [Finding] = []
+        let area = "콘티"
+        func label(_ key: String) -> String {
+            guard let parsed = ContiManifest.parseFileKey(key) else { return key }
+            let parts = parsed.scope.split(separator: "|", maxSplits: 1).map(String.init)
+            let day = TeamSheet.day(parts[0]).map { $0.formatted(.dateTime.month(.defaultDigits).day()) } ?? parts[0]
+            return "\(day) \(parts.count > 1 ? parts[1] : "") v\(parsed.version)"
+        }
+        let recent = today.addingTimeInterval(-7 * 86_400)
+        func isRecent(_ key: String) -> Bool {
+            guard let scope = ContiManifest.parseFileKey(key)?.scope,
+                  let day = TeamSheet.day(String(scope.prefix { $0 != "|" })) else { return false }
+            return day >= recent
+        }
+
+        // Cells missing: a write that stopped, or a row cleared by hand.
+        let broken = c.records.manifests.keys.filter { !c.records.isComplete($0) && isRecent($0) }.sorted()
+        if !broken.isEmpty {
+            out.append(.init(id: "conti.manifestBroken", severity: .problem, area: area,
+                             title: "올린 콘티 기록 \(broken.count)개가 일부만 남아 있습니다",
+                             detail: "\(broken.map(label).joined(separator: ", ")) — 멤버 앱에서 보이지 않습니다. 콘티를 다시 올리면 다음 버전으로 기록됩니다. 숨은 교정 탭의 행은 손으로 지우지 마세요."))
+        }
+
+        // One version, two things: two devices put it up at once, or a file
+        // in the 콘티 folder carries the number of one put up in the app.
+        var clashes = c.records.clashes.filter(isRecent).map(label)
+        let scopesByDay = Dictionary(grouping: c.records.manifests.keys.compactMap { ContiManifest.parseFileKey($0)?.scope },
+                                     by: { String($0.prefix { $0 != "|" }) })
+        for key in c.records.manifests.keys where isRecent(key) {
+            guard let parsed = ContiManifest.parseFileKey(key) else { continue }
+            let day = String(parsed.scope.prefix { $0 != "|" })
+            let title = String(parsed.scope.drop { $0 != "|" }.dropFirst()).replacingOccurrences(of: " ", with: "")
+            let alone = Set(scopesByDay[day] ?? []).count == 1
+            let same = c.files.filter { file in
+                file.day == day && c.records.built[file.id] == nil
+                    && ContiManifest.fileVersion(file.name) == parsed.version
+                    && (alone || file.name.replacingOccurrences(of: " ", with: "").contains(title))
+                    && file.name.range(of: #"(?i)(?:^|[\s_\-(])v(?:er)?\.?\s*\d"#, options: .regularExpression) != nil
+            }
+            if let file = same.first { clashes.append("\(label(key)) · 파일 「\(file.name)」") }
+        }
+        if !clashes.isEmpty {
+            out.append(.init(id: "conti.versionClash", severity: .warning, area: area,
+                             title: "같은 버전 번호가 둘 있습니다",
+                             detail: "\(clashes.sorted().joined(separator: ", ")). 멤버 앱은 앱에서 올린 콘티를 씁니다. 파일 이름의 버전을 고치거나 콘티를 다시 올려 다음 번호로 맞추세요."))
+        }
+
+        // A PDF the app made, saved again under its name: no longer marked
+        // as the app's, so it would be read as charts — transposed twice.
+        let builtNames = Set(c.files.filter { c.records.built[$0.id] != nil }.map(\.name))
+        let copies = c.files.filter { builtNames.contains($0.name) && c.records.built[$0.id] == nil }
+        if !copies.isEmpty {
+            out.append(.init(id: "conti.builtCopy", severity: .warning, area: area,
+                             title: "앱이 만든 콘티 PDF의 사본 \(copies.count)개",
+                             detail: "「\(copies.map(\.name).prefix(3).joined(separator: "」, 「"))」 — 키를 옮기고 교정한 페이지가 원본 악보로 읽힐 수 있습니다. 사본을 지워 주세요."))
+        }
+
+        // A chart the newest 콘티 put up names that is no longer there.
+        let ids = Set(c.files.map(\.id))
+        var missing: [String] = []
+        for key in c.records.manifests.keys {
+            guard let parsed = ContiManifest.parseFileKey(key), let manifest = c.manifests[key],
+                  let day = TeamSheet.day(String(parsed.scope.prefix { $0 != "|" })), day >= today,
+                  c.records.versions(scope: parsed.scope).first == parsed.version else { continue }
+            for song in manifest.songs where song.fileId.map({ !ids.contains($0) }) ?? false {
+                missing.append("\(label(key)) 「\(PlanSongTitle.split(song.title).title)」")
+            }
+        }
+        if !missing.isEmpty {
+            out.append(.init(id: "conti.missingChart", severity: .warning, area: area,
+                             title: "올린 콘티의 악보 \(missing.count)개가 지워졌습니다",
+                             detail: "\(missing.sorted().prefix(4).joined(separator: ", ")) — 멤버 앱에서 그 곡이 빠집니다. 악보를 다시 올리고 콘티를 다시 올려 주세요."))
+        }
+        return out
+    }
+
     private static func undatedRows(_ rows: [[String]], tab: String, id: String,
                                     ignoringShifted shifted: [Int] = []) -> [Finding] {
         guard let header = rows.first else { return [] }

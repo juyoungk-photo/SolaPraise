@@ -330,14 +330,15 @@ final class TeamStore: ObservableObject {
         // On a sheet answered on the 응답 tab, Signups is history: checked
         // as live, its old duplicates counted against a sheet with none.
         let key = AuditKey(schedule: rawSchedule, songs: rawSongs, signups: usesGrid ? nil : rawSignups,
-                           members: rawMembers, plan: rawPlan, grid: rawGrid, accounts: accounts)
+                           members: rawMembers, plan: rawPlan, grid: rawGrid, accounts: accounts,
+                           contis: auditContis)
         // Asked on every redraw of 예배 준비 — scrolling included, where
         // running it each time held up the first frames — so kept until
         // what it reads changes. Unchanged arrays compare by their storage.
         if let lastAudit, lastAudit.key == key { return lastAudit.findings }
         let findings = SheetAudit.run(SheetAudit.Input(
             schedule: key.schedule, songs: key.songs, signups: key.signups,
-            members: key.members, plan: key.plan, grid: key.grid, accounts: accounts))
+            members: key.members, plan: key.plan, grid: key.grid, accounts: accounts, contis: key.contis))
         lastAudit = (key, findings)
         return findings
     }
@@ -345,7 +346,27 @@ final class TeamStore: ObservableObject {
     private struct AuditKey: Equatable {
         var schedule, songs, signups, members, plan, grid: [[String]]?
         var accounts: SheetAudit.Accounts
+        var contis: SheetAudit.Contis?
     }
+
+    /// What 워크플로 점검 checks of the 콘티s put up: kept with them, so the
+    /// audit's memo compares one value rather than rebuilding it per redraw.
+    private var auditContis: SheetAudit.Contis? {
+        guard !contiRecords.manifests.isEmpty || !contiRecords.built.isEmpty else { return nil }
+        if let kept = keptAuditContis, kept.records == contiRecords, kept.attachments == attachments,
+           kept.folder == contiFiles.map(\.id) { return kept.value }
+        let day = TeamSheet.dateFormatter
+        let files = attachments.values.flatMap { $0 }.map {
+            SheetAudit.Contis.File(id: $0.fileId, name: $0.name, day: day.string(from: $0.date))
+        } + contiFiles.compactMap { file in
+            file.date.map { SheetAudit.Contis.File(id: file.id, name: file.name, day: day.string(from: $0)) }
+        }
+        let value = SheetAudit.Contis(records: contiRecords, manifests: contiManifests, files: files)
+        keptAuditContis = (contiRecords, attachments, contiFiles.map(\.id), value)
+        return value
+    }
+    private var keptAuditContis: (records: ContiManifest.Records, attachments: [Date: [Attachment]],
+                                  folder: [String], value: SheetAudit.Contis)?
     private var lastAudit: (key: AuditKey, findings: [SheetAudit.Finding])?
 
     @Published private(set) var isLoading = false
@@ -450,6 +471,26 @@ final class TeamStore: ObservableObject {
         rawMembers = [["Name", "Email"]] + members.sorted().map { ["", $0] }
         self.isReadOnly = false
         self.lastLoaded = Date()
+    }
+#endif
+
+#if DEBUG
+    /// Two 콘티s put up for a service by someone else — the second with the
+    /// first song's key changed and the last song taken off.
+    func installSamplePublished(for service: TeamService) {
+        let scope = ContiChoice.scope(service)
+        let songs = plan(for: service).filter { $0.kind == .song }.map { item -> ContiManifest.Song in
+            let chart = attachments(for: service).first { PlanSongTitle.sameSong($0.song, item.title) }
+            return .init(title: item.title, videoId: item.videoId, key: item.key, fileId: chart?.fileId)
+        }
+        var second = Array(songs.dropLast())
+        if !second.isEmpty { second[0].key = "A" }
+        for manifest in [ContiManifest(version: 1, scope: scope, by: "다른 리더", at: Date().addingTimeInterval(-86_400), songs: songs),
+                         ContiManifest(version: 2, scope: scope, by: "다른 리더", at: Date(), songs: second)] {
+            let key = ContiManifest.fileKey(scope: scope, version: manifest.version)
+            contiRecords.manifests[key] = [.init(row: manifest.version + 1, index: 1, total: 1, stamp: "sample")]
+            contiManifests[key] = manifest
+        }
     }
 #endif
 
@@ -833,6 +874,7 @@ final class TeamStore: ObservableObject {
                 if services.isEmpty {
                     apply(kept)
                     contiFiles = kept.contiFiles.map { ContiFolder.File(id: $0.id, name: $0.name, modified: $0.modified) }
+                    showKeptManifests()
                 }
                 offlineSince = kept.savedAt
                 errorMessage = nil
@@ -843,6 +885,8 @@ final class TeamStore: ObservableObject {
         }
         // Drive, not the sheet: after, so the sheet is on screen first.
         await loadContiFolder()
+        // The 콘티s put up, and the files the app made (교정 tab).
+        await loadContiRecords(sheetId: sheetId, client: client)
         // Kept for a read that fails later, with the 콘티 folder as listed.
         if var tables = snapshotPending {
             tables.contiFiles = contiFiles.map { TeamSnapshot.ContiFile(id: $0.id, name: $0.name, modified: $0.modified) }
@@ -886,6 +930,7 @@ final class TeamStore: ObservableObject {
         guard services.isEmpty, let kept = TeamSnapshot.load(sheetId: sheetId) else { return }
         apply(kept)
         contiFiles = kept.contiFiles.map { ContiFolder.File(id: $0.id, name: $0.name, modified: $0.modified) }
+        showKeptManifests()
         offlineSince = kept.savedAt
     }
 
@@ -1237,14 +1282,20 @@ final class TeamStore: ObservableObject {
     /// the Attachments tab as the service's file, so every app lists it as
     /// the newest 콘티 and the sheet links to it. A message for the person.
     func uploadConti(_ data: Data, name: String, service: TeamService, sheetId: String, by who: String) async -> String {
+        // The same version made again — pressed twice, or on the leader's
+        // other device — replaces the file rather than standing beside it:
+        // its bytes differ every time, so no fingerprint would catch it.
         if let failure = await attach(data: data, name: name, mimeType: "application/pdf", song: "",
-                                      to: service, sheetId: sheetId, by: who, folder: ContiFolder.folderId) {
+                                      to: service, sheetId: sheetId, by: who, replacingSameName: true,
+                                      folder: ContiFolder.folderId) {
             return "팀에 올리지 못했습니다: \(failure)\n공유 창에서 직접 저장하세요."
         }
-        // The app's own: never taken back as charts (chartContis), on
-        // this device at once — on others by the mark in the file.
+        // The app's own: never taken back as charts (chartContis) — on this
+        // device at once, on others by the 교정 tab's list before they
+        // download it, and by the mark in the file after.
         if let uploaded = attachments(for: service).last(where: { $0.name == name }) {
             ContiPages.markBuilt(uploaded.fileId)
+            await shareBuilt(fileId: uploaded.fileId, name: name, version: ContiFolder.version(in: name))
         }
         await loadContiFolder()
         return lastUploadWentToFolder
@@ -2272,6 +2323,196 @@ final class TeamStore: ObservableObject {
         return await fetchCorrection(fileId: fileId, part: CorrectionsTab.pageMapPart)?.entry.pages
     }
 
+    // MARK: - 콘티 put up (ContiManifest)
+
+    /// What the 교정 tab says about 콘티s, as of the last read: each one
+    /// put up, and the files the app made.
+    @Published private(set) var contiRecords = ContiManifest.Records()
+    /// The 콘티s put up that have been read, by file key.
+    @Published private(set) var contiManifests: [String: ContiManifest] = [:]
+
+    /// The 콘티s put up for a service, newest first — whole ones only.
+    func manifests(for service: TeamService) -> [ContiManifest] {
+        let scope = ContiChoice.scope(service)
+        return contiRecords.versions(scope: scope).compactMap {
+            contiManifests[ContiManifest.fileKey(scope: scope, version: $0)]
+        }
+    }
+
+    func latestManifest(for service: TeamService) -> ContiManifest? { manifests(for: service).first }
+
+    /// The version a service's next 콘티 takes: one numbering for the files
+    /// in the 콘티 folder and the 콘티s put up here (ContiManifest.nextVersion).
+    func nextContiVersion(for service: TeamService) -> Int {
+        ContiManifest.nextVersion(
+            fileVersions: contis(for: service).map { ContiFolder.version(in: $0.name) },
+            manifestVersions: contiRecords.versions(scope: ContiChoice.scope(service)))
+    }
+
+    /// The 교정 tab's index, read with the sheet — four columns, never the
+    /// bodies — and the 콘티s put up for services near now, read once each
+    /// and kept on the device. A 콘티 put up is never written over, so one
+    /// read is enough for good.
+    private func loadContiRecords(sheetId: String, client: SheetsClient) async {
+        guard hasCorrectionsTab else { return }
+        let tab = CorrectionsTab.tab
+        guard let columns = try? await client.readColumns(
+                sheetId: sheetId, ranges: ["\(tab)!A:A", "\(tab)!C:C", "\(tab)!D:D", "\(tab)!G:G"]),
+              columns.count == 4 else { return }
+        correctionRows = CorrectionsTab.index(files: columns[0], parts: columns[1], revisions: columns[2])
+        let records = ContiManifest.records(files: columns[0], parts: columns[1], revisions: columns[2], stamps: columns[3])
+        ContiPages.sharedBuilt = Set(records.built.keys)
+
+        var kept = ContiManifestKept.load()
+        let today = Calendar.current.startOfDay(for: Date())
+        // The two newest of each service from three weeks back: the one to
+        // play from, and the one before it to say what changed.
+        var wanted: [String] = []
+        var byScope: [String: [Int]] = [:]
+        for key in records.manifests.keys {
+            guard let parsed = ContiManifest.parseFileKey(key) else { continue }
+            byScope[parsed.scope, default: []].append(parsed.version)
+        }
+        for (scope, versions) in byScope {
+            guard let day = TeamSheet.dateFormatter.date(from: String(scope.prefix { $0 != "|" })),
+                  day >= today.addingTimeInterval(-21 * 86_400) else { continue }
+            for version in versions.sorted(by: >).prefix(2) {
+                let key = ContiManifest.fileKey(scope: scope, version: version)
+                guard records.isComplete(key), let cells = records.manifests[key] else { continue }
+                if kept.texts[key]?.signature != ContiManifestKept.signature(cells) { wanted.append(key) }
+            }
+        }
+        if !wanted.isEmpty {
+            let layout = CorrectionsTab.Layout.standard
+            let column = TeamSheet.columnLetter(layout.body)
+            let cells = wanted.flatMap { key in records.manifests[key]!.map { (key, $0) } }
+            if let bodies = try? await client.readColumns(
+                sheetId: sheetId, ranges: cells.map { "\(tab)!\(column)\($0.1.row)" }), bodies.count == cells.count {
+                for key in wanted {
+                    let parts = cells.indices.filter { cells[$0].0 == key }
+                        .map { (cells[$0].1.index, cells[$0].1.total, bodies[$0].first ?? "") }
+                    if let text = ContiManifest.join(parts), ContiManifest.decode(text) != nil {
+                        kept.texts[key] = .init(signature: ContiManifestKept.signature(records.manifests[key]!), text: text)
+                    }
+                }
+            }
+        }
+        kept.records = records
+        kept.save()
+        contiRecords = records
+        contiManifests = kept.manifests
+    }
+
+    /// The 콘티s put up, as last read — for a sheet that cannot be read now.
+    private func showKeptManifests() {
+        let kept = ContiManifestKept.load()
+        contiRecords = kept.records
+        contiManifests = kept.manifests
+        ContiPages.sharedBuilt = Set(kept.records.built.keys)
+    }
+
+    /// Puts the 콘티 up for the team: the songs as they stand, under the
+    /// next version, as rows of the 교정 tab — read back, and put up again
+    /// as the version after if another device put the same one up first.
+    func publishConti(songs: [ContiManifest.Song], service: TeamService, by who: String) async -> Result<ContiManifest, PublishError> {
+        let scope = ContiChoice.scope(service)
+        let name = who.isEmpty ? "" : (rosterName(for: who) ?? who)
+        #if DEBUG
+        if isSample {
+            let version = nextContiVersion(for: service)
+            let manifest = ContiManifest(version: version, scope: scope, by: name, at: Date(), songs: songs)
+            let key = ContiManifest.fileKey(scope: scope, version: version)
+            contiRecords.manifests[key] = [.init(row: 0, index: 1, total: 1, stamp: "sample")]
+            contiManifests[key] = manifest
+            return .success(manifest)
+        }
+        #endif
+        guard let client, let sheetId = TeamSheetSource.current else { return .failure(.failed("시트에 연결되어 있지 않습니다.")) }
+        let layout = CorrectionsTab.Layout.standard
+        let width = CorrectionsTab.header.count
+        let lastColumn = TeamSheet.columnLetter(width - 1)
+        do {
+            try await ensureCorrectionsTab(sheetId: sheetId, client: client)
+            for _ in 0..<3 {
+                await loadContiRecords(sheetId: sheetId, client: client)
+                let version = nextContiVersion(for: service)
+                let manifest = ContiManifest(version: version, scope: scope, by: name, at: Date(), songs: songs)
+                guard let text = manifest.encoded() else { return .failure(.failed("콘티를 기록하지 못했습니다.")) }
+                let bodies = ContiManifest.chunks(text, limit: CorrectionsTab.largestBody)
+                let key = ContiManifest.fileKey(scope: scope, version: version)
+                let stamp = TeamSheet.dateFormatter.string(from: Date()) + " · " + String(UUID().uuidString.prefix(6))
+                var rows: [Int] = []
+                for (offset, body) in bodies.enumerated() {
+                    var cells = Array(repeating: "", count: width)
+                    cells[layout.file] = key
+                    cells[layout.song] = "콘티 v\(version) · \(service.title)"
+                    cells[layout.part] = ContiManifest.partName(offset + 1, of: bodies.count)
+                    cells[layout.revision] = String(version)
+                    cells[layout.body] = body
+                    cells[layout.by] = name
+                    cells[layout.at] = stamp
+                    guard let row = try await client.append(sheetId: sheetId, tab: CorrectionsTab.tab, row: cells) else {
+                        return .failure(.failed("콘티를 시트에 쓰지 못했습니다."))
+                    }
+                    rows.append(row)
+                }
+                await loadContiRecords(sheetId: sheetId, client: client)
+                if contiRecords.manifests[key]?.first?.stamp == stamp, contiRecords.isComplete(key) {
+                    var kept = ContiManifestKept.load()
+                    kept.texts[key] = .init(signature: ContiManifestKept.signature(contiRecords.manifests[key]!), text: text)
+                    kept.save()
+                    contiManifests[key] = manifest
+                    return .success(manifest)
+                }
+                // Another device's v\(version) landed first: ours comes off,
+                // and goes up as the version after it.
+                try? await client.batchWrite(sheetId: sheetId, updates: rows.map { row in
+                    ("\(CorrectionsTab.tab)!A\(row):\(lastColumn)\(row)", [[String](repeating: "", count: width)])
+                })
+            }
+            return .failure(.failed("다른 기기에서 같은 때 올려 기록하지 못했습니다. 다시 올려 주세요."))
+        } catch SheetsClient.SheetsError.http(403, _) {
+            isReadOnly = true
+            return .failure(.noAccess)
+        } catch {
+            return .failure(.failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription))
+        }
+    }
+
+    enum PublishError: Error {
+        case noAccess, failed(String)
+        var message: String {
+            switch self {
+            case .noAccess: return "이 계정은 팀 시트를 고칠 수 없어 올리지 못했습니다."
+            case .failed(let why): return why
+            }
+        }
+    }
+
+    /// A PDF of a 콘티 made here, listed on the 교정 tab as the app's own:
+    /// every device knows it before downloading it, and none splits it into
+    /// charts — a page already transposed and corrected, read again as a
+    /// chart, would be transposed twice.
+    func shareBuilt(fileId: String, name: String, version: Int) async {
+        ContiPages.sharedBuilt.insert(fileId)
+        #if DEBUG
+        if isSample { contiRecords.built[fileId] = version; return }
+        #endif
+        guard let client, let sheetId = TeamSheetSource.current else { return }
+        guard (try? await ensureCorrectionsTab(sheetId: sheetId, client: client)) != nil else { return }
+        let layout = CorrectionsTab.Layout.standard
+        var cells = Array(repeating: "", count: CorrectionsTab.header.count)
+        cells[layout.file] = fileId
+        cells[layout.song] = name
+        cells[layout.part] = ContiManifest.builtPart
+        cells[layout.revision] = String(version)
+        cells[layout.by] = lastActingEmail.flatMap { rosterName(for: $0) } ?? ""
+        cells[layout.at] = TeamSheet.dateFormatter.string(from: Date())
+        if (try? await client.append(sheetId: sheetId, tab: CorrectionsTab.tab, row: cells)) != nil {
+            contiRecords.built[fileId] = version
+        }
+    }
+
     enum ShareEditsError: Error {
         case noAccess, notFound, moved, failed(String)
     }
@@ -2363,6 +2604,13 @@ final class TeamStore: ObservableObject {
         return members.contains {
             $0.isLeader && $0.email.lowercased() == email
         }
+    }
+
+    /// A leader on the Members tab — whoever this device is signed in as.
+    /// For telling a leader's chart from a member's proposal.
+    func isLeader(email: String) -> Bool {
+        let email = email.lowercased()
+        return members.contains { $0.isLeader && $0.email.lowercased() == email }
     }
 
     /// The Schedule tab's own spelling of a part.
@@ -3096,6 +3344,16 @@ final class TeamStore: ObservableObject {
         }
         #endif
         guard let client else { return .failed("시트에 연결되어 있지 않습니다.") }
+        // A day the Plan tab orders shows the Plan tab's 순서: a song written
+        // to Songs for it would be on the sheet and nowhere in the app — and
+        // was said to be added all the same (SheetAudit plan.hidesSongs).
+        if let planned = plans[Calendar.current.startOfDay(for: service.date)], !planned.isEmpty {
+            if let videoId, planned.contains(where: { $0.videoId == videoId }) { return .alreadyThere }
+            let written = await appendPlanItem(title: title, kind: .song, minutes: nil, key: key,
+                                               url: videoId.flatMap(YouTubeID.watchURL), notes: notes,
+                                               to: service, sheetId: sheetId)
+            return written ? .added : .failed("Plan 탭에 쓰지 못했습니다.")
+        }
         do {
             let existing = try await rawSongRows(sheetId: sheetId)
             let layout = SongLayout(header: existing.first ?? [])

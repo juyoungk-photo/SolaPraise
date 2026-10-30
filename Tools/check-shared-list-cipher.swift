@@ -12,7 +12,7 @@
 //  Run:
 //      swiftc -O -o /tmp/listcipher \
 //          Sources/Feed/SharedListCipher.swift Sources/Feed/SharedChannelList.swift \
-//          Sources/Team/ContiFolder.swift Sources/Team/Keychain.swift \
+//          Sources/Team/ContiFolder.swift Sources/Team/ContiManifest.swift Sources/Team/Keychain.swift \
 //          Tools/check-shared-list-cipher.swift
 //      /tmp/listcipher
 //

@@ -404,6 +404,9 @@ struct SettingsView: View {
                      : "콘티 \(team.contiFiles.count)개를 읽었습니다." + (team.contiFolderProblem.map { " " + $0 } ?? ""))
                     .font(.caption2)
                     .foregroundStyle(team.contiFolderProblem == nil ? Color.secondary : Color.orange)
+                Text("준비하는 동안의 순서와 악보는 팀 시트에 그대로 쓰이고, 멤버에게는 「준비 중」으로 보입니다. 「콘티 v1 올리기」를 누르면 그때의 곡·악보·키·코드 교정이 기록되어 멤버 앱의 전체 악보가 그 콘티로 열립니다. PDF는 인쇄하거나 앱 없이 볼 사람, 그림까지 보낼 때만 따로 만듭니다. 폴더의 파일과 앱에서 올린 콘티는 버전 번호를 함께 씁니다.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
             // Appears once the first 악보 has been uploaded from this device,

@@ -14,8 +14,12 @@
 //
 //  Read without signing in: through the Drive API with the app's key when
 //  the key allows Drive, otherwise from the folder's public listing page.
-//  The app does not write here — its Drive permission (drive.file) reaches
-//  only files the app made.
+//  The app writes only one kind of file here: a PDF of a 콘티 put up
+//  (「PDF로 내보내기 — v3」), when the account may write to the folder —
+//  else into the app's own folder. Its Drive permission (drive.file)
+//  reaches only files the app made, so it never touches the team's own.
+//  The versions put up in the app and the files here share one numbering
+//  (ContiManifest.nextVersion).
 //
 //  The folder is set in the gitignored config (CONTI_FOLDER_ID) or pasted
 //  in Settings; the repository is public and names no folder.
@@ -79,13 +83,7 @@ enum ContiFolder {
         return nil
     }
 
-    static func version(in name: String) -> Int {
-        let stem = (name as NSString).deletingPathExtension
-        guard let range = stem.range(of: #"(?i)(?:^|[\s_\-(])v(?:er)?\.?\s*(\d{1,2})(?:\)|$|\s)"#, options: .regularExpression),
-              let number = stem[range].split(whereSeparator: { !$0.isNumber }).last.flatMap({ Int($0) })
-        else { return 1 }
-        return number
-    }
+    static func version(in name: String) -> Int { ContiManifest.fileVersion(name) }
 
     /// One service's 콘티 files, newest version first.
     static func versions(for day: Date, in files: [File]) -> [File] {
