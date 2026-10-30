@@ -11,10 +11,12 @@
 //
 //  So a finished service's songs go into one standing playlist. Not a
 //  playlist per service: nobody opens fifty playlists of four songs. One
-//  list, newest at the end, which is a set list history you can scroll.
+//  list, newest at the top, which is a set list history you can scroll.
 //
-//  Additive and idempotent. Archiving the same service twice adds nothing
-//  the second time, because the run is a tap and taps get repeated.
+//  One entry per song. A song sung again moves up to the newest service
+//  rather than being added twice (ArchiveOrder), so archiving the same
+//  service twice changes nothing the second time — the run is a tap and
+//  taps get repeated.
 //
 
 import Foundation
@@ -33,6 +35,7 @@ final class ServiceArchive: ObservableObject {
 
     struct Outcome {
         let added: Int
+        /// Already in the list, and moved up to this service.
         let alreadyThere: Int
         let playlistId: String
         var isNothingNew: Bool { added == 0 && alreadyThere > 0 }
@@ -104,12 +107,24 @@ final class ServiceArchive: ObservableObject {
             // songs a week for years, and a partial read would start adding
             // duplicates the moment it outgrew the window.
             let existing = try await client.playlistItems(playlistId: playlistId)
-            let have = Set(existing.compactMap(\.videoId))
+            let steps = ArchiveOrder.plan(
+                existing: existing.map { .init(itemId: $0.id, videoId: $0.videoId) },
+                wanted: wanted.map(\.videoId)
+            )
 
             var added = 0
-            for song in wanted where !have.contains(song.videoId) {
-                try await client.addVideo(song.videoId, to: playlistId)
-                added += 1
+            for step in steps {
+                switch step {
+                case .remove(let itemId):
+                    try await client.removePlaylistItem(itemId: itemId)
+                case .move(let itemId, let videoId, let slot):
+                    _ = try await client.movePlaylistItem(
+                        itemId: itemId, playlistId: playlistId, videoId: videoId, to: slot
+                    )
+                case .add(let videoId, let slot):
+                    _ = try await client.addVideo(videoId, to: playlistId, at: slot)
+                    added += 1
+                }
             }
             let outcome = Outcome(
                 added: added,
@@ -147,11 +162,11 @@ final class ServiceArchive: ObservableObject {
 
     private func describe(_ outcome: Outcome) -> String {
         if outcome.added == 0 {
-            return "이미 모두 보관되어 있습니다."
+            return "이미 모두 있던 곡이라 맨 위로 옮겼습니다."
         }
         if outcome.alreadyThere == 0 {
             return "\(outcome.added)곡을 「\(Self.playlistTitle)」에 보관했습니다."
         }
-        return "\(outcome.added)곡 보관, \(outcome.alreadyThere)곡은 이미 있었습니다."
+        return "\(outcome.added)곡 보관, 이미 있던 \(outcome.alreadyThere)곡은 맨 위로 옮겼습니다."
     }
 }

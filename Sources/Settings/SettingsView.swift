@@ -717,7 +717,7 @@ struct SettingsView: View {
             Text("작업실과 보관")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                Text("예배가 끝나면 「예배」 탭에서 그 날의 찬양을 「\(ServiceArchive.playlistTitle)」로 보관할 수 있습니다. 이미 보관한 예배는 다시 보관되지 않습니다 — 기록을 지우면 다시 보관할 수 있습니다.")
+                Text("예배가 끝나면 「예배」 탭에서 그 날의 찬양을 「\(ServiceArchive.playlistTitle)」로 보관할 수 있습니다. 최근 예배가 맨 위에 오고, 전에 부른 곡은 두 번 들어가지 않고 맨 위로 옮겨집니다. 이미 보관한 예배는 다시 보관되지 않습니다 — 기록을 지우면 다시 보관할 수 있습니다.")
                 Text("「음원 찾기」는 애플 스토어에서 실제 음원을 찾아 구매 페이지로 연결하고, 받은 파일은 작업실에서 코드 분석으로 넘어갑니다.")
                 Text(AppLayout.usesCustomTabBar
                      ? "작업실은 아래 탭에 있습니다."
