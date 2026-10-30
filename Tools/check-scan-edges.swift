@@ -4,8 +4,9 @@
 //
 //  Checks that ScanEdges finds a scanner's black frame — one row along
 //  the top, two columns down the right, a broken line down the left —
-//  and leaves alone a clean page, a printed border a margin in, and a
-//  staff line that reaches the edge on one row only.
+//  and a thick black padding with a grey seam, each taken a safe margin
+//  further in; and leaves alone a clean page, a printed border well in,
+//  and a staff line that reaches the edge on one row only.
 //
 //  WHY THIS EXISTS: the frame inverted is a white line round the dark
 //  page, which the user saw on a scanned chart; a rule too eager would
@@ -45,15 +46,35 @@ struct CheckScanEdges {
         for x in 0..<width { gray[x] = 3 }
         for y in 0..<height { gray[y * width + width - 1] = 2; gray[y * width + width - 2] = 40 }
         for y in 0..<height where y % 10 < 7 { gray[y * width] = 5 }
+        let m = ScanEdges.margin
         let frame = ScanEdges.frame(gray: gray, width: width, height: height)
-        expect(frame == ScanEdges.Frame(top: 1, bottom: 0, left: 1, right: 2), "the frame as drawn, got \(frame)")
+        expect(frame == ScanEdges.Frame(top: 1 + m, bottom: 0, left: 1 + m, right: 2 + m), "the frame as drawn, a margin in, got \(frame)")
 
         let erased = ScanEdges.erased(gray, width: width, height: height, frame: frame)
         expect(erased[0] == 255 && erased[5 * width + width - 2] == 255, "the frame erased to paper")
         expect(erased[20 * width + 100] == 0 && erased[400 * width + 300] == 0, "the border and the line kept")
         var count = 0
         ScanEdges.forEachPixel(of: frame, width: width, height: height) { _ in count += 1 }
-        expect(count == width + (height - 1) * 3, "every frame pixel visited once, got \(count)")
+        let (t, l, r) = (frame.top, frame.left, frame.right)
+        expect(count == width * t + (height - t) * (l + r), "every frame pixel visited once, got \(count)")
+
+        // A photo's thick black padding — forty pixels each side — with the
+        // seam a JPEG leaves: two rows of grey, 120 then 200, between it
+        // and the paper. The 120 row counts as frame, the 200 row is the
+        // seam the margin takes.
+        var padded = [UInt8](repeating: 250, count: width * height)
+        for y in 0..<height { for x in 0..<width where y < 40 || y >= height - 40 || x < 40 || x >= width - 40 { padded[y * width + x] = 8 } }
+        for x in 40..<(width - 40) { padded[40 * width + x] = 120; padded[41 * width + x] = 200 }
+        for y in 120..<130 { for x in 60..<300 { padded[y * width + x] = 0 } }   // a word near the top
+        let thick = ScanEdges.frame(gray: padded, width: width, height: height)
+        expect(thick == ScanEdges.Frame(top: 41 + m, bottom: 40 + m, left: 40 + m, right: 40 + m), "a thick padding and its seam, got \(thick)")
+        expect(41 < thick.top && thick.top < 120, "the seam taken, the word below it not")
+
+        // No deeper than an eighth of the page: a page that is mostly dark
+        // is not all frame.
+        let dark = [UInt8](repeating: 10, count: width * height)
+        let all = ScanEdges.frame(gray: dark, width: width, height: height)
+        expect(all.top <= width / 8 + m && all.left <= width / 8 + m, "a dark page taken an eighth deep at most, got \(all)")
 
         if failures == 0 { print("all scan edge checks passed") } else { print("\(failures) scan edge check(s) failed"); exit(1) }
     }

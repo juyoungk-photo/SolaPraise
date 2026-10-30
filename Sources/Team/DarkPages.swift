@@ -126,7 +126,8 @@ final class DarkPageRenderer: @unchecked Sendable {
     /// the user saw the shade arrive late on every opening, and the
     /// frame's white line before the page was made.
     struct Analysis: Codable {
-        static let version = 1
+        /// 2: the frame found deeper and taken a safe margin further in.
+        static let version = 2
         var version = Self.version
         var frame = ScanEdges.Frame()
         var staves: [Staff] = []
@@ -218,12 +219,14 @@ final class DarkPageRenderer: @unchecked Sendable {
     /// The dark page alone, before its shade: a frame or two sooner than
     /// `render`, for the moment the page is first shown — the filter the
     /// view shows until then cannot take a scanner's frame off.
+    /// Nothing else is worked out first — not the staves, not the key —
+    /// so it comes in a frame or two, the frame already black.
     func base(_ page: UIImage, watermark: Bool) async -> Result? {
         if let done = cached(page, watermark: watermark) { return done }
         return await Task.detached(priority: .userInitiated) { () -> Result? in
-            guard let cg = page.cgImage, let ready = self.prepare(cg) else { return nil }
-            if let done = self.byKey.object(forKey: "\(ready.key)-\(watermark)" as NSString)?.result { return done }
-            guard let dark = Self.inverted(cg, blanking: ready.analysis.frame) else { return nil }
+            guard let cg = page.cgImage, let gray = ScoreRecognition.grayscale(cg) else { return nil }
+            let frame = ScanEdges.frame(gray: gray, width: cg.width, height: cg.height)
+            guard let dark = Self.inverted(cg, blanking: frame) else { return nil }
             return Result(image: UIImage(cgImage: dark, scale: page.scale, orientation: page.imageOrientation),
                           shade: nil, chords: nil, watermarkCleaned: watermark)
         }.value
@@ -302,7 +305,9 @@ final class DarkPageRenderer: @unchecked Sendable {
     /// there the staff shade stands.
     func detail(for page: UIImage) async -> Detail? {
         if let done = detailCache.object(forKey: page) { return done.detail }
-        let made = await Task.detached(priority: .userInitiated) { () -> Detail? in
+        // Behind the dark pages themselves: the shade can come a moment
+        // later, the page cannot.
+        let made = await Task.detached(priority: .utility) { () -> Detail? in
             guard let cg = page.cgImage, let ready = self.prepare(cg) else { return nil }
             if let done = self.detailByKey.object(forKey: ready.key as NSString)?.detail { return done }
             let gray = ready.gray
@@ -384,8 +389,8 @@ final class DarkPageRenderer: @unchecked Sendable {
 }
 
 /// The page image, dark when 어둡게 보기 is on: the made dark page with its
-/// staves shaded, or — for the moment before it is made — the page
-/// filtered on screen, never a white flash on a dark stand.
+/// staves shaded, or — for the moment before it is made — black, the
+/// page's size: never a white flash on a dark stand.
 struct DarkPageImage: View {
     let image: UIImage
     let dark: Bool
@@ -434,8 +439,11 @@ struct DarkPageImage: View {
                         }
                     }
             } else {
-                Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
-                    .colorInvert().hueRotation(.degrees(180))
+                // Black, the page's size, for the moment before the dark
+                // page is made — a tenth of a second. The page filtered on
+                // screen stood here, and showed a scanner's black frame or
+                // a photo's black padding as a white band round the page.
+                Color.black.aspectRatio(image.size, contentMode: .fit)
             }
         }
         .task(id: dark ? "\(ObjectIdentifier(image).hashValue)-\(watermark)" : nil) {

@@ -9,8 +9,13 @@
 //  (top, left and right edges, one pixel each).
 //
 //  Found from the edge inward: a row or column counts as frame while at
-//  least half its pixels are dark, up to a few pixels deep. A printed
-//  border stands a margin in from the edge and is never reached.
+//  least half its pixels are darker than paper, as deep as an eighth of
+//  the page — a photo or a PDF can carry a thick black padding, not just
+//  a hairline. Then a safe margin further in: where black meets paper a
+//  scan, a JPEG or a page drawn at another size leaves a row or two of
+//  grey, too light to count as frame, which inverted is still a pale line
+//  round the page. A printed border stands well in from the edge and is
+//  never reached.
 //
 //  CoreGraphics only, so Tools/check-scan-edges.swift runs it on a Mac.
 //
@@ -18,8 +23,11 @@
 import Foundation
 
 enum ScanEdges {
-    /// How deep a frame is looked for, in pixels from each edge.
-    static let depth = 12
+    /// How far past the frame's last dark row the page is still taken as
+    /// frame, in pixels: the grey seam between black and paper.
+    static let margin = 5
+    /// Darker than this is not paper.
+    static let darkLevel: UInt8 = 180
 
     /// How many rows and columns of frame each edge carries: 0 where none.
     struct Frame: Equatable, Codable {
@@ -30,21 +38,27 @@ enum ScanEdges {
     /// The frame on a page's grey pixels, `width` to a row.
     static func frame(gray: [UInt8], width: Int, height: Int) -> Frame {
         var frame = Frame()
-        guard width > depth * 4, height > depth * 4, gray.count >= width * height else { return frame }
+        guard width >= 64, height >= 64, gray.count >= width * height else { return frame }
+        let deepest = min(width, height) / 8
         func darkRow(_ y: Int) -> Bool {
             var dark = 0
-            for x in 0..<width where gray[y * width + x] < 128 { dark += 1 }
+            for x in 0..<width where gray[y * width + x] < darkLevel { dark += 1 }
             return dark * 2 >= width
         }
         func darkColumn(_ x: Int) -> Bool {
             var dark = 0
-            for y in 0..<height where gray[y * width + x] < 128 { dark += 1 }
+            for y in 0..<height where gray[y * width + x] < darkLevel { dark += 1 }
             return dark * 2 >= height
         }
-        while frame.top < depth, darkRow(frame.top) { frame.top += 1 }
-        while frame.bottom < depth, darkRow(height - 1 - frame.bottom) { frame.bottom += 1 }
-        while frame.left < depth, darkColumn(frame.left) { frame.left += 1 }
-        while frame.right < depth, darkColumn(width - 1 - frame.right) { frame.right += 1 }
+        while frame.top < deepest, darkRow(frame.top) { frame.top += 1 }
+        while frame.bottom < deepest, darkRow(height - 1 - frame.bottom) { frame.bottom += 1 }
+        while frame.left < deepest, darkColumn(frame.left) { frame.left += 1 }
+        while frame.right < deepest, darkColumn(width - 1 - frame.right) { frame.right += 1 }
+        // The seam: a safe margin past each edge that has a frame.
+        if frame.top > 0 { frame.top += margin }
+        if frame.bottom > 0 { frame.bottom += margin }
+        if frame.left > 0 { frame.left += margin }
+        if frame.right > 0 { frame.right += margin }
         return frame
     }
 
