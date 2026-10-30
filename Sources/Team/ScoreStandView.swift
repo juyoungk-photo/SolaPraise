@@ -159,7 +159,13 @@ struct ScoreStandView: View {
     @GestureState private var pinch: CGFloat = 1
     /// 코드표: the page read as bars of chords and lyrics, instead of the
     /// page itself. Remembered on this device.
-    @AppStorage("score.showsChart") private var showsChart = false
+    @AppStorage("score.showsChart") private var chartChosen = false
+    /// 코드표 is taken down for now (user, 2026-10-29: not yet good enough
+    /// to use) — the 악보·코드표 switch and the ChordPro export are hidden,
+    /// and a 코드표 chosen before opens as 악보. The code stays; this one
+    /// switch brings it back. Both devices alike.
+    static let chartEnabled = false
+    private var showsChart: Bool { Self.chartEnabled && chartChosen }
     /// 어둡게 보기 with 가사 외 흐리게: the page's printed chords go grey
     /// with the rest, so the chords are read and drawn clean over them.
     @AppStorage(DarkPages.key) private var darkPages = false
@@ -869,7 +875,8 @@ struct ScoreStandView: View {
                 }
                 // Not while editing: 편집 works on 악보 only. Hidden, not
                 // removed, so the line keeps its height and the page its place.
-                Picker("보기", selection: $showsChart) {
+                if Self.chartEnabled {
+                Picker("보기", selection: $chartChosen) {
                     Text("악보").tag(false)
                     Text("코드표").tag(true)
                 }
@@ -881,6 +888,7 @@ struct ScoreStandView: View {
                 .environment(\.colorScheme, .dark)
                 .opacity(editing || drawing ? 0 : 1)
                 .allowsHitTesting(!editing && !drawing)
+                }
             }
             // Both states laid over each other, in the same space: entering
             // 편집 must not move the page — a chord is checked against the
@@ -996,7 +1004,8 @@ struct ScoreStandView: View {
     private func keyLine(_ item: ScoreStandItem, _ state: ScoreStandModel.State) -> String {
         if state.isReading { return "코드를 읽는 중…" }
         guard state.isRead else {
-            return "악보 그대로 보는 중 — 키를 바꾸거나 코드표·편집을 열면 코드를 읽습니다."
+            return (Self.chartEnabled ? "악보 그대로 보는 중 — 키를 바꾸거나 코드표·편집을 열면 코드를 읽습니다."
+                                      : "악보 그대로 보는 중 — 키를 바꾸거나 편집을 열면 코드를 읽습니다.")
                 + (item.teamKey.map { " (순서의 키 \($0))" } ?? "")
         }
         guard state.chordCount > 0 else {
@@ -3648,8 +3657,10 @@ private struct StandShareMenu: View {
                 Button { Task { await model.exportAnnotated(item) } } label: {
                     Label("교정본 PDF — 원래 키, 고친 코드는 주석", systemImage: "doc.richtext")
                 }
-                Button { Task { await model.exportChordPro(item) } } label: {
-                    Label("코드표 ChordPro — 지금 키", systemImage: "music.note.list")
+                if ScoreStandView.chartEnabled {
+                    Button { Task { await model.exportChordPro(item) } } label: {
+                        Label("코드표 ChordPro — 지금 키", systemImage: "music.note.list")
+                    }
                 }
                 Button { Task { await model.exportXFDF(item) } } label: {
                     Label("교정 XFDF — PDF 앱에서 가져오기", systemImage: "doc.badge.gearshape")
