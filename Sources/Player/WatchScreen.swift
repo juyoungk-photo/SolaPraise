@@ -319,11 +319,11 @@ struct WatchScreen: View {
             VStack(alignment: .leading, spacing: 8) {
                 Divider().padding(.top, 16)
 
-                HStack {
+                HStack(spacing: 8) {
                     Text("재생목록 \(queue.count)곡")
                         .font(.subheadline.weight(.semibold))
-                    Spacer()
-                    // Order and take out, as 순서 추가 및 조정 does.
+                    // Order and take out, as 순서 추가 및 조정 does — beside
+                    // the count it is about, not off at the far edge.
                     if queue.count > 1 {
                         Button { managingQueue = true } label: {
                             HStack(spacing: 4) {
@@ -338,6 +338,7 @@ struct WatchScreen: View {
                         .foregroundStyle(Color.accentColor)
                         .accessibilityLabel("재생목록 관리")
                     }
+                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)

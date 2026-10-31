@@ -11,9 +11,9 @@
 //  reads as the queue not being editable rather than as the gesture being
 //  unavailable.
 //
-//  Either direction reveals the button. Which way a list "opens" is a habit
-//  rather than a rule, and a swipe that answers only one of the two guesses
-//  is a swipe half the people will conclude is missing.
+//  Leftward only, as everywhere else in iOS (user, 2026-10-31): it used to
+//  open both ways, and a sideways brush to the right while reading the
+//  list opened a delete nobody meant.
 //
 //  Never a full swipe: the button has to be tapped. Removing a song mid
 //  service by brushing the screen is not a mistake worth allowing.
@@ -48,9 +48,8 @@ struct SwipeToRemoveRow<Content: View>: View {
     var body: some View {
         ZStack {
             HStack(spacing: 0) {
-                // The button sits on the side the row has moved away from.
-                if offset > 0 { button; Spacer(minLength: 0) }
-                else { Spacer(minLength: 0); button }
+                Spacer(minLength: 0)
+                button
             }
 
             content
@@ -68,8 +67,7 @@ struct SwipeToRemoveRow<Content: View>: View {
                             guard sideways == true else { return }
                             let start = dragStart ?? offset
                             dragStart = start
-                            offset = max(-Self.revealWidth,
-                                         min(Self.revealWidth, start + value.translation.width))
+                            offset = max(-Self.revealWidth, min(0, start + value.translation.width))
                         }
                         .onEnded { _ in
                             dragStart = nil
@@ -84,7 +82,7 @@ struct SwipeToRemoveRow<Content: View>: View {
                                     offset = 0
                                     return
                                 }
-                                offset = offset > 0 ? Self.revealWidth : -Self.revealWidth
+                                offset = -Self.revealWidth
                             }
                         }
                 )
