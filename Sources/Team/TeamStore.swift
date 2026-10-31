@@ -691,6 +691,25 @@ final class TeamStore: ObservableObject {
         }
     }
 
+    /// Whether a song of this service was sung the week before: in a
+    /// service of the calendar week (Monday to Sunday) before this one's,
+    /// practices left out. Not the seven days before — a Friday service
+    /// two days before a Sunday is the same week. By video, else by title.
+    func sungLastWeek(_ item: PlanItem, in service: TeamService) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.firstWeekday = 2
+        guard item.kind == .song,
+              let start = calendar.dateInterval(of: .weekOfYear, for: service.date)?.start,
+              let from = calendar.date(byAdding: .day, value: -7, to: start) else { return false }
+        return services.contains { other in
+            !other.isRehearsal && other.date >= from && other.date < start
+                && plan(for: other).contains { song in
+                    song.kind == .song && ((item.videoId != nil && song.videoId == item.videoId)
+                                           || PlanSongTitle.sameSong(song.title, item.title))
+                }
+        }
+    }
+
     // MARK: - From the church sheet into the 순서
 
     /// What the church sheet says for this service that its 순서 does not

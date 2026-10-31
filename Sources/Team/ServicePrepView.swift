@@ -1404,9 +1404,24 @@ struct ServicePrepView: View {
                     // 곡 정보, which the title opens.
                     Text("\(Text(parts.title).font(.subheadline.weight(.medium)))\(key)\(songRole(item))")
                         .fixedSize(horizontal: false, vertical: true)
-                    if let details = songDetails(person: item.person,
-                                                 details: (parts.hymn.map { ["찬송가 \($0)장"] } ?? []) + parts.meta) {
-                        details.font(.caption2).lineLimit(1)
+                    let details = songDetails(person: item.person,
+                                              details: (parts.hymn.map { ["찬송가 \($0)장"] } ?? []) + parts.meta)
+                    // Sung the week before: said before the 콘티 goes out,
+                    // so a repeat is a choice rather than an accident.
+                    let lastWeek = team.sungLastWeek(item, in: service)
+                    if lastWeek || details != nil {
+                        HStack(spacing: 6) {
+                            if lastWeek {
+                                Text("지난주")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.orange)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.orange.opacity(0.16)))
+                                    .fixedSize()
+                            }
+                            if let details { details.font(.caption2).lineLimit(1) }
+                        }
                     }
                 } else {
                     Text(item.title).font(.subheadline)
@@ -1954,6 +1969,24 @@ struct ServicePrepView: View {
     }
 
 
+    /// The set in 순서 order with a title page for each song that has no
+    /// chart yet; charts that are no song of the 순서 stay after it.
+    private func withTitlePages(_ items: [ScoreStandItem], _ service: TeamService) -> [ScoreStandItem] {
+        let songs = team.plan(for: service).filter { $0.kind == .song }
+        var rest = items
+        var out: [ScoreStandItem] = []
+        for song in songs {
+            if let at = rest.firstIndex(where: { PlanSongTitle.sameSong($0.song, song.title) }) {
+                out.append(rest.remove(at: at))
+            } else if let again = out.first(where: { !$0.isBlank && PlanSongTitle.sameSong($0.song, song.title) }) {
+                out.append(again)   // sung twice: its chart again, as before
+            } else {
+                out.append(.blank(song: song.title, key: song.key, videoId: song.videoId, date: service.date))
+            }
+        }
+        return out + rest
+    }
+
     // MARK: - 콘티 put up (ContiManifest)
 
     /// Opens 전체 악보: on the 콘티 put up, when there is one — what the
@@ -2043,7 +2076,7 @@ struct ServicePrepView: View {
         // The 콘티 put up, or the one being prepared (openStand).
         let manifest = open.published ? team.latestManifest(for: service) : nil
         let set = manifest.map { publishedSet(service, $0) } ?? (items: standItems(service), versions: songVersions(service))
-        let items = set.items
+        let items = withTitlePages(set.items, service)
         ScoreStandView(items: items,
                        startAt: open.startSong.flatMap { song in
                            items.firstIndex { PlanSongTitle.sameSong($0.song, song) }

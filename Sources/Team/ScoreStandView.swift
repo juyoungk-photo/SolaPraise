@@ -41,6 +41,16 @@ struct ScoreStandItem: Identifiable, Hashable {
     /// recording the stand's player row plays. Else the 순서's.
     var videoId: String? = nil
 
+    /// A song of the 순서 with no chart yet: on the stand as a page with
+    /// its title, so the set reads in order and nobody wonders where it went.
+    static func blank(song: String, key: String?, videoId: String?, date: Date) -> ScoreStandItem {
+        ScoreStandItem(attachment: Attachment(date: date, song: song, name: song, fileId: "blank:" + song,
+                                              url: URL(string: "about:blank")!, addedBy: ""),
+                       song: song, teamKey: key, videoId: videoId)
+    }
+
+    var isBlank: Bool { attachment.fileId.hasPrefix("blank:") }
+
     /// The file and the pages: one 콘티 file is several songs on the stand,
     /// each read, transposed and corrected on its own.
     var id: String {
@@ -841,7 +851,8 @@ struct ScoreStandView: View {
     /// looked at. Charts of songs taken out of the 순서, and an old 콘티's
     /// leftover pages, went into new 콘티s too.
     private var contiItems: [ScoreStandItem] {
-        let songs = setCaptions.isEmpty ? items : items.filter { setCaptions[$0.song] != nil }
+        let charts = items.filter { !$0.isBlank }
+        let songs = setCaptions.isEmpty ? charts : charts.filter { setCaptions[$0.song] != nil }
         guard let contiScope else { return songs }
         return songs.map { item in
             versions[item.song].flatMap { ContiChoice.pick($0, scope: contiScope, song: item.song, isProposal: isProposal) } ?? item
@@ -1301,7 +1312,9 @@ struct ScoreStandView: View {
 
     @ViewBuilder
     private func songContent(_ song: ScoreStandItem) -> some View {
-        if showsChartFor(song) {
+        if song.isBlank {
+            blankPage(song)
+        } else if showsChartFor(song) {
             chart(song)
                 .padding(.top, sizeClass == .regular ? 0 : phoneBars.top)
                 .padding(.bottom, sizeClass == .regular ? 0 : phoneBars.bottom)
@@ -1313,6 +1326,27 @@ struct ScoreStandView: View {
         } else {
             pages(song)
         }
+    }
+
+    /// A song with no chart yet: its title, and its key, on an empty page.
+    private func blankPage(_ song: ScoreStandItem) -> some View {
+        VStack(spacing: 14) {
+            Text(PlanSongTitle.split(song.song).title)
+                .font(.system(size: 34, weight: .bold))
+                .multilineTextAlignment(.center)
+            if let key = song.teamKey, !key.isEmpty {
+                Text(key)
+                    .font(.system(size: 28, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
+            Text("아직 악보가 없습니다")
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.5))
+        }
+        .foregroundStyle(.white)
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
     }
 
     // MARK: - 코드표
@@ -1982,6 +2016,8 @@ final class ScoreStandModel: ObservableObject {
     func load(_ item: ScoreStandItem) async {
         knownItems[item.id] = item
         onScreen = item
+        // A title page: nothing to download or read.
+        if item.isBlank { return }
         defer { readIfInRoom() }
         if states[item.id] != nil { return }
         if let cached = Self.cache[item.id] {
