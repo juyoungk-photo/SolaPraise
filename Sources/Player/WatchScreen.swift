@@ -1360,6 +1360,7 @@ struct WatchScreen: View {
                             .foregroundStyle(.tertiary)
                     }
                 }
+                bassLine
             }
         }
         .padding(12)
@@ -1373,6 +1374,32 @@ struct WatchScreen: View {
         #else
         return false
         #endif
+    }
+
+    /// The bass heard now, on its own line under the chords (beta): a
+    /// player follows the bass first, and a slash chord is read from it.
+    /// The line keeps its height whether or not a bass is heard, so the
+    /// chords above do not jump.
+    private var bassLine: some View {
+        HStack(spacing: 6) {
+            if let reason = detection.bassUnavailable {
+                Image(systemName: "speaker.slash")
+                Text(reason).lineLimit(2)
+            } else {
+                Text("베이스").foregroundStyle(.secondary)
+                Text(detection.currentBass.map { Chord.sharpNames[$0.pitchClass] } ?? "—")
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .foregroundStyle(detection.currentBass == nil ? Color.secondary : Color.accentColor)
+                    .contentTransition(.numericText())
+                    .animation(.easeOut(duration: 0.15), value: detection.currentBass?.pitchClass)
+                Text("베타").font(.caption2).foregroundStyle(.tertiary)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .frame(minHeight: 26)
+        .accessibilityElement(children: .combine)
     }
 
     /// The last chords heard, oldest left, the newest largest at the right.
@@ -1414,6 +1441,7 @@ struct WatchScreen: View {
                 let step = steps[i % steps.count]
                 detection.history.append(DetectedChord(chord: Chord(root: step.0, quality: step.1),
                                                        timestamp: Double(i), confidence: 0.8))
+                detection.currentBass = BassDetector.Result(pitchClass: step.0, strength: 0.8, midi: 36 + step.0)
             }
         }
         #endif

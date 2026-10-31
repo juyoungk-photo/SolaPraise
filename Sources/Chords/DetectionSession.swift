@@ -49,6 +49,15 @@ final class DetectionSession: ObservableObject {
     @Published var confidence: Float = 0
     @Published var history: [DetectedChord] = []        // newest last
     @Published var detectedKey: String?
+    /// The bass note heard now, shown on its own — a player reads the bass
+    /// before the chord. Nil when no confident bass has been heard for a
+    /// moment, so a note that stopped does not stay on screen.
+    @Published var currentBass: BassDetector.Result?
+    /// Why the bass is not shown at all, when it cannot be heard: a video
+    /// played through the device's own speaker has no low end, and what the
+    /// detector reads in its place is the fifth above, confidently
+    /// (Tools/check-bass-detector.swift, the speaker-like case).
+    @Published var bassUnavailable: String?
     @Published var isRecording = false
     /// Between the tap and the first buffer. Activating the audio session and
     /// starting the engine both block for long enough to be felt, so the UI
@@ -90,6 +99,8 @@ final class DetectionSession: ObservableObject {
     /// Raised from 0.45. A weak bass estimate is worse than none, because a
     /// wrong slash makes an otherwise correct chord read as nonsense.
     private let bassStrengthFloor: Float = 0.70
+    /// When the bass was last heard with confidence.
+    private var bassHeardAt: Date?
 
     init() {
         audio.onBuffer = { [weak self] buffer in
@@ -248,6 +259,9 @@ final class DetectionSession: ObservableObject {
         detectedKey = nil
         lastReported = nil
         latestBass = nil
+        currentBass = nil
+        bassHeardAt = nil
+        bassUnavailable = nil
         startTime = Date()
         isRecording = true
 
@@ -263,8 +277,22 @@ final class DetectionSession: ObservableObject {
         guard let position = currentPosition() else { return }
         keyEstimator.add(chroma: pcp)
 
-        if let bassResult, bassResult.strength >= bassStrengthFloor {
-            latestBass = bassResult
+        // The device playing the video through its own speaker and hearing
+        // it back: no bass reaches the mic, so none is claimed — not on
+        // screen, and not as a slash on the chord (C/G for every C).
+        if positionProvider != nil && AudioEngine.playsThroughBuiltInSpeaker {
+            bassUnavailable = "기기 스피커로는 낮은 음이 나오지 않아 베이스를 표시하지 않습니다. 외부 스피커로 틀면 보입니다."
+            latestBass = nil
+            currentBass = nil
+        } else {
+            bassUnavailable = nil
+            if let bassResult, bassResult.strength >= bassStrengthFloor {
+                latestBass = bassResult
+                currentBass = bassResult
+                bassHeardAt = Date()
+            } else if let heard = bassHeardAt, Date().timeIntervalSince(heard) > 1.5 {
+                currentBass = nil
+            }
         }
 
         let similarities = detector.similarities(from: pcp)
