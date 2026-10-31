@@ -38,6 +38,10 @@ final class PlayerHost: ObservableObject {
     }
 
     @Published private(set) var mode: Mode = .closed
+    /// Bound for PiP from the moment it was played (playInPictureInPicture):
+    /// the player page is never shown on the way, so nothing flashes on the
+    /// screen before the floating window has the video.
+    @Published private(set) var headingForPictureInPicture = false
     @Published private(set) var queue: [PlayableVideo] = []
     @Published var index: Int = 0
 
@@ -273,6 +277,43 @@ final class PlayerHost: ObservableObject {
         mode = .full
     }
 
+    /// Played from somewhere that covers the player — the 악보 stand, a
+    /// full-screen cover over the app — so the video goes straight into the
+    /// system's floating PiP window, which floats over the chart and can be
+    /// pushed aside to the screen's edge. Played on the player underneath,
+    /// the video was out of sight, and on an iPad it showed for a moment
+    /// and was gone. YouTube's terms want it seen, and PiP is where it can
+    /// be without covering the page.
+    ///
+    /// Into PiP once it is playing: a video still loading cannot go. If
+    /// PiP is refused — off on the device, an embed that will not — the
+    /// song still plays, and the toast says why.
+    func playInPictureInPicture(queue: [PlayableVideo], purpose: Purpose? = nil) {
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            headingForPictureInPicture = true
+            play(queue: queue, purpose: purpose)
+        }
+        let id = queue.first?.id
+        Task { @MainActor [weak self] in
+            defer { self?.headingForPictureInPicture = false }
+            for _ in 0..<40 {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard let self, self.mode == .full, self.current?.id == id else { return }
+                if self.coordinator.state == .playing {
+                    self.dock()
+                    // Hidden until the window has it, or PiP is refused.
+                    for _ in 0..<15 {
+                        try? await Task.sleep(for: .milliseconds(200))
+                        if self.mode != .full || self.coordinator.isPictureInPicture { return }
+                    }
+                    return
+                }
+            }
+        }
+    }
+
     /// The upload's own details for videos queued with a title alone — a
     /// 콘티's song by its tidied title, a home card, a 작업실 song. The
     /// player showed that short title and 「게시일 정보 없음」 where a
@@ -494,12 +535,19 @@ struct PlayerStage: View {
                         .frame(width: fullWidth, height: videoHeight)
                         .allowsHitTesting(false)
 
+                    // On its way to PiP from the 악보 stand: where the floating
+                    // window will sit — top right, two-fifths of the width —
+                    // so the system's animation into it starts there. From
+                    // the full-width band it flew across the top of the chart
+                    // for half a second, which read as a flash.
+                    let heading = host.headingForPictureInPicture
+                    let pipWidth = min(fullWidth * 0.4, 420)
                     ZStack {
                         Color.black
                         FocusPlayerView(videoId: current.id, coordinator: host.coordinator)
                         CoordinatorOverlays(coordinator: host.coordinator, host: host, expanded: true)
                     }
-                    .frame(width: videoWidth, height: videoHeight)
+                    .frame(width: heading ? pipWidth : videoWidth, height: heading ? pipWidth * 9 / 16 : videoHeight)
                     // Under the finger from the first point of a pull, and
                     // a little smaller the further it goes — so the pull is
                     // answered at once, before PiP has taken the video.
@@ -509,7 +557,8 @@ struct PlayerStage: View {
                     // Handed to PiP: from here the system's window is the
                     // video. See videoInPictureInPicture.
                     .opacity(host.videoInPictureInPicture || host.mode == .pip ? 0 : 1)
-                    .offset(x: (fullWidth - videoWidth) / 2, y: pull)
+                    .offset(x: heading ? fullWidth - pipWidth - 16 : (fullWidth - videoWidth) / 2,
+                            y: heading ? 16 : pull)
                     // High priority: the web view's own recognisers would
                     // otherwise claim a pull that starts on the video.
                     .highPriorityGesture(pullDown)
@@ -517,10 +566,11 @@ struct PlayerStage: View {
             }
             .onChange(of: host.mode) { _, _ in pull = 0 }
             // Hidden in PiP, not removed: PiP plays from this web view.
-            // Switched in one frame — see PlayerHost's pipWatch.
-            .opacity(host.mode == .pip ? 0 : 1)
-            .allowsHitTesting(host.mode != .pip)
-            .transition(.opacity)
+            // Switched in one frame — see PlayerHost's pipWatch. Hidden too
+            // on its way to PiP from the 악보 stand: never seen at all.
+            .opacity(host.mode == .pip || host.headingForPictureInPicture ? 0 : 1)
+            .allowsHitTesting(host.mode != .pip && !host.headingForPictureInPicture)
+            .transition(host.headingForPictureInPicture ? .identity : .opacity)
         }
     }
 

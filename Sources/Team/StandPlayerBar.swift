@@ -13,6 +13,9 @@
 //  Same on both devices: one thin line, no thumbnail — ten seconds back,
 //  play, ten seconds on, where it is, the bar, its length, 책갈피.
 //
+//  The video itself plays in the system's floating PiP window, over the
+//  chart, where it can be pushed aside: the stand covers the app's player.
+//
 
 import SwiftUI
 
@@ -140,7 +143,7 @@ struct StandPlayerBar: View {
         if isThis(videoId) {
             host.coordinator.togglePlay()
         } else {
-            host.play(queue: [PlayableVideo(id: videoId, title: item.song)], purpose: .worship)
+            host.playInPictureInPicture(queue: [PlayableVideo(id: videoId, title: item.song)], purpose: .worship)
         }
     }
 
@@ -148,7 +151,7 @@ struct StandPlayerBar: View {
         if isThis(videoId) {
             host.coordinator.seek(to: mark)
         } else {
-            host.play(queue: [PlayableVideo(id: videoId, title: item.song)], purpose: .worship)
+            host.playInPictureInPicture(queue: [PlayableVideo(id: videoId, title: item.song)], purpose: .worship)
             // Once the video has loaded enough to seek in.
             Task {
                 try? await Task.sleep(for: .seconds(1.5))

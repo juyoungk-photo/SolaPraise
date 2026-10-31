@@ -245,6 +245,15 @@ struct ContentView: View {
             #endif
             Task { await team.load(sheetId: sheetId) }
         }
+        #if DEBUG
+        .task {
+            if let url = DebugHarness.finderURL {
+                try? await Task.sleep(for: .seconds(2))
+                ScoreFinder.present(url: url, song: "테스트 악보", destination: nil, team: team, auth: auth,
+                                    planning: planning, quota: quota, player: playerHost, context: modelContext)
+            }
+        }
+        #endif
         .task {
             team.configure(auth: auth, planning: planning)
             // For the morning's background refresh: the sheet read again and

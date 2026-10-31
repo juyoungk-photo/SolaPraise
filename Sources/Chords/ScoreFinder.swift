@@ -15,9 +15,13 @@
 //  on screen is taken as it is:
 //
 //  - a page that IS a chart — a PDF or an image — as that file;
-//  - otherwise the largest picture in view: a Google Images preview, a
-//    store's sample page, a blog's scan;
-//  - and, failing both, the screen as it is.
+//  - otherwise always through 「악보 고르기」: every large picture on the
+//    page, the one most in view already chosen. A chart is often two or
+//    three pictures that looked like one; choosing several makes them one
+//    chart, a page each, in page order;
+//  - and the screen as it is only when asked for there — it used to be
+//    taken by itself when no picture was found, and a screenshot of a
+//    page arrived where a chart was expected.
 //
 //  What happens next is asked once: 「이 곡에 첨부하고 연주」 when the song
 //  is on an upcoming 콘티 and this account may attach, which puts it where
@@ -28,6 +32,7 @@ import SwiftUI
 import SwiftData
 import WebKit
 import UIKit
+import PDFKit
 
 /// Where a chart found for a song belongs: that song on a 콘티.
 struct ScoreDestination {
@@ -145,6 +150,25 @@ enum ScoreFinder {
     }
 
     static func isPDF(_ data: Data) -> Bool { data.prefix(4) == Data("%PDF".utf8) }
+
+    /// Several pictures as one chart: a PDF with a page each, every page the
+    /// picture's own shape at a printed width, so none is squeezed.
+    static func pdf(of images: [UIImage]) -> Data {
+        let width: CGFloat = 612
+        let first = images.first?.size ?? CGSize(width: width, height: 792)
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: width,
+                                                            height: width * first.height / max(first.width, 1)))
+        return renderer.pdfData { context in
+            for image in images {
+                let height = width * image.size.height / max(image.size.width, 1)
+                let page = CGRect(x: 0, y: 0, width: width, height: height)
+                context.beginPage(withBounds: page, pageInfo: [:])
+                UIColor.white.setFill()
+                UIRectFill(page)
+                image.draw(in: page)
+            }
+        }
+    }
 }
 
 // MARK: - The browser
@@ -182,9 +206,12 @@ struct ScoreFinderView: View {
 
     struct Picture: Identifiable {
         let id = UUID()
+        let source: String
         let data: Data
         let image: UIImage
     }
+    /// 악보 고르기: the picture most in view, chosen to start with.
+    @State private var startChosen: Set<UUID> = []
     @State private var capturing = false
     @State private var note: String?
     @State private var title = ""
@@ -246,34 +273,24 @@ struct ScoreFinderView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 10) {
-                // The page's charts alone, past its ads and text.
-                Button {
-                    Task { await collectPictures() }
-                } label: {
-                    HStack {
-                        Image(systemName: "rectangle.grid.2x2")
-                        Text("악보만 보기").fontWeight(.semibold)
-                    }
-                    .padding(.vertical, 12).padding(.horizontal, 14)
-                    .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
-                    .foregroundStyle(Color.accentColor)
+            // One way in: the page's pictures, to choose from. It used to
+            // be two buttons, and 「이 악보로 연주」 trusted the single
+            // largest picture in view — a chart of two pictures came as one
+            // page, and a page with none came as a screenshot.
+            Button {
+                Task { await take() }
+            } label: {
+                HStack {
+                    if capturing { ProgressView().tint(.white) } else { Image(systemName: "rectangle.grid.2x2") }
+                    Text("악보 고르기").fontWeight(.semibold)
                 }
-                Button {
-                    Task { await take() }
-                } label: {
-                    HStack {
-                        if capturing { ProgressView().tint(.white) } else { Image(systemName: "music.note.list") }
-                        Text("이 악보로 연주").fontWeight(.semibold)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12))
-                    .foregroundStyle(.white)
-                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(.white)
             }
             .disabled(capturing)
-            Text("악보가 화면에 크게 보일 때 누르세요 — PDF나 그림이면 그 파일을, 아니면 화면의 가장 큰 그림을 씁니다.")
+            Text("이 페이지의 악보 그림을 모두 보여 줍니다. 여러 장이면 모두 골라 한 악보로 씁니다.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -288,27 +305,19 @@ struct ScoreFinderView: View {
     private func take() async {
         capturing = true
         defer { capturing = false }
-        // A page that is a file: the file.
+        // A page that is a file: the file — there is nothing to choose.
         if let url = page.url, ["pdf", "jpg", "jpeg", "png", "webp", "gif"].contains(url.pathExtension.lowercased()),
            let data = await ScoreFinder.fetch(url.absoluteString, referer: nil), usable(data) {
             capture = Capture(data: data, isPDF: ScoreFinder.isPDF(data))
             return
         }
-        // The largest picture in view.
-        if let found = try? await page.web.evaluateJavaScript(ScoreFinder.largestImageScript) as? [String: Any],
-           let source = found["src"] as? String,
-           let data = await ScoreFinder.fetch(source, referer: page.url), usable(data) {
-            let width = (found["w"] as? Int) ?? UIImage(data: data).map { Int($0.size.width) } ?? 0
-            capture = Capture(data: data, isPDF: false,
-                              warning: width < 500
-                                ? "그림이 작습니다(\(width)px). 그림을 눌러 크게 연 뒤 다시 누르면 더 잘 읽힙니다. 이대로 쓰려면 아래에서 계속하세요."
-                                : nil)
-            return
-        }
-        // The screen as it is.
-        if let shot = try? await page.web.takeSnapshot(configuration: nil),
-           let data = shot.pngData() {
-            capture = Capture(data: data, isPDF: false, warning: "화면의 그림을 찾지 못해 보이는 화면을 그대로 씁니다.")
+        await collectPictures()
+    }
+
+    /// The screen as it is — asked for in 악보 고르기, never taken by itself.
+    private func takeScreen() async {
+        if let shot = try? await page.web.takeSnapshot(configuration: nil), let data = shot.pngData() {
+            capture = Capture(data: data, isPDF: false, warning: "보이는 화면을 그대로 씁니다. 자르기로 악보만 남기세요.")
         }
     }
 
@@ -333,54 +342,52 @@ struct ScoreFinderView: View {
     """
 
     private func collectPictures() async {
-        capturing = true
-        defer { capturing = false }
-        let sources = (try? await page.web.evaluateJavaScript(Self.largeImagesScript) as? [String]) ?? []
+        var sources = (try? await page.web.evaluateJavaScript(Self.largeImagesScript) as? [String]) ?? []
+        // The picture most in view — what the old one-tap took — is chosen
+        // to start with, and listed even when it is smaller than the rest.
+        let inView = (try? await page.web.evaluateJavaScript(ScoreFinder.largestImageScript) as? [String: Any])?["src"] as? String
+        if let inView, !sources.contains(inView) { sources.insert(inView, at: 0) }
         var found: [Picture] = []
         for source in sources {
             if let data = await ScoreFinder.fetch(source, referer: page.url), let image = UIImage(data: data) {
-                found.append(Picture(data: data, image: image))
+                found.append(Picture(source: source, data: data, image: image))
             }
         }
-        if found.isEmpty {
-            note = "이 페이지에서 큰 그림을 찾지 못했습니다. 악보가 그림으로 올라온 페이지에서 눌러 보세요."
-        } else {
-            pictures = found
+        startChosen = Set(found.filter { $0.source == inView }.map(\.id))
+        if startChosen.isEmpty, found.count == 1 { startChosen = [found[0].id] }
+        // Shown even with none found: the screen is offered there, asked.
+        pictures = found
+    }
+
+    /// The chosen pictures as one chart: a single picture as itself, so it
+    /// can be cropped; several as a PDF, a page each, in page order.
+    private func use(_ picked: [Picture]) {
+        guard !picked.isEmpty else { return }
+        pictures = nil
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            if picked.count == 1 {
+                capture = Capture(data: picked[0].data, isPDF: false,
+                                  warning: picked[0].image.size.width * picked[0].image.scale < 500
+                                    ? "그림이 작습니다. 페이지에서 그림을 눌러 크게 연 뒤 다시 고르면 더 잘 읽힙니다."
+                                    : nil)
+            } else {
+                capture = Capture(data: ScoreFinder.pdf(of: picked.map(\.image)), isPDF: true)
+            }
         }
     }
 
     private var picturesSheet: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
-                    ForEach(pictures ?? []) { picture in
-                        Button {
-                            pictures = nil
-                            Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(400))
-                                capture = Capture(data: picture.data, isPDF: false)
-                            }
-                        } label: {
-                            Image(uiImage: picture.image)
-                                .resizable().scaledToFit()
-                                .background(Color.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3)))
+        ChartPicker(pictures: pictures ?? [], chosen: startChosen,
+                    onUse: { use($0) },
+                    onScreen: {
+                        pictures = nil
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(400))
+                            await takeScreen()
                         }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(16)
-            }
-            .navigationTitle("이 페이지의 그림 \(pictures?.count ?? 0)개")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("닫기") { pictures = nil } }
-            }
-            .safeAreaInset(edge: .bottom) {
-                Text("연주할 악보를 누르세요.").font(.footnote).foregroundStyle(.secondary).padding(8)
-            }
-        }
+                    },
+                    onClose: { pictures = nil })
     }
 
     private func usable(_ data: Data) -> Bool {
@@ -419,7 +426,8 @@ struct ScoreFinderView: View {
                             Label("자르기", systemImage: "crop")
                         }
                     } else {
-                        Label("PDF 악보", systemImage: "doc.richtext")
+                        let pages = PDFDocument(data: capture.data)?.pageCount ?? 0
+                        Label(pages > 1 ? "PDF 악보 · \(pages)쪽" : "PDF 악보", systemImage: "doc.richtext")
                     }
                     TextField("곡 제목", text: $title)
                 }
@@ -833,6 +841,88 @@ struct ChartCropView: View {
             right = max(min(1, right), left + least)
             bottom = max(min(1, bottom), top + least)
             return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+        }
+    }
+}
+
+/// 악보 고르기: the page's pictures, any number chosen — several make one
+/// chart, a page each in page order, numbered as they will be.
+private struct ChartPicker: View {
+    let pictures: [ScoreFinderView.Picture]
+    @State var chosen: Set<UUID>
+    let onUse: ([ScoreFinderView.Picture]) -> Void
+    let onScreen: () -> Void
+    let onClose: () -> Void
+
+    private var order: [UUID] { pictures.filter { chosen.contains($0.id) }.map(\.id) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if pictures.isEmpty {
+                    Text("이 페이지에서 악보 그림을 찾지 못했습니다. 악보가 그림으로 올라온 페이지로 가거나, 아래에서 화면을 그대로 쓰세요.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(24)
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12)], spacing: 12) {
+                    ForEach(pictures) { picture in
+                        let at = order.firstIndex(of: picture.id)
+                        Image(uiImage: picture.image)
+                            .resizable().scaledToFit()
+                            .background(Color.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8)
+                                .stroke(at != nil ? Color.accentColor : Color.secondary.opacity(0.3),
+                                        lineWidth: at != nil ? 3 : 1))
+                            .overlay(alignment: .topTrailing) {
+                                // The page it will be, in page order.
+                                if let at {
+                                    Text("\(at + 1)")
+                                        .font(.callout.weight(.bold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 28, height: 28)
+                                        .background(Circle().fill(Color.accentColor))
+                                        .padding(6)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if chosen.contains(picture.id) { chosen.remove(picture.id) } else { chosen.insert(picture.id) }
+                            }
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityLabel(at.map { "\($0 + 1)쪽으로 고름" } ?? "고르지 않음")
+                    }
+                }
+                .padding(16)
+            }
+            .navigationTitle("악보 고르기 · 그림 \(pictures.count)개")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("닫기", action: onClose) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(order.count > 1 ? "\(order.count)장을 한 악보로" : "이 악보로") {
+                        onUse(pictures.filter { chosen.contains($0.id) })
+                    }
+                    .disabled(order.isEmpty)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 8) {
+                    if !pictures.isEmpty {
+                        Text("악보인 그림을 모두 누르세요. 여러 장이면 페이지 순서대로 한 악보가 됩니다.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    Button(action: onScreen) {
+                        Label("그림 대신 화면 그대로 쓰기", systemImage: "camera.viewfinder")
+                            .font(.footnote)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity)
+                .background(.bar)
+            }
         }
     }
 }

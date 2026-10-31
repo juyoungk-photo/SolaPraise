@@ -153,6 +153,12 @@ enum DebugHarness {
         return args[i + 1]
     }
 
+    /// 악보 검색 opened on a page: -uiTestFinder file:///path/page.html
+    static var finderURL: URL? {
+        guard let i = args.firstIndex(of: "-uiTestFinder"), i + 1 < args.count else { return nil }
+        return URL(string: args[i + 1])
+    }
+
     /// 찬양 곡 목록 from made-up rows, no sheet: -uiTestLibrary
     static var sampleLibrary: Bool { args.contains("-uiTestLibrary") }
     static let sampleLibraryRows: [[String]] = [
