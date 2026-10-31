@@ -132,11 +132,32 @@ enum ScoreChordText {
             .replacingOccurrences(of: "♭", with: "b")
             .replacingOccurrences(of: "∕", with: "/")
             .replacingOccurrences(of: " ", with: "")
-        // 「(E7)」: an optional chord, in parentheses as a whole.
-        if text.hasPrefix("("), text.hasSuffix(")"), text.count > 2 {
-            text = String(text.dropFirst().dropLast())
-        }
-        return text
+        return optionalMarks(text).bare
+    }
+
+    // MARK: - Optional chords
+
+    /// 「(E7)」 — or a run of them, 「(A  E/G#  F#m)」, the bracket opening
+    /// on the first and closing on the last: chords to play or leave out.
+    /// The brackets are not the chord's name, so it is read without them;
+    /// but they are what the player is told, so they are kept with it and
+    /// put back round it in any key (`marked`). A bracket inside — 「G(sus4)」,
+    /// the quality raised — is the chord's own, and is no mark.
+    static func optionalMarks(_ raw: String) -> (opens: Bool, closes: Bool, bare: String) {
+        var text = raw
+        let opens = text.hasPrefix("(") && text.count > 1
+        if opens { text.removeFirst() }
+        // Closing only when it closes nothing inside: 「G(sus4)」 is whole.
+        let closes = text.hasSuffix(")") && text.count > 1
+            && text.filter({ $0 == ")" }).count > text.filter({ $0 == "(" }).count
+        if closes { text.removeLast() }
+        return (opens, closes, text)
+    }
+
+    /// A chord written as `original` was: its brackets round `symbol`.
+    static func marked(_ symbol: String, like original: String) -> String {
+        let marks = optionalMarks(original.trimmingCharacters(in: .whitespaces))
+        return (marks.opens ? "(" : "") + symbol + (marks.closes ? ")" : "")
     }
 
     /// A bass note alone — 「/B」, 「/F#」: the chord before it, over a new
@@ -155,7 +176,7 @@ enum ScoreChordText {
     static func transposeBassOnly(_ raw: String, by semitones: Int, useFlats: Bool? = nil) -> String? {
         guard let (bass, flats) = bassOnly(raw) else { return nil }
         let names = (useFlats ?? flats) ? flatNames : sharpNames
-        return "/" + names[((bass + semitones) % 12 + 12) % 12]
+        return marked("/" + names[((bass + semitones) % 12 + 12) % 12], like: raw)
     }
 
     // MARK: - Transposing
@@ -175,9 +196,10 @@ enum ScoreChordText {
     }
 
     /// Convenience: text in, transposed text out, nil when it is not a chord.
+    /// An optional chord stays one: 「(E7)」 up two is 「(F#7)」.
     static func transpose(text: String, by semitones: Int) -> String? {
         guard let parsed = parse(text) else { return nil }
-        return transpose(parsed, by: semitones)
+        return marked(transpose(parsed, by: semitones), like: text)
     }
 
     /// The MAJOR key a chart is probably in, as a root (0 = C), in the

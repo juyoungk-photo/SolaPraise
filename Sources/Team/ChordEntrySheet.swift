@@ -24,6 +24,9 @@ struct ChordEntrySheet: View {
     /// iPad's popover: narrow, and taller wheels — more of each list shows
     /// above and below the choice.
     var compact = false
+    /// Correcting a chord read off the page: take it off instead — a word
+    /// or a mark read as a chord. Nil when adding.
+    var onDelete: (() -> Void)? = nil
     let onSave: (String) -> Void
     let onCancel: () -> Void
 
@@ -46,7 +49,7 @@ struct ChordEntrySheet: View {
                             .accessibilityLabel("인쇄된 악보의 이 자리")
                     }
                 }
-                TextField("예: G, D/F#, Em7, /B", text: $text)
+                TextField("예: G, D/F#, Em7, /B, (E7)", text: $text)
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .multilineTextAlignment(.center)
                     .textInputAutocapitalization(.never)
@@ -73,7 +76,27 @@ struct ChordEntrySheet: View {
                         $0.isEmpty ? "없음" : "/" + ChordParts.display($0)
                     }
                 }
-                .frame(height: compact ? 270 : 190)
+                .frame(height: compact ? 240 : 190)
+
+                HStack {
+                    // 「(E7)」: a chord to play or leave out, in brackets as
+                    // the chart prints it — kept in any key.
+                    Toggle("( ) 옵션 코드", isOn: $parts.isOptional)
+                    .toggleStyle(.button)
+                    .accessibilityHint("괄호로 감싼 코드는 쳐도 되고 빼도 되는 코드입니다")
+                    Spacer()
+                    if let onDelete {
+                        Button(role: .destructive, action: onDelete) {
+                            Label("이 코드 지우기", systemImage: "trash")
+                        }
+                        .buttonStyle(.bordered)
+                        // Red wherever it is shown: a colour set round the
+                        // sheet would otherwise take it.
+                        .foregroundStyle(.red)
+                        .tint(.red)
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
 
                 Text(message)
                     .font(.footnote)

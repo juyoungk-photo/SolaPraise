@@ -73,7 +73,7 @@ struct CheckChordGlyphs {
         let cases: [(printed: String, want: String)] = [
             ("F♯m", "F#m"), ("E/G♯", "E/G#"), ("C♯^7", "C#7"), ("B♭", "Bb"), ("E♭maj^7", "Ebmaj7"),
             ("C^9", "C9"), ("Em^7", "Em7"), ("Dsus^4", "Dsus4"), ("A^2", "A2"), ("B^7/D♯", "B7/D#"),
-            ("(E^7)", "E7"), ("G", "G"), ("D/F♯", "D/F#"), ("Bm", "Bm"), ("A#m7", "A#m7"),
+            ("(E^7)", "(E7)"), ("(Am", "(Am"), ("G/B)", "G/B)"), ("G", "G"), ("D/F♯", "D/F#"), ("Bm", "Bm"), ("A#m7", "A#m7"),
         ]
         let faces = ["Helvetica", "Helvetica-Bold", "TimesNewRomanPSMT", "ArialMT", "Georgia"]
         for face in faces {

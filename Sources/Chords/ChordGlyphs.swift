@@ -598,7 +598,10 @@ extension ChordGlyphs {
         // blobs cut where their ink runs thin — on a scan the ♯ of 「F♯m」
         // touches both letters and comes as one blob — and read again.
         // Cut only then: an m cut at its arches reads as nothing at all.
-        func readToken(_ token: [Component]) -> Reading? {
+        // Brackets the letter reader read as letters and readBare took off.
+        var strippedMarks = (opens: false, closes: false)
+        func readBare(_ token: [Component]) -> Reading? {
+            strippedMarks = (false, false)
             // A blob as tall as a capital and wider than it is high is
             // glyphs touching — 「F♯m」 on a scan — never one letter.
             let tallest = token.filter { CGFloat($0.width) >= CGFloat($0.height) * 0.45 }.map(\.height).max() ?? 0
@@ -740,7 +743,7 @@ extension ChordGlyphs {
             if pieces.isEmpty, let whole = strip.cropping(to: CGRect(x: x0, y: y0, width: cw, height: ch)),
                let bigWhole = enlarged(whole, by: scale), let (plain, _, conf) = recogniseLetters(bigWhole) {
                 var bare = plain.folding(options: .diacriticInsensitive, locale: nil).replacingOccurrences(of: " ", with: "")
-                if bare.hasPrefix("("), bare.hasSuffix(")"), bare.count > 2 { bare = String(bare.dropFirst().dropLast()) }
+                do { let m = ScoreChordText.optionalMarks(bare); if m.opens || m.closes { strippedMarks = (m.opens, m.closes); bare = m.bare } }
                 let text = ScoreRecognition.repairedChordWord(String(bare.map(latin)))
                 if let parsed = ScoreChordText.parse(text) {
                     if debug { print("  whole token read 「\(plain)」 → \(text)") }
@@ -771,8 +774,9 @@ extension ChordGlyphs {
             if debug { print("  pieces " + pieces.sorted { $0.x < $1.x }.map { "\($0.text)@\(Int($0.x))" }.joined(separator: " ")) }
             var composed = pieces.sorted { $0.x < $1.x }.map(\.text).joined()
             // 「(E7)」: an optional chord; the brackets are not its name.
-            if composed.hasPrefix("("), composed.hasSuffix(")"), composed.count > 2 {
-                composed = String(composed.dropFirst().dropLast())
+            do {
+                let m = ScoreChordText.optionalMarks(composed)
+                if m.opens || m.closes { strippedMarks = (m.opens, m.closes); composed = m.bare }
             }
             var text = ScoreRecognition.repairedChordWord(composed)
             // 「EbmaJ7」: the engine's capitals in the quality, where a
@@ -811,7 +815,7 @@ extension ChordGlyphs {
                       let bigWhole = enlarged(whole, by: scale),
                       let (plain, _, conf) = recogniseLetters(bigWhole) else { return nil }
                 var bare = plain.replacingOccurrences(of: " ", with: "")
-                if bare.hasPrefix("("), bare.hasSuffix(")"), bare.count > 2 { bare = String(bare.dropFirst().dropLast()) }
+                do { let m = ScoreChordText.optionalMarks(bare); if m.opens || m.closes { strippedMarks = (m.opens, m.closes); bare = m.bare } }
                 text = ScoreRecognition.repairedChordWord(String(bare.map(latin)))
                 guard ScoreChordText.parse(text) != nil else { return nil }
                 confidence = conf
@@ -821,6 +825,30 @@ extension ChordGlyphs {
             return Reading(text: text,
                            box: CGRect(x: boxMinX, y: minY, width: maxX - boxMinX + 1, height: maxY - minY + 1),
                            confidence: confidence)
+        }
+        // 「(E7)」: an optional chord. Its name is read without the brackets;
+        // they are given back to it — the player is told the chord may be
+        // left out — with the box round them, so a transposed chord covers
+        // the printed brackets too. Only brackets outside the letters count.
+        func readToken(_ token: [Component]) -> Reading? {
+            guard let reading = readBare(token) else { return nil }
+            let read = strippedMarks
+            let parts = parts(token)
+            let body = parts.filter { $0.kind == .body }
+            guard !body.isEmpty, ScoreChordText.parse(reading.text) != nil else { return reading }
+            let left = body.map(\.component.minX).min()!, right = body.map(\.component.maxX).max()!
+            let opening = parts.filter { $0.kind == .paren && $0.component.maxX < left }
+            let closing = parts.filter { $0.kind == .paren && $0.component.minX > right }
+            let opens = read.opens || !opening.isEmpty, closes = read.closes || !closing.isEmpty
+            guard opens || closes else { return reading }
+            var box = reading.box
+            for part in opening + closing {
+                let c = part.component
+                box = box.union(CGRect(x: c.minX, y: c.minY, width: c.maxX - c.minX + 1, height: c.maxY - c.minY + 1))
+            }
+            let text = (opens ? "(" : "") + reading.text + (closes ? ")" : "")
+            if debug { print("  optional: 「\(text)」") }
+            return Reading(text: text, box: box, confidence: reading.confidence)
         }
         for token in tokens(blobs, unit: u) {
             if let reading = readToken(token) { out.append(contentsOf: apart(reading)); continue }
