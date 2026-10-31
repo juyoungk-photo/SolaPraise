@@ -73,6 +73,16 @@ enum AppSecrets {
         return trimmed
     }
 
+    /// The church's own e-mail domain — what a teammate's church address
+    /// ends in — for 「교회 주소(@…)로 로그인」. From the gitignored config:
+    /// the repository is public and names no church.
+    static var churchAccountDomain: String? {
+        guard let raw = Bundle.main.object(forInfoDictionaryKey: "ChurchAccountDomain") as? String else { return nil }
+        let trimmed = raw.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "@")))
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("$(") else { return nil }
+        return trimmed
+    }
+
     /// The team's 찬양 곡 목록, shipped with the build like the team sheet,
     /// so every member's app finds it without pasting a link.
     static var songLibrarySheetId: String? {

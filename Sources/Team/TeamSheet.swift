@@ -491,6 +491,8 @@ actor SheetsClient {
 
     enum SheetsError: LocalizedError {
         case notSignedIn
+        /// A write tried without an account (the app's key reads only).
+        case needsAccount
         case noSheet
         case badRange(String)
         case http(Int, String?)
@@ -499,6 +501,7 @@ actor SheetsClient {
         var errorDescription: String? {
             switch self {
             case .notSignedIn: return "팀 시트를 열려면 Google 로그인이 필요합니다."
+            case .needsAccount: return "로그인이 필요합니다."
             case .noSheet:     return "팀 시트가 설정되지 않았습니다. 설정에서 시트 주소를 넣어 주세요."
             case .badRange(let range):
                 return "시트 범위를 만들 수 없습니다: \(range)"
@@ -515,6 +518,9 @@ actor SheetsClient {
                     || text.contains("SERVICE_DISABLED") {
                     return "Google Sheets API가 이 프로젝트에서 켜져 있지 않습니다. Cloud Console → API 및 서비스 → 라이브러리에서 Google Sheets API를 사용 설정하세요. 새 사용자 인증 정보를 만들 필요는 없습니다."
                 }
+                if text.contains("are blocked") || text.contains("API_KEY_SERVICE_BLOCKED") {
+                    return "앱의 API 키에 Google Sheets API가 허용되어 있지 않습니다. Cloud Console → 사용자 인증 정보 → 이 API 키 → API 제한사항에 Google Sheets API를 추가하세요."
+                }
                 if text.contains("insufficient authentication scopes")
                     || text.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT") {
                     return "로그인 토큰에 시트 권한이 없습니다. 「시트 권한 허용」을 누르거나 다시 로그인하세요. 그래도 같으면 OAuth 동의 화면에 spreadsheets 범위를 추가해야 합니다."
@@ -530,12 +536,25 @@ actor SheetsClient {
     private let base = URL(string: "https://sheets.googleapis.com/v4/spreadsheets/")!
     private let session: URLSession
     private let tokenProvider: @Sendable () async throws -> String
+    /// No account: reads go with the app's key — which answers only for a
+    /// sheet shared to anyone with the link — and writes are refused here.
+    private let apiKey: String?
 
     init(session: URLSession = .shared,
          tokenProvider: @escaping @Sendable () async throws -> String) {
         self.session = session
         self.tokenProvider = tokenProvider
+        self.apiKey = nil
     }
+
+    /// Reading without an account.
+    init(apiKey: String, session: URLSession = .shared) {
+        self.session = session
+        self.tokenProvider = { throw SheetsError.needsAccount }
+        self.apiKey = apiKey
+    }
+
+    var isKeyed: Bool { apiKey != nil }
 
     /// Builds a values URL without letting Foundation encode the range twice.
     ///
@@ -936,13 +955,26 @@ actor SheetsClient {
     }
 
     private func send(url: URL, method: String, rawBody: Data?) async throws -> Data {
-        let token: String
-        do { token = try await tokenProvider() }
-        catch { throw SheetsError.notSignedIn }
-
-        var req = URLRequest(url: url)
+        var req: URLRequest
+        if let apiKey {
+            guard method == "GET" else { throw SheetsError.needsAccount }
+            // The key is restricted to this bundle id; the restriction is
+            // checked on a header the client sends itself (as YouTubeAPIClient).
+            guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw SheetsError.badRange("key") }
+            comps.queryItems = (comps.queryItems ?? []) + [URLQueryItem(name: "key", value: apiKey)]
+            guard let keyed = comps.url else { throw SheetsError.badRange("key") }
+            req = URLRequest(url: keyed)
+            if let bundleId = Bundle.main.bundleIdentifier {
+                req.setValue(bundleId, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
+            }
+        } else {
+            let token: String
+            do { token = try await tokenProvider() }
+            catch { throw SheetsError.notSignedIn }
+            req = URLRequest(url: url)
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         req.httpMethod = method
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let rawBody {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")

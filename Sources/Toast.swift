@@ -82,6 +82,9 @@ extension Toast {
     /// on screen (it is made there first), so this is the word that the
     /// sheet has it too — or, in orange, that it does not and why.
     func sheet(_ failure: String?, saved: String) {
+        // Not written because nobody is signed in: the sign-in that came
+        // up says so, and a toast would say it twice.
+        if let failure, failure.hasSuffix(TeamStore.accountMessage) { return }
         if let failure {
             show(failure, symbol: "exclamationmark.triangle.fill", tint: .orange)
         } else {

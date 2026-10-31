@@ -42,23 +42,6 @@ final class GoogleAuthManager: ObservableObject {
     /// Set when a token refresh is refused, i.e. the sign-in is stale even
     /// though the SDK still has a user. Cleared by the next good token.
     @Published private(set) var sessionExpired = false
-    /// Set when the user chooses to carry on without Google. 시편 and the
-    /// 말씀 feed need no auth — the psalms are bundled and the feeds are RSS —
-    /// so a sign-in wall in front of them is just a dead end.
-    @Published var isBrowsingWithoutAccount: Bool = UserDefaults.standard
-        .bool(forKey: GoogleAuthManager.browsingKey) {
-        didSet {
-            UserDefaults.standard.set(isBrowsingWithoutAccount,
-                                      forKey: Self.browsingKey)
-        }
-    }
-
-    /// Remembered across launches. Without this a teammate who chose
-    /// 둘러보기 met the sign-in wall again on every cold start — the same
-    /// answer asked of them every morning, in front of a screen that works
-    /// perfectly well without an account.
-    fileprivate static let browsingKey = "auth.browsingWithoutAccount"
-
     /// Can this device *read* YouTube right now?
     ///
     /// Reading takes an identity or the app's own key, and the key is the
@@ -201,18 +184,11 @@ final class GoogleAuthManager: ObservableObject {
         #endif
     }
 
-    /// Continue into the app unauthenticated. Features that genuinely need an
-    /// account surface their own sign-in prompt where they are used.
-    func continueWithoutAccount() {
-        isBrowsingWithoutAccount = true
-    }
-
     func signOut() {
         #if canImport(GoogleSignIn)
         GIDSignIn.sharedInstance.signOut()
         #endif
         isSignedIn = false
-        isBrowsingWithoutAccount = false
         email = nil
         displayName = nil
         userID = nil
@@ -221,14 +197,11 @@ final class GoogleAuthManager: ObservableObject {
         sessionExpired = false
     }
 
-    /// Signs in as a different YouTube account, from inside the app.
-    ///
-    /// Not signOut-then-signIn: signOut also leaves 「둘러보기」, which sends
-    /// the whole app back to the first screen. Here the app stays where it
-    /// is, and if the chooser is dismissed it simply carries on signed out.
+    /// Signs in as a different YouTube account, from inside the app. If the
+    /// chooser is dismissed the app carries on signed out — there is no
+    /// sign-in wall to fall back to.
     func switchAccount() async {
         signOut()
-        isBrowsingWithoutAccount = true
         await signIn()
     }
 

@@ -53,9 +53,12 @@ struct FillFromPlaylistSheet: View {
 
                 Section {
                     if !auth.isSignedIn {
-                        Text("Google 계정으로 로그인하면 내 재생목록이 모두 보입니다.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        AccountSignInButton(role: .youtube) {
+                            await auth.signIn()
+                            guard auth.isSignedIn else { return }
+                            let client = AppServices.client(auth: auth, quota: quota)
+                            await mine.run { try await client.myPlaylists() }
+                        }
                     } else if mine.isLoading && mine.value == nil {
                         HStack(spacing: 10) {
                             ProgressView().controlSize(.small)

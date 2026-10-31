@@ -403,7 +403,33 @@ final class TeamStore: ObservableObject {
     /// account is signed in for YouTube. Rebuilt whenever that changes, so
     /// connecting a church account mid-session takes effect without a
     /// relaunch.
-    private var usingPlanningAccount = false
+    private var reach: Reach = .none
+    enum Reach: Equatable { case planning, main, guest, none }
+
+    /// Read with the app's key, no account: the 예배 tab shows, and
+    /// anything that writes asks for an account first (ensureAccount).
+    @Published private(set) var isGuest = false
+
+    /// Something reads the sheet: an account, or the key.
+    var canRead: Bool { reach != .none }
+
+    static let accountMessage = "로그인이 필요합니다."
+
+    /// Before a write: an account is there to write as, or the person is
+    /// asked for one now (AccountPrompt) and the write does not happen.
+    func ensureAccount(_ reason: String) -> Bool {
+        #if DEBUG
+        // -uiTestGuest: the sample as someone not signed in.
+        if isSample {
+            guard DebugHarness.args.contains("-uiTestGuest") else { return true }
+            AccountPrompter.shared.ask(reason)
+            return false
+        }
+        #endif
+        guard isGuest || reach == .none else { return true }
+        AccountPrompter.shared.ask(reason)
+        return false
+    }
 
     /// Forgets everything read from the sheet.
     ///
@@ -426,7 +452,8 @@ final class TeamStore: ObservableObject {
         isReadOnly = false
         lastLoaded = nil
         client = nil
-        usingPlanningAccount = false
+        reach = .none
+        isGuest = false
     }
 
 #if DEBUG
@@ -495,13 +522,20 @@ final class TeamStore: ObservableObject {
 #endif
 
     func configure(auth: GoogleAuthManager, planning: PlanningAuth) {
-        let wantsPlanning = planning.isSignedIn
-        guard client == nil || wantsPlanning != usingPlanningAccount else { return }
-        usingPlanningAccount = wantsPlanning
-        client = SheetsClient {
-            wantsPlanning
-                ? try await planning.token()
-                : try await auth.accessToken()
+        let wanted: Reach = planning.isSignedIn ? .planning
+            : auth.isSignedIn ? .main
+            : AppSecrets.youtubeAPIKey != nil ? .guest : .none
+        guard client == nil || wanted != reach else { return }
+        reach = wanted
+        isGuest = wanted == .guest
+        if wanted == .guest, let key = AppSecrets.youtubeAPIKey {
+            client = SheetsClient(apiKey: key)
+        } else {
+            client = SheetsClient {
+                wanted == .planning
+                    ? try await planning.token()
+                    : try await auth.accessToken()
+            }
         }
         // Drive ONLY through the planning grant.
         //
@@ -588,6 +622,7 @@ final class TeamStore: ObservableObject {
     /// place back there. `role` nil leaves the notes as they are.
     func editPlanSong(_ item: PlanItem, in service: TeamService, title: String, key: String?,
                       role: SongRole? = nil, sheetId: String) async -> String? {
+        guard ensureAccount("곡을 고치려면") else { return Self.accountMessage }
         let title = title.trimmingCharacters(in: .whitespaces)
         let key = key?.trimmingCharacters(in: .whitespaces)
         guard !title.isEmpty else { return "제목이 비어 있습니다." }
@@ -690,6 +725,7 @@ final class TeamStore: ObservableObject {
     /// end of the 순서 (its video and key from when it was last sung), the
     /// 헌금기도자 on the 헌금송. Returns what was done, or why not.
     func applyChurchNote(to service: TeamService, sheetId: String) async -> String {
+        guard ensureAccount("순서에 넣으려면") else { return Self.accountMessage }
         let pending = churchPending(for: service)
         var done: [String] = []
         if let song = pending.dedication {
@@ -965,7 +1001,10 @@ final class TeamStore: ObservableObject {
             snapshotPending = tables
         } catch SheetsClient.SheetsError.http(403, let message) {
             needsAuthorization = true
-            errorMessage = message ?? "시트를 읽을 권한이 없습니다."
+            // Said as the error says it — a blocked key, a missing scope and
+            // an unshared sheet each have their own fix (SheetsError).
+            errorMessage = SheetsClient.SheetsError.http(403, message).errorDescription
+                ?? "시트를 읽을 권한이 없습니다."
             return
         } catch {
             // No connection, most likely: the sheet as last read, said so,
@@ -1298,6 +1337,7 @@ final class TeamStore: ObservableObject {
         name: String,
         sheetId: String
     ) async {
+        guard ensureAccount("참석 응답을 남기려면") else { errorMessage = Self.accountMessage; return }
         beginWrite()
         defer { endWrite() }
         #if DEBUG
@@ -1382,6 +1422,7 @@ final class TeamStore: ObservableObject {
     /// the Attachments tab as the service's file, so every app lists it as
     /// the newest 콘티 and the sheet links to it. A message for the person.
     func uploadConti(_ data: Data, name: String, service: TeamService, sheetId: String, by who: String) async -> String {
+        guard ensureAccount("콘티 PDF를 올리려면") else { return Self.accountMessage }
         // The same version made again — pressed twice, or on the leader's
         // other device — replaces the file rather than standing beside it:
         // its bytes differ every time, so no fingerprint would catch it.
@@ -1487,6 +1528,7 @@ final class TeamStore: ObservableObject {
     /// one; the tab made the first time. Blank clears it. Returns an error
     /// message, or nil.
     func setMemo(_ text: String, for song: String, by who: String, sheetId: String) async -> String? {
+        guard ensureAccount("곡 메모를 적으려면") else { return Self.accountMessage }
         beginWrite()
         defer { endWrite() }
         let title = PlanSongTitle.forSheet(song).title
@@ -1570,6 +1612,7 @@ final class TeamStore: ObservableObject {
     /// the tab has none. Nothing else is touched. Returns an error message,
     /// or nil.
     func record(_ service: TeamService, sheetId: String) async -> String? {
+        guard ensureAccount("예배 기록을 남기려면") else { return Self.accountMessage }
         beginWrite()
         defer { endWrite() }
         let songs = sung(in: service)
@@ -1639,6 +1682,7 @@ final class TeamStore: ObservableObject {
     /// A 콘티's pages chosen clears every mark: unmarked means the newest.
     /// Returns an error message, or nil.
     func chooseForConti(_ item: ScoreStandItem, service: TeamService, sheetId: String) async -> String? {
+        guard ensureAccount("콘티에 넣으려면") else { return Self.accountMessage }
         beginWrite()
         defer { endWrite() }
         let day = Calendar.current.startOfDay(for: service.date)
@@ -2017,6 +2061,7 @@ final class TeamStore: ObservableObject {
         replacingSameName: Bool = false,
         folder: String? = nil
     ) async -> String? {
+        guard ensureAccount("악보를 올리려면") else { return Self.accountMessage }
         #if DEBUG
         // The sample team has no Drive: kept on this device only, so the
         // flow can be tried end to end (removeAttachment does the same).
@@ -2515,6 +2560,7 @@ final class TeamStore: ObservableObject {
     /// next version, as rows of the 교정 tab — read back, and put up again
     /// as the version after if another device put the same one up first.
     func publishConti(songs: [ContiManifest.Song], service: TeamService, by who: String) async -> Result<ContiManifest, PublishError> {
+        guard ensureAccount("콘티를 올리려면") else { return .failure(.failed(Self.accountMessage)) }
         let scope = ContiChoice.scope(service)
         let name = who.isEmpty ? "" : (rosterName(for: who) ?? who)
         #if DEBUG
@@ -2623,6 +2669,7 @@ final class TeamStore: ObservableObject {
     /// itself. Its pages, split onto the songs on this device, go with it:
     /// there is nothing to take off song by song.
     func removeConti(_ conti: Attachment, sheetId: String) async -> String? {
+        guard ensureAccount("콘티를 지우려면") else { return Self.accountMessage }
         #if DEBUG
         if isSample {
             attachments[Calendar.current.startOfDay(for: conti.date)]?.removeAll { $0.fileId == conti.fileId }
@@ -2648,6 +2695,7 @@ final class TeamStore: ObservableObject {
     }
 
     func removeAttachment(_ item: Attachment, sheetId: String) async -> String? {
+        guard ensureAccount("악보를 지우려면") else { return Self.accountMessage }
         #if DEBUG
         // The sample team has no sheet: taken off here only, so the flow
         // can be tried end to end.
@@ -2750,6 +2798,7 @@ final class TeamStore: ObservableObject {
         service: TeamService,
         sheetId: String
     ) async -> String? {
+        guard ensureAccount("파트를 배정하려면") else { return Self.accountMessage }
         beginWrite()
         defer { endWrite() }
         let cleaned = name?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2811,6 +2860,7 @@ final class TeamStore: ObservableObject {
         for service: TeamService,
         sheetId: String
     ) async -> String? {
+        guard ensureAccount("재생목록을 연결하려면") else { return Self.accountMessage }
         #if DEBUG
         if isSample { applyPlaylistLocally(playlistId, service: service); return nil }
         #endif
@@ -2901,6 +2951,7 @@ final class TeamStore: ObservableObject {
         emails: [String],
         sheetId: String
     ) async -> Bool {
+        guard ensureAccount("응답을 지우려면") else { return false }
         beginWrite()
         defer { endWrite() }
         let day = Calendar.current.startOfDay(for: service.date)
@@ -2997,6 +3048,7 @@ final class TeamStore: ObservableObject {
         to service: TeamService,
         sheetId: String
     ) async -> Bool {
+        guard ensureAccount("순서를 추가하려면") else { return false }
         #if DEBUG
         if isSample {
             let day = Calendar.current.startOfDay(for: service.date)
@@ -3124,6 +3176,7 @@ final class TeamStore: ObservableObject {
         from service: TeamService,
         sheetId: String
     ) async -> String? {
+        guard ensureAccount("순서를 지우려면") else { return Self.accountMessage }
         beginWrite()
         defer { endWrite() }
         let day = Calendar.current.startOfDay(for: service.date)
@@ -3199,6 +3252,7 @@ final class TeamStore: ObservableObject {
     func reorder(_ items: [PlanItem],
                  in service: TeamService,
                  sheetId: String) async -> String? {
+        guard ensureAccount("순서를 바꾸려면") else { return Self.accountMessage }
         beginWrite()
         defer { endWrite() }
         let day = Calendar.current.startOfDay(for: service.date)
@@ -3437,6 +3491,7 @@ final class TeamStore: ObservableObject {
         to service: TeamService,
         sheetId: String
     ) async -> AppendResult {
+        guard ensureAccount("콘티에 곡을 넣으려면") else { return .failed(Self.accountMessage) }
         // The key the team last played it in, when nothing else gives one.
         let key = key ?? lastKey(videoId: videoId, title: title, before: service.date)
         #if DEBUG
@@ -3886,6 +3941,7 @@ final class TeamStore: ObservableObject {
     @Published private(set) var members: [Member] = []
 
     func addMember(email: String, name: String, sheetId: String) async {
+        guard ensureAccount("명단에 추가하려면") else { errorMessage = Self.accountMessage; return }
         guard let client else { return }
         let address = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard address.isEmpty || address.contains("@") else {
@@ -3999,6 +4055,7 @@ final class TeamStore: ObservableObject {
 
     /// Moves the service to an item, for everyone.
     func setLive(order: Int, service: TeamService, by name: String, sheetId: String) async {
+        guard !isGuest else { return }
         guard let client else { return }
         let day = Calendar.current.startOfDay(for: service.date)
         // Optimistic: the person tapping should not wait on a round trip to

@@ -246,6 +246,18 @@ struct ServicePrepView: View {
                     // left nothing selected, and the screen then claimed
                     // there were no services at all.
                     content()
+                } else if team.isGuest, team.errorMessage != nil {
+                    ContentUnavailableView {
+                        Label("로그인해야 볼 수 있는 팀 시트입니다", systemImage: "lock")
+                    } description: {
+                        // Google's reason too: unshared and a key without
+                        // the Sheets API have different fixes.
+                        Text("로그인 없이 보려면 팀 시트가 「링크가 있는 모든 사용자」에게 보기로 공유되어 있어야 합니다."
+                             + (team.errorMessage.map { "\n\n\($0)" } ?? ""))
+                    } actions: {
+                        Button("로그인") { AccountPrompter.shared.ask("팀 시트를 보려면") }
+                            .buttonStyle(.borderedProminent)
+                    }
                 } else if case .notAMember(let email) = access {
                     ContentUnavailableView {
                         Label("명단에 없는 계정입니다", systemImage: "person.crop.circle.badge.questionmark")
@@ -309,7 +321,9 @@ struct ServicePrepView: View {
                 // sanctuary without a connection still has the services and
                 // the way to their charts. A read that succeeds replaces it.
                 if team.services.isEmpty, let sheetId { team.showKept(sheetId: sheetId) }
-                guard auth.canUseSheets else { return }
+                // An account that can read the sheet, or — signed out — the
+                // app's key, for a sheet shared to anyone with the link.
+                guard auth.canUseSheets || planning.isSignedIn || team.isGuest else { return }
                 if let sheetId, team.services.isEmpty || team.offlineSince != nil {
                     await team.load(sheetId: sheetId)
                 }
@@ -568,15 +582,26 @@ struct ServicePrepView: View {
                     // Which of the two accounts the sheet is written as —
                     // the one every answer and assignment here goes in under.
                     if let email = team.actingEmail(auth: auth, planning: planning) {
-                        Text(planning.isSignedIn ? "교회 계정: " : "YouTube 계정: ").foregroundStyle(.secondary)
+                        Text(planning.isSignedIn ? "교회 계정: " : "개인 계정: ").foregroundStyle(.secondary)
                             + Text(email)
                     } else {
-                        Text("로그인된 계정이 없습니다").foregroundStyle(.secondary)
+                        Text("로그인 없이 보는 중 · 읽기 전용").foregroundStyle(.secondary)
                     }
                 }
                 .lineLimit(1)
                 .truncationMode(.middle)
 
+                if team.actingEmail(auth: auth, planning: planning) == nil {
+                    Button { AccountPrompter.shared.ask("응답하거나 순서를 고치려면") } label: {
+                        Text("로그인")
+                            .font(.caption2)
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.16)))
+                    }
+                    .buttonStyle(.plain)
+                } else {
                 Menu {
                     if planning.isSignedIn {
                         Button("교회 계정 연결 해제") {
@@ -607,6 +632,7 @@ struct ServicePrepView: View {
                         .background(Capsule().fill(Color.accentColor.opacity(0.16)))
                 }
                 .buttonStyle(.plain)
+                }
 
                 Spacer(minLength: 0)
 
@@ -979,7 +1005,8 @@ struct ServicePrepView: View {
         return SongInfoSheet(
             item: item,
             churchPrayer: team.churchNote(for: service)?.offeringPrayer,
-            canEdit: sheetId != nil && !team.isReadOnly,
+            canEdit: sheetId != nil && !team.isReadOnly && !team.isGuest,
+            onSignIn: team.isGuest ? { after { AccountPrompter.shared.ask("곡을 고치려면") } } : nil,
             onOpenChart: hasCharts
                 ? { after { makingConti = false; openStand(service, startSong: item.title) } }
                 : made.map { chart in { after { openChart = chart } } },
@@ -1132,7 +1159,9 @@ struct ServicePrepView: View {
             // line added at the end is usually moved next.
             if !team.isReadOnly {
                 Button {
-                    reordering = service
+                    // Asked here, before the sheet: a sign-in cannot come up
+                    // over a sheet that is already open.
+                    if team.ensureAccount("순서를 추가하거나 고치려면") { reordering = service }
                 } label: {
                     Label("순서 추가 및 조정", systemImage: "list.bullet.indent")
                 }
@@ -1599,6 +1628,12 @@ struct ServicePrepView: View {
         if !songs.isEmpty {
             let archived = archiveStore.hasArchived(service)
             Button {
+                // The list is in a YouTube account: asked for when pressed,
+                // not a button that silently does nothing.
+                guard auth.isSignedIn else {
+                    AccountPrompter.shared.ask("예배 찬양을 YouTube 재생목록에 보관하려면", for: .youtube)
+                    return
+                }
                 Task { await archive(service, songs: songs) }
             } label: {
                 HStack(spacing: 4) {
@@ -1610,7 +1645,7 @@ struct ServicePrepView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(archived ? Color.green : Color.accentColor)
-            .disabled(archived || archiveStore.isWorking || !auth.isSignedIn)
+            .disabled(archived || archiveStore.isWorking)
             .accessibilityLabel(archived ? "CCC_예배찬양곡_모음에 보관됨" : "CCC_예배찬양곡_모음에 보관")
         }
     }
@@ -2846,7 +2881,7 @@ struct ServicePrepView: View {
             return
         }
         guard let email = team.actingEmail(auth: auth, planning: planning) else {
-            rowError[key] = "응답할 계정이 없습니다. 로그인하거나 교회 계정을 연결하세요."
+            AccountPrompter.shared.ask("참석 응답을 남기려면")
             return
         }
 
@@ -2865,7 +2900,7 @@ struct ServicePrepView: View {
             status, service: upcoming, role: part,
             email: email, name: auth.displayName ?? email, sheetId: sheetId
         )
-        if let message = team.errorMessage { rowError[key] = message }
+        if let message = team.errorMessage, message != TeamStore.accountMessage { rowError[key] = message }
         Toast.shared.sheet(team.errorMessage.map { "응답을 저장하지 못했습니다 — \($0)" },
                            saved: "\(RosterMessage.day(upcoming.date)) \(status.label) — 시트에 저장됨")
     }
@@ -3291,8 +3326,11 @@ struct ServicePrepView: View {
 
     /// Picking a part is answering: one gesture, not a sheet and a switch.
     private func choose(_ role: String, for upcoming: TeamService) async {
-        guard let sheetId, let email = team.actingEmail(auth: auth, planning: planning)
-        else { return }
+        guard let sheetId else { return }
+        guard let email = team.actingEmail(auth: auth, planning: planning) else {
+            AccountPrompter.shared.ask("참석 응답을 남기려면")
+            return
+        }
         usualRole = role
         // On the row at once; the sheet after (see record).
         inFlight[upcoming.id] = .some(.available)
@@ -3452,9 +3490,11 @@ struct ServicePrepView: View {
     }
 
     private func setAvailability(_ value: SignupStatus, _ service: TeamService, _ role: TeamRole) async {
-        guard let sheetId,
-              let email = team.actingEmail(auth: auth, planning: planning)
-        else { return }
+        guard let sheetId else { return }
+        guard let email = team.actingEmail(auth: auth, planning: planning) else {
+            AccountPrompter.shared.ask("참석 응답을 남기려면")
+            return
+        }
         await team.setAvailability(
             value,
             service: service,

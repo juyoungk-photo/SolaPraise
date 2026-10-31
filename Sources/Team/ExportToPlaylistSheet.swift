@@ -211,6 +211,13 @@ struct ExportToPlaylistSheet: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
+            if !auth.isSignedIn {
+                AccountSignInButton(role: .youtube) {
+                    await auth.signIn()
+                    await loadMine()
+                }
+                .padding(.horizontal, 16)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)

@@ -198,14 +198,14 @@ struct SolaPraiseApp: App {
         #endif
     }
 
+    /// The app as it is, signed in or not. There is no sign-in wall: what
+    /// needs an account asks for it when it is used (AccountPrompt).
     @ViewBuilder
     private var gatedView: some View {
         if auth.isRestoring {
             LaunchPlaceholder()
-        } else if auth.isSignedIn || auth.isBrowsingWithoutAccount {
-            ContentView()
         } else {
-            SignInView()
+            ContentView()
         }
     }
 }

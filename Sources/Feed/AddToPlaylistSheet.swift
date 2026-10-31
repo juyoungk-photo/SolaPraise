@@ -27,11 +27,16 @@ struct AddToPlaylistSheet: View {
         NavigationStack {
             Group {
                 if !auth.isSignedIn {
-                    ContentUnavailableView(
-                        "Sign in required",
-                        systemImage: "person.crop.circle.badge.exclamationmark",
-                        description: Text("Playlists live in your YouTube account, so adding needs sign-in.")
-                    )
+                    ContentUnavailableView {
+                        Label("재생목록은 YouTube 계정에 있습니다", systemImage: "person.crop.circle.badge.exclamationmark")
+                    } description: {
+                        Text("곡을 내 재생목록에 넣으려면 로그인하세요.")
+                    } actions: {
+                        AccountSignInButton(role: .youtube, prominent: true) {
+                            await auth.signIn()
+                            if auth.isSignedIn { await load() }
+                        }
+                    }
                 } else if state.isLoading && state.value == nil {
                     ProgressView("Loading playlists…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

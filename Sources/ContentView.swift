@@ -50,6 +50,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selection: Tab = Tab.defaultForNow()
     @State private var showDailyGate = false
+    @ObservedObject private var prompter = AccountPrompter.shared
 
     /// 작업실 is a tab of its own wherever it fits, and then 보관함 does not
     /// list it again. For everyone, signed in or not: its 악보 — import,
@@ -65,8 +66,11 @@ struct ContentView: View {
         UIDevice.current.userInterfaceIdiom == .pad || !showsTeamTab
     }
 
+    /// Whenever the team has a sheet — signed in or not. Signed out it is
+    /// read with the app's key, read-only, and asks for an account when
+    /// something is written (AccountPrompt).
     private var showsTeamTab: Bool {
-        teamAccess != .unconfigured && teamAccess != .signInRequired
+        teamAccess != .unconfigured
     }
 
     /// The tabs that exist right now, in order. The `TabView` and the
@@ -218,9 +222,15 @@ struct ContentView: View {
         // Back to the app after a while: the sheet read again, so a 콘티
         // put up since — or a chart a teammate proposed — is here without a
         // pull to refresh. Nothing pushes it; this is when a member looks.
+        // The one sign-in, asked for where it is needed.
+        .sheet(item: $prompter.request) { request in AccountPrompt(request: request) }
+        // Signed in or out from anywhere: the sheet is read as whoever is
+        // now there — the key, when nobody is.
+        .onChange(of: auth.isSignedIn) { _, _ in team.configure(auth: auth, planning: planning) }
+        .onChange(of: planning.isSignedIn) { _, _ in team.configure(auth: auth, planning: planning) }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active, !team.services.isEmpty,
-                  auth.canUseSheets || planning.isSignedIn,
+                  auth.canUseSheets || planning.isSignedIn || team.isGuest,
                   let sheetId = TeamSheetSource.current,
                   Date().timeIntervalSince(team.lastLoaded ?? .distantPast) > 5 * 60 else { return }
             #if DEBUG
