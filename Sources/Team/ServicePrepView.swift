@@ -1505,7 +1505,12 @@ struct ServicePrepView: View {
         // The 순서표 + 원래 키 악보 PDF, by its name — not a 콘티 vN made on
         // the stand, which is the app's own too but a 콘티 version.
         let built = team.attachments(for: service).first { $0.belongsToService && $0.name.hasSuffix("-콘티.pdf") }
-        let pieces = team.attachments(for: service).filter { !$0.belongsToService }
+        // Charts of songs in the 순서: one whose song was taken out is no
+        // part of the set any more.
+        let planSongs = team.plan(for: service).filter { $0.kind == .song }.map(\.title)
+        let pieces = team.attachments(for: service).filter { chart in
+            !chart.belongsToService && planSongs.contains { PlanSongTitle.sameSong($0, chart.song) }
+        }
         let contis = team.contis(for: service)
         let stand = standItems(service)
 
@@ -1897,22 +1902,16 @@ struct ServicePrepView: View {
     /// The stand's set: each song's newest version, then the rest.
     private func standItems(_ service: TeamService) -> [ScoreStandItem] {
         let plan = team.plan(for: service)
-        let attachments = team.attachments(for: service)
         let versions = songVersions(service)
         // Each song in the version chosen for the 콘티, else its newest.
         let scope = ContiChoice.scope(service)
         var items = plan.filter { $0.kind == .song }.compactMap { song in
             versions[song.title].flatMap { pick($0, scope: scope, song: song.title) }
         }
-        // Charts on songs no longer in the 순서, after it. The same song by
-        // the way the rest of the app matches it: a chart attached under
-        // 「곡」 and the 순서's 「[찬송가] 곡 | 팀」 are one song, and an
-        // exact match put every chart in the set twice.
-        let songs = plan.filter { $0.kind == .song }.map(\.title)
-        items += attachments.filter { chart in
-            !chart.belongsToService && !songs.contains { PlanSongTitle.sameSong($0, chart.song) }
-        }
-            .map { ScoreStandItem(attachment: $0, song: $0.song, teamKey: nil) }
+        // Only songs of the 순서. A chart stays on the Attachments tab when
+        // its song is taken out of the 순서, and it was added after the set
+        // here — so a song taken out was still in 전체 악보, and in the 콘티
+        // made from it (user, 2026-10-31).
         // What of the newest 콘티 is no song of the 순서, or all of it when
         // its pages could not be placed.
         if let latest = team.chartContis(for: service).first {
@@ -2355,8 +2354,11 @@ struct ServicePrepView: View {
         }
         // Behind the 순서 they are played in, not the order they happened to
         // be uploaded — the document is for reading top to bottom.
+        // Songs of the 순서 only: a song taken out leaves its chart on the
+        // Attachments tab, and it is no part of this service any more.
+        let planSongs = plan.filter { $0.kind == .song }.map(\.title)
         let pieces = team.attachments(for: service)
-            .filter { !$0.belongsToService }
+            .filter { chart in !chart.belongsToService && planSongs.contains { PlanSongTitle.sameSong($0, chart.song) } }
             .sorted { (order[$0.song] ?? .max) < (order[$1.song] ?? .max) }
 
         var sources: [ServicePDF.Source] = []
