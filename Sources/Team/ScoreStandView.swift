@@ -963,10 +963,19 @@ struct ScoreStandView: View {
                             .buttonStyle(.plain)
                             .foregroundStyle(Color.accentColor)
                         }
-                        Text(keyLine(item, state))
-                            .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.7))
-                            .lineLimit(2, reservesSpace: true)
+                        // The line of chord count and key was taken down
+                        // (user, 2026-10-31: not needed). Its two lines stay,
+                        // empty, on a phone: there the header pushes the page,
+                        // and 편집's and 그리기's hints take this height — without
+                        // it, opening 편집 moved the page down. An iPad's bars
+                        // float over the page and need no stand-in.
+                        if sizeClass != .regular {
+                            Text(" ")
+                                .font(.footnote)
+                                .lineLimit(2, reservesSpace: true)
+                                .hidden()
+                                .accessibilityHidden(true)
+                        }
                     }
                 }
                 .opacity(editing || drawing ? 0 : 1)
@@ -1034,41 +1043,6 @@ struct ScoreStandView: View {
         .padding(.top, 16)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// What the reader needs to trust the default: where the chart started,
-    /// where it is now, and why.
-    private func keyLine(_ item: ScoreStandItem, _ state: ScoreStandModel.State) -> String {
-        if state.isReading { return "코드를 읽는 중…" }
-        guard state.isRead else {
-            return (Self.chartEnabled ? "악보 그대로 보는 중 — 키를 바꾸거나 코드표·편집을 열면 코드를 읽습니다."
-                                      : "악보 그대로 보는 중 — 키를 바꾸거나 편집을 열면 코드를 읽습니다.")
-                + (item.teamKey.map { " (순서의 키 \($0))" } ?? "")
-        }
-        guard state.chordCount > 0 else {
-            return "코드를 찾지 못했습니다 — 손글씨, 사진 각도, 어두운 배경은 읽지 못할 수 있습니다."
-        }
-        let from = state.scoreRoot.map { ScoreStandModel.name($0, flats: state.useFlats) } ?? "?"
-        let to = state.targetRoot.map { ScoreStandModel.name($0, flats: state.useFlats) } ?? "?"
-        // Where the chart's key came from, so a wrong guess can be spotted:
-        // the file name says what was printed; the chords only suggest.
-        let source: String
-        if let written = state.writtenKey {
-            source = written.hasSuffix("m") ? "\(written) — 파일 이름" : "파일 이름"
-        } else {
-            source = "코드로 추정"
-        }
-        var line = "코드 \(state.chordCount)개 · 악보 \(from)(\(source)) → \(to)"
-        if state.writtenKey != nil, let estimated = state.estimatedRoot, estimated != state.scoreRoot {
-            line += " · 코드로는 \(ScoreStandModel.name(estimated, flats: state.useFlats))"
-        }
-        if let teamKey = item.teamKey, state.defaultShift != nil {
-            line += " (순서의 키 \(teamKey))"
-        } else if item.teamKey == nil, !item.attachment.fileId.hasPrefix("local-") {
-            // Only for a team chart: one from 작업실 has no 순서 to have a key.
-            line += " · 순서에 키가 없어 원키로 시작"
-        }
-        return line
     }
 
     // MARK: - Pages
