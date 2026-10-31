@@ -2467,11 +2467,13 @@ final class ScoreStandModel: ObservableObject {
     func write(_ text: String, _ item: ScoreStandItem, page: Int,
                chord: UUID?, at point: CGPoint) -> String? {
         let typed = text.trimmingCharacters(in: .whitespaces)
-        guard let state = states[item.id], ScoreChordText.parse(typed) != nil else {
-            return "「\(typed)」은 코드로 읽을 수 없습니다. 예: G, D/F#, Em7, Bbsus4"
+        guard let state = states[item.id],
+              ScoreChordText.parse(typed) != nil || ScoreChordText.bassOnly(typed) != nil else {
+            return "「\(typed)」은 코드로 읽을 수 없습니다. 예: G, D/F#, Em7, Bbsus4, /B"
         }
         let shift = state.showsOriginal ? 0 : state.shift
-        let original = ScoreChordText.transpose(text: typed, by: -shift) ?? typed
+        let original = ScoreChordText.transpose(text: typed, by: -shift)
+            ?? ScoreChordText.transposeBassOnly(typed, by: -shift) ?? typed
         if let chord {
             // Marked, so it is drawn over the printed symbol in the printed
             // key too — it showed only once the chart was transposed.

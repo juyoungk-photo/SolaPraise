@@ -264,7 +264,10 @@ enum ScoreTransposer {
 
     /// The transposed spelling, honouring a forced ♭/♯ choice when given.
     static func symbol(_ original: String, by semitones: Int, useFlats: Bool?) -> String? {
-        guard let parsed = ScoreChordText.parse(original) else { return nil }
+        guard let parsed = ScoreChordText.parse(original) else {
+            // A bass note alone, written by hand: 「/B」.
+            return ScoreChordText.transposeBassOnly(original, by: semitones, useFlats: useFlats)
+        }
         let styled = useFlats.map {
             ScoreChordText.Parsed(root: parsed.root, suffix: parsed.suffix,
                                   bass: parsed.bass, usesFlats: $0)

@@ -139,6 +139,25 @@ enum ScoreChordText {
         return text
     }
 
+    /// A bass note alone — 「/B」, 「/F#」: the chord before it, over a new
+    /// bass, as worship charts write a walking line (C  /B  /A). Read only
+    /// where a person wrote it (the stand's 코드 고치기) and where it is drawn:
+    /// not by `parse`, which also judges text read off a page, where a
+    /// stray slash is not a chord.
+    static func bassOnly(_ raw: String) -> (bass: Int, usesFlats: Bool)? {
+        let text = normalise(raw)
+        guard text.hasPrefix("/"), let (note, flats, rest) = readNote(String(text.dropFirst())), rest.isEmpty
+        else { return nil }
+        return (note, flats)
+    }
+
+    /// A bass note alone, moved: 「/B」 up two is 「/C#」.
+    static func transposeBassOnly(_ raw: String, by semitones: Int, useFlats: Bool? = nil) -> String? {
+        guard let (bass, flats) = bassOnly(raw) else { return nil }
+        let names = (useFlats ?? flats) ? flatNames : sharpNames
+        return "/" + names[((bass + semitones) % 12 + 12) % 12]
+    }
+
     // MARK: - Transposing
 
     /// The transposed symbol, written the way the original was.

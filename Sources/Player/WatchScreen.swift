@@ -503,7 +503,7 @@ struct WatchScreen: View {
             // nothing you could see: the app was already listening, and the
             // screen read as frozen. The feedback has to be where the button
             // is.
-            if detection.isRecording || detection.isStarting || detection.permissionDenied {
+            if detection.isRecording || detection.isStarting || detection.permissionDenied || liveChordsDemo {
                 chordPanel
                     .padding(.top, 10)
                     .transition(.asymmetric(
@@ -1342,44 +1342,20 @@ struct WatchScreen: View {
             } else {
                 InputSourceBanner(audio: detection.audio, compact: true)
 
-                // Every number here says what it is.
-                //
-                // It used to read 「G」 in large type with 「Key G major」
-                // beside it in small type, and nothing explained that the
-                // first is the chord sounding right now while the second is
-                // the key of the whole song — two different things, one
-                // letter apart, sitting next to each other.
-                HStack(alignment: .top, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("지금 코드")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text(detection.currentChord?.symbol()
-                             ?? (detection.isStarting ? "준비 중…" : "듣는 중…"))
-                            .font(.system(size: 34, weight: .semibold, design: .rounded))
-                            .contentTransition(.numericText())
-                    }
-
-                    if let key = detection.detectedKey {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("곡 조성(추정)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            Text(key)
-                                .font(.system(size: 20, weight: .medium, design: .rounded))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Spacer()
-
+                // The chord now, large at the right; the ones before it
+                // move off to the left as each new one comes in, smaller
+                // and fainter — read as a line going by, not a number
+                // replaced. No 「곡 조성(추정)」 here: it is a running guess
+                // from everything heard so far (KeyEstimator), wrong for the
+                // first stretch of a song, and it sat beside the chord as if
+                // it were as sure. It is still kept with the saved chart.
+                HStack(alignment: .center, spacing: 12) {
+                    chordLine
                     VStack(alignment: .trailing, spacing: 3) {
-                        Text("신뢰도")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
                         ProgressView(value: Double(detection.confidence))
-                            .frame(width: 60)
-                        Text("코드 \(detection.history.count)개")
+                            .frame(width: 44)
+                            .accessibilityLabel("신뢰도")
+                        Text("\(detection.history.count)개")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
@@ -1389,6 +1365,60 @@ struct WatchScreen: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var liveChordsDemo: Bool {
+        #if DEBUG
+        return DebugHarness.liveChordsDemo
+        #else
+        return false
+        #endif
+    }
+
+    /// The last chords heard, oldest left, the newest largest at the right.
+    private var chordLine: some View {
+        let recent = Array(detection.history.suffix(7))
+        return HStack(alignment: .lastTextBaseline, spacing: 14) {
+            Spacer(minLength: 0)
+            if recent.isEmpty {
+                Text(detection.isStarting ? "준비 중…" : "듣는 중…")
+                    .font(.system(size: 28, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(Array(recent.enumerated()), id: \.element.id) { offset, heard in
+                let age = recent.count - 1 - offset
+                Text(heard.chord.symbol())
+                    .font(.system(size: age == 0 ? 38 : max(15, 24 - CGFloat(age) * 2),
+                                  weight: age == 0 ? .bold : .medium, design: .rounded))
+                    .foregroundStyle(age == 0 ? Color.primary : Color.secondary)
+                    .opacity(age == 0 ? 1 : max(0.25, 0.85 - Double(age) * 0.12))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                            removal: .move(edge: .leading).combined(with: .opacity)))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        // The oldest fade out at the left edge rather than being cut.
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.25)],
+                             startPoint: .leading, endPoint: .trailing))
+        .clipped()
+        .animation(.easeOut(duration: 0.35), value: detection.history.last?.id)
+        #if DEBUG
+        .task {
+            guard liveChordsDemo else { return }
+            let steps: [(Int, ChordQuality)] = [(7, .major), (2, .major), (4, .minor), (0, .major),
+                                                (7, .major), (2, .major), (0, .major), (2, .dominant7)]
+            for i in 0..<40 {
+                try? await Task.sleep(for: .milliseconds(1300))
+                let step = steps[i % steps.count]
+                detection.history.append(DetectedChord(chord: Chord(root: step.0, quality: step.1),
+                                                       timestamp: Double(i), confidence: 0.8))
+            }
+        }
+        #endif
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("지금 코드 \(recent.last?.chord.symbol() ?? "없음")")
     }
 
     // MARK: - Chord detection

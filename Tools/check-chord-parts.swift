@@ -39,6 +39,25 @@ struct CheckChordParts {
             }
         }
 
+        // A bass note alone: made on the wheels, read and moved by the stand.
+        for bass in ChordParts.roots {
+            let parts = ChordParts(root: "", bass: bass)
+            expect(parts.text == "/" + bass, "bass alone writes 「\(parts.text)」")
+            expect(ScoreChordText.bassOnly(parts.text) != nil, "the stand refuses 「\(parts.text)」")
+            expect(ChordParts(parts.text) == parts, "「\(parts.text)」 does not read back as itself")
+        }
+        expect(ScoreChordText.transposeBassOnly("/B", by: 2) == "/C#", "「/B」 up two")
+        expect(ScoreChordText.transposeBassOnly("/Bb", by: 2) == "/C", "「/Bb」 up two, in flats")
+        expect(ScoreChordText.transposeBassOnly("/F#", by: -1) == "/F", "「/F#」 down one")
+        // Not by the page reader: a stray slash read off a page is no chord.
+        expect(ScoreChordText.parse("/B") == nil, "the page reader takes 「/B」")
+        expect(ScoreChordText.bassOnly("/H") == nil && ScoreChordText.bassOnly("B") == nil
+               && ScoreChordText.bassOnly("/Bm") == nil, "bass alone is a note after a slash, and only that")
+
+        // add2 and the worship chart's 「A2」: on the wheel.
+        expect(ChordParts("Aadd2") == ChordParts(root: "A", quality: "add2"), "Aadd2 on the wheels")
+        expect(ChordParts("A2") == ChordParts(root: "A", quality: "2"), "A2 on the wheels")
+
         // Typed the way people type.
         let typed: [(String, ChordParts?)] = [
             ("G", ChordParts(root: "G")),
@@ -54,6 +73,8 @@ struct CheckChordParts {
             ("Em", ChordParts(root: "E", quality: "m")),
             ("Emaj", nil),
             ("D/", nil),
+            ("/", nil),
+            ("/B", ChordParts(root: "", bass: "B")),
             // Not chords.
             ("H", nil),
             ("사랑", nil),

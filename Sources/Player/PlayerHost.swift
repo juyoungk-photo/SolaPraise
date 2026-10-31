@@ -38,9 +38,11 @@ final class PlayerHost: ObservableObject {
     }
 
     @Published private(set) var mode: Mode = .closed
-    /// Bound for PiP from the moment it was played (playInPictureInPicture):
-    /// the player page is never shown on the way, so nothing flashes on the
-    /// screen before the floating window has the video.
+    /// Played into PiP from under a cover (playInPictureInPicture), for as
+    /// long as that window lasts: the player page is never shown — not on
+    /// the way in, which flashed on the screen, nor after — and its video
+    /// waits where the window sits, so the system's animations in and out
+    /// start and end there rather than across the top of the chart.
     @Published private(set) var headingForPictureInPicture = false
     @Published private(set) var queue: [PlayableVideo] = []
     @Published var index: Int = 0
@@ -112,6 +114,14 @@ final class PlayerHost: ObservableObject {
                     }
                 } else {
                     guard self.mode == .pip else { return }
+                    // Out of a window started under a cover: there is no
+                    // player to come back to that anyone could see, and a
+                    // song must not go on unseen. Closed.
+                    if self.headingForPictureInPicture {
+                        self.headingForPictureInPicture = false
+                        self.close()
+                        return
+                    }
                     let playing = self.coordinator.state == .playing || self.coordinator.state == .buffering
                     if playing {
                         withTransaction(still) { self.mode = .full }
@@ -274,6 +284,7 @@ final class PlayerHost: ObservableObject {
         // Something new was chosen to watch: out of the floating window and
         // onto the screen.
         if coordinator.isPictureInPicture { coordinator.setPictureInPicture(false) }
+        headingForPictureInPicture = false
         mode = .full
     }
 
@@ -292,25 +303,31 @@ final class PlayerHost: ObservableObject {
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) {
-            headingForPictureInPicture = true
             play(queue: queue, purpose: purpose)
+            headingForPictureInPicture = true
         }
         let id = queue.first?.id
         Task { @MainActor [weak self] in
-            defer { self?.headingForPictureInPicture = false }
             for _ in 0..<40 {
                 try? await Task.sleep(for: .milliseconds(200))
-                guard let self, self.mode == .full, self.current?.id == id else { return }
+                guard let self else { return }
+                // Something else played meanwhile, or it closed: that
+                // decides, and play()/close() have let the flag go.
+                guard self.mode == .full, self.current?.id == id, self.headingForPictureInPicture else { return }
                 if self.coordinator.state == .playing {
                     self.dock()
-                    // Hidden until the window has it, or PiP is refused.
-                    for _ in 0..<15 {
+                    // Refused — PiP off, an embed that will not: the toast has
+                    // said so, and the player is no longer held hidden.
+                    for _ in 0..<20 {
                         try? await Task.sleep(for: .milliseconds(200))
-                        if self.mode != .full || self.coordinator.isPictureInPicture { return }
+                        if self.mode != .full { return }
                     }
+                    self.headingForPictureInPicture = false
                     return
                 }
             }
+            // Never started playing: not held hidden any longer.
+            self?.headingForPictureInPicture = false
         }
     }
 
@@ -477,6 +494,7 @@ final class PlayerHost: ObservableObject {
 
     func close() {
         leavingForPictureInPicture = false
+        headingForPictureInPicture = false
         cancelSleepTimer()
         coordinator.detach()
         returnTo = nil

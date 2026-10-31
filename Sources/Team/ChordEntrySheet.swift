@@ -46,7 +46,7 @@ struct ChordEntrySheet: View {
                             .accessibilityLabel("인쇄된 악보의 이 자리")
                     }
                 }
-                TextField("예: G, D/F#, Em7", text: $text)
+                TextField("예: G, D/F#, Em7, /B", text: $text)
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .multilineTextAlignment(.center)
                     .textInputAutocapitalization(.never)
@@ -60,8 +60,15 @@ struct ChordEntrySheet: View {
                     .onSubmit(save)
 
                 HStack(spacing: 0) {
-                    wheel("근음", ChordParts.roots, $parts.root, label: ChordParts.display)
+                    // First on the root wheel: 「베이스만」, a bass note alone —
+                    // 「/B」, the chord before it over a new bass. The quality
+                    // wheel steps aside then; there is none.
+                    wheel("근음", [""] + ChordParts.roots, $parts.root) {
+                        $0.isEmpty ? "베이스만" : ChordParts.display($0)
+                    }
                     wheel("종류", ChordParts.qualities, $parts.quality) { $0.isEmpty ? "—" : $0 }
+                        .disabled(parts.isBassOnly)
+                        .opacity(parts.isBassOnly ? 0.3 : 1)
                     wheel("베이스", [""] + ChordParts.roots, $parts.bass) {
                         $0.isEmpty ? "없음" : "/" + ChordParts.display($0)
                     }
@@ -89,8 +96,15 @@ struct ChordEntrySheet: View {
             .onChange(of: text) { _, typed in
                 if let read = ChordParts(typed), read != parts { parts = read }
             }
-            // Turned: the text is the wheels' chord.
-            .onChange(of: parts) { _, turned in
+            // Turned: the text is the wheels' chord. 「베이스만」 takes no
+            // quality, and needs a bass: the root it came from, if none.
+            .onChange(of: parts) { before, turned in
+                var turned = turned
+                if turned.isBassOnly {
+                    turned.quality = ""
+                    if turned.bass.isEmpty { turned.bass = before.root.isEmpty ? "C" : before.root }
+                    if turned != parts { parts = turned; return }
+                }
                 if ChordParts(text) != turned { text = turned.text }
             }
         }

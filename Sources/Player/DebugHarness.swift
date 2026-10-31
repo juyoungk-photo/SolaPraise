@@ -159,6 +159,10 @@ enum DebugHarness {
         return URL(string: args[i + 1])
     }
 
+    /// The live chord line fed a made-up progression, no microphone:
+    /// -uiTestLiveChords
+    static var liveChordsDemo: Bool { args.contains("-uiTestLiveChords") }
+
     /// 찬양 곡 목록 from made-up rows, no sheet: -uiTestLibrary
     static var sampleLibrary: Bool { args.contains("-uiTestLibrary") }
     static let sampleLibraryRows: [[String]] = [
