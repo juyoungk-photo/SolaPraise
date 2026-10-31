@@ -178,7 +178,8 @@ enum TeamSampleData {
         if let first = sundays.first {
             churchNotes[first] = ChurchNote(date: first,
                                             dedicationSong: "주 은혜임을",
-                                            sermonTitle: "기브아의 비극")
+                                            sermonTitle: "기브아의 비극",
+                                            offeringPrayer: "김철수 형제님")
         }
         if sundays.count > 1 {
             churchNotes[sundays[1]] = ChurchNote(date: sundays[1],

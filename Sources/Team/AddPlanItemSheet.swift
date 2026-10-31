@@ -66,6 +66,12 @@ struct AddPlanItemSheet: View {
                 }
             }
             .navigationTitle(mode == .offering ? "헌금 찬양" : mode == .dedication ? "헌신 찬양" : "순서 추가")
+            // The 헌금기도자 the church sheet names for this Sunday, filled in.
+            .onAppear {
+                if mode == .offering, prayer.isEmpty, let named = team.churchNote(for: service)?.offeringPrayer {
+                    prayer = named
+                }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

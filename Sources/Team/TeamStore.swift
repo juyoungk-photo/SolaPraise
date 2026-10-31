@@ -622,6 +622,131 @@ final class TeamStore: ObservableObject {
         }
     }
 
+    /// A 순서 song's title and key, corrected — a title that came in as the
+    /// video's, or the wrong song's. Written at once, to the row it was
+    /// read from (Plan or Songs tab), after checking the row still holds
+    /// the old title. The title is also kept for the video, so the next
+    /// entry of the same video comes in under it.
+    func editPlanSong(_ item: PlanItem, in service: TeamService, title: String, key: String?,
+                      sheetId: String) async -> String? {
+        let title = title.trimmingCharacters(in: .whitespaces)
+        let key = key?.trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty else { return "제목이 비어 있습니다." }
+        beginWrite()
+        defer { endWrite() }
+        if let video = item.videoId { SongTitleChoices.set(title, for: video) }
+        #if DEBUG
+        if isSample {
+            let day = Calendar.current.startOfDay(for: service.date)
+            if let index = plans[day]?.firstIndex(where: { $0.id == item.id }), let old = plans[day]?[index] {
+                plans[day]?[index] = PlanItem(order: old.order, kind: old.kind, title: title, minutes: old.minutes,
+                                              person: old.person, key: key?.isEmpty == false ? key : nil, url: old.url,
+                                              notes: old.notes, row: old.row, orderLabel: old.orderLabel)
+            }
+            return nil
+        }
+        #endif
+        guard let client else { return "시트에 연결되어 있지 않습니다." }
+        guard let row = item.row, row >= 2 else { return "줄 번호를 알 수 없습니다. 새로 고친 뒤 다시 시도해 주세요." }
+        let tab = hasPlanTab ? TeamSheet.planTab : TeamSheet.songsTab
+        do {
+            let rows = try await client.readTable(sheetId: sheetId, tab: tab)
+            guard let header = rows.first,
+                  let titleColumn = hasPlanTab
+                    ? TeamSheet.column(header, ["title", "내용", "순서"])
+                    : TeamSheet.column(header, ["title", "곡", "곡명", "찬양"]) else {
+                return "\(tab) 탭에서 제목 열을 찾지 못했습니다."
+            }
+            guard await confirm(tab, row: row, holds: [item.title], sheetId: sheetId, client: client) else {
+                await load(sheetId: sheetId)
+                return Self.sheetMovedMessage
+            }
+            func range(_ column: Int) -> String {
+                let cell = "\(TeamSheet.columnLetter(column))\(row)"
+                return "\(tab)!\(cell):\(cell)"
+            }
+            var updates: [(range: String, rows: [[String]])] = [(range(titleColumn), [[title]])]
+            if key != item.key, let key,
+               let keyColumn = TeamSheet.column(header, ["key", "키", "원키"]) {
+                updates.append((range(keyColumn), [[key]]))
+            }
+            try await client.batchWrite(sheetId: sheetId, updates: updates)
+            await load(sheetId: sheetId)
+            return nil
+        } catch SheetsClient.SheetsError.http(403, _) {
+            isReadOnly = true
+            return "이 시트에 편집 권한이 없어 고치지 못했습니다."
+        } catch {
+            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    // MARK: - From the church sheet into the 순서
+
+    /// What the church sheet says for this service that its 순서 does not
+    /// have yet: the 헌신찬양 as a song line, the 헌금기도자 on the 헌금송.
+    struct ChurchPending: Equatable {
+        var dedication: String?
+        var prayer: String?
+        /// A 헌금기도자 with no 헌금송 in the 순서 to carry it.
+        var prayerWithoutSong = false
+        var isEmpty: Bool { dedication == nil && prayer == nil }
+    }
+
+    func churchPending(for service: TeamService) -> ChurchPending {
+        guard let note = churchNote(for: service) else { return .init() }
+        let songs = plan(for: service).filter { $0.kind == .song }
+        var pending = ChurchPending()
+        if let song = note.dedicationSong?.trimmingCharacters(in: .whitespaces), !song.isEmpty,
+           !songs.contains(where: { PlanSongTitle.sameSong($0.title, song) }) {
+            pending.dedication = song
+        }
+        if let name = note.offeringPrayer?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
+            if let offering = songs.first(where: { $0.offering.isOffering }) {
+                if offering.offering.prayer?.trimmingCharacters(in: .whitespaces) != name { pending.prayer = name }
+            } else {
+                pending.prayerWithoutSong = true
+            }
+        }
+        return pending
+    }
+
+    /// Writes what `churchPending` found, from a button: the 헌신찬양 at the
+    /// end of the 순서 (its video and key from when it was last sung), the
+    /// 헌금기도자 on the 헌금송. Returns what was done, or why not.
+    func applyChurchNote(to service: TeamService, sheetId: String) async -> String {
+        let pending = churchPending(for: service)
+        var done: [String] = []
+        if let song = pending.dedication {
+            let start = Calendar.current.startOfDay(for: service.date)
+            let known = services.filter { $0.date < start }.sorted { $0.date > $1.date }
+                .lazy.flatMap { self.plan(for: $0) }
+                .first { $0.kind == .song && $0.url != nil && PlanSongTitle.sameSong($0.title, song) }
+            if hasPlanTab {
+                let ok = await appendPlanItem(title: song, kind: .song, minutes: known?.minutes, key: known?.key,
+                                              url: known?.url, notes: DedicationNote.marker, to: service, sheetId: sheetId)
+                done.append(ok ? "헌신찬양 「\(song)」 추가" : "헌신찬양을 넣지 못했습니다")
+            } else {
+                switch await appendSong(title: song, videoId: known?.videoId, key: known?.key,
+                                        notes: DedicationNote.marker, to: service, sheetId: sheetId) {
+                case .added, .alreadyThere: done.append("헌신찬양 「\(song)」 추가")
+                case .misplaced: done.append("헌신찬양이 시트의 다른 칸에 들어갔습니다")
+                case .failed(let message): done.append("헌신찬양: \(message)")
+                }
+            }
+        }
+        if let name = pending.prayer,
+           let offering = plan(for: service).first(where: { $0.kind == .song && $0.offering.isOffering }) {
+            if let failure = await setOffering(offering, in: service, isOffering: true, prayer: name, sheetId: sheetId) {
+                done.append("헌금기도: \(failure)")
+            } else {
+                done.append("헌금기도 \(name)")
+            }
+        }
+        if pending.prayerWithoutSong { done.append("헌금송이 없어 헌금기도자는 넣지 않았습니다") }
+        return done.isEmpty ? "넣을 것이 없습니다" : done.joined(separator: " · ")
+    }
+
     // MARK: - What the team said about a song before
     //
     // PRINCIPLE: whatever a person tells the app about a song — its title,
@@ -2897,6 +3022,15 @@ final class TeamStore: ObservableObject {
         to service: TeamService,
         sheetId: String
     ) async -> Bool {
+        #if DEBUG
+        if isSample {
+            let day = Calendar.current.startOfDay(for: service.date)
+            let order = (plans[day]?.map(\.order).max() ?? 0) + 1
+            plans[day, default: []].append(PlanItem(order: order, kind: kind, title: title, minutes: minutes,
+                                                     person: nil, key: key, url: url, notes: notes, row: nil))
+            return true
+        }
+        #endif
         guard let client else { return false }
         let day = Calendar.current.startOfDay(for: service.date)
         let existing = plans[day] ?? []

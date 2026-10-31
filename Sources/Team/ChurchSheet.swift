@@ -2,7 +2,7 @@
 //  ChurchSheet.swift
 //  SolaPraise
 //
-//  The church's own information sheet — read-only, and only two columns of it.
+//  The church's own information sheet — read-only, and only a few columns of it.
 //
 //  WHY A SECOND SHEET: the worship team's planning sheet is the team's. The
 //  church keeps a separate document that the office fills in, and two of its
@@ -19,7 +19,8 @@
 //  NEVER WRITTEN TO. The team sheet is the team's to edit; this one is read.
 //
 //  ── TAB "찬양/설교" ───────────────────────────────────────────
-//  A date column, a 헌신찬양 column, a 설교제목 column, in any order, under
+//  A date column, a 헌신찬양 column, a 설교제목 column — and 본문, 설교자,
+//  헌금기도 when the office keeps them — in any order, under
 //  any of the spellings below, alongside however many other columns the
 //  office keeps there.
 //
@@ -40,8 +41,12 @@ struct ChurchNote: Equatable {
     /// Who preaches: a 설교자 column, a bare 설교 column beside 설교제목
     /// holding a name, or a name with its title in the cell — 「박요셉 목사」.
     var preacher: String? = nil
+    /// Who prays the offering prayer: a 헌금기도 column.
+    var offeringPrayer: String? = nil
 
-    var isEmpty: Bool { dedicationSong == nil && sermonTitle == nil && passage == nil && preacher == nil }
+    var isEmpty: Bool {
+        dedicationSong == nil && sermonTitle == nil && passage == nil && preacher == nil && offeringPrayer == nil
+    }
 }
 
 enum ChurchSheet {
@@ -62,6 +67,7 @@ enum ChurchSheet {
     private static let sermonNames = ["설교제목", "설교 제목", "설교", "말씀제목", "말씀 제목"]
     private static let passageNames = ["성경본문", "성경 본문", "말씀본문", "본문"]
     private static let preacherNames = ["설교자", "설교 자", "강사", "말씀 전하실", "preacher"]
+    private static let offeringPrayerNames = ["헌금기도자", "헌금 기도자", "헌금기도", "헌금 기도", "봉헌기도", "봉헌 기도"]
 
     /// A1 notation for the whole tab, quoted because the name has a slash in
     /// it, and percent-encoded here rather than later.
@@ -95,6 +101,7 @@ enum ChurchSheet {
         let dedicationColumn = column(header, matching: dedicationNames)
         let preacherColumn = column(header, matching: preacherNames)
         let passageColumn = column(header, matching: passageNames)
+        let offeringPrayerColumn = column(header, matching: offeringPrayerNames)
         // 「설교」 is contained in 「설교자」: the title column is never the
         // preacher's.
         let sermonColumn = column(header, matching: sermonNames, excluding: [preacherColumn, passageColumn])
@@ -117,7 +124,8 @@ enum ChurchSheet {
                 sermonTitle: parts.title,
                 passage: passageColumn.flatMap { row[safe: $0] }.nonEmpty ?? parts.passage,
                 preacher: preacherColumn.flatMap { row[safe: $0] }.nonEmpty ?? parts.preacher
-                    ?? bare.flatMap { sermonParts($0).preacher ?? (looksLikeName($0) ? $0 : nil) }
+                    ?? bare.flatMap { sermonParts($0).preacher ?? (looksLikeName($0) ? $0 : nil) },
+                offeringPrayer: offeringPrayerColumn.flatMap { row[safe: $0] }.nonEmpty
             )
             guard !note.isEmpty else { continue }
 

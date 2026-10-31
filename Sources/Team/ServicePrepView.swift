@@ -225,6 +225,10 @@ struct ServicePrepView: View {
     @State private var repairing = false
     @State private var reordering: TeamService?
     @State private var showsLibrary = false
+    /// 순서에 넣기 from the church sheet: which service is being written, and
+    /// what each one's last run did.
+    @State private var applyingChurch: String?
+    @State private var churchApplied: [String: String] = [:]
 
     /// iPad has room for the chips beside the service; a phone does not, and
     /// on a phone they stay on a second line.
@@ -953,9 +957,13 @@ struct ServicePrepView: View {
                 if let song = note.dedicationSong {
                     churchNoteLine("헌신찬양", song)
                 }
+                if let prayer = note.offeringPrayer {
+                    churchNoteLine("헌금기도", prayer)
+                }
                 Text("\([AppSecrets.churchName, "예배 정보 Sheet"].compactMap { $0 }.joined(separator: " "))에서 가져옴")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
+                churchApplyRow(service)
             }
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -963,6 +971,43 @@ struct ServicePrepView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color.primary.opacity(0.045))
             )
+        }
+    }
+
+    /// What the church sheet says that the 순서 lacks, put in on a tap —
+    /// never by itself: the team sheet is written from a button.
+    @ViewBuilder
+    private func churchApplyRow(_ service: TeamService) -> some View {
+        let pending = team.churchPending(for: service)
+        if !pending.isEmpty, !team.isReadOnly, !hasHappened(service), let sheetId {
+            let parts = [pending.dedication.map { "헌신찬양 「\($0)」" }, pending.prayer.map { "헌금기도 \($0)" }]
+                .compactMap { $0 }
+            Button {
+                applyingChurch = service.id
+                Task {
+                    churchApplied[service.id] = await team.applyChurchNote(to: service, sheetId: sheetId)
+                    applyingChurch = nil
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.down.doc")
+                    Text("순서에 넣기: " + parts.joined(separator: " · "))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if applyingChurch == service.id { ProgressView().controlSize(.small) }
+                }
+                .font(.footnote.weight(.semibold))
+            }
+            .buttonStyle(.borderless)
+            .disabled(applyingChurch != nil)
+            .padding(.top, 2)
+        } else if pending.prayerWithoutSong, !hasHappened(service) {
+            Text("헌금 찬양을 정하면 헌금기도자도 넣을 수 있습니다.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        if let done = churchApplied[service.id] {
+            Text(done).font(.caption2).foregroundStyle(.secondary)
         }
     }
 

@@ -107,6 +107,18 @@ struct CheckChurchSheet {
     static func main() {
         var failures = 0
 
+        // 헌금기도 is read when the office keeps it, and its column is not
+        // the 헌신찬양 one.
+        let prayer = ChurchSheet.notes(from: [["날짜", "헌신찬양", "헌금 기도", "설교제목"],
+                                              ["2026-11-01", "주 은혜임을", "홍길동 형제", "기브아의 비극"],
+                                              ["2026-11-08", "", "", "믿음의 경주"]])
+        let first = prayer.values.first { TeamSheet.dateFormatter.string(from: $0.date) == "2026-11-01" }
+        let second = prayer.values.first { TeamSheet.dateFormatter.string(from: $0.date) == "2026-11-08" }
+        let prayerOK = first?.offeringPrayer == "홍길동 형제" && first?.dedicationSong == "주 은혜임을"
+            && second?.offeringPrayer == nil
+        if !prayerOK { failures += 1 }
+        print("\(prayerOK ? "ok  " : "FAIL") 헌금기도 column")
+
         for (cell, title, passage, preacher) in cells {
             let got = ChurchSheet.sermonParts(cell)
             let ok = got.title == title && got.passage == passage && got.preacher == preacher
