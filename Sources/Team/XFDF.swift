@@ -61,6 +61,10 @@ enum XFDF {
         /// after (LyricFix).
         var chord: String? = nil
         var step: Int? = nil
+        /// Or its place on the page itself: the page of the chart and the
+        /// syllable's box as read, as a share of the page, origin top-left.
+        var part: Int? = nil
+        var box: CGRect? = nil
     }
 
     /// A stroke drawn by hand — pen or highlighter — as XFDF's <ink>.
@@ -200,10 +204,12 @@ enum XFDF {
     }
 
     private static func element(_ lyric: Lyric) -> String {
-        "<freetext page=\"0\" rect=\"0,0,0,0\" flags=\"hidden\" subject=\"lyric\""
+        "<freetext page=\"\(lyric.part ?? 0)\" rect=\"0,0,0,0\" flags=\"hidden\" subject=\"lyric\""
             + " sp:system=\"\(lyric.system)\" sp:bar=\"\(lyric.bar)\" sp:cell=\"\(lyric.cell)\" sp:verse=\"\(lyric.verse)\""
             + (lyric.chord.map { " sp:chord=\"\(escape($0))\"" } ?? "")
             + (lyric.step.map { " sp:step=\"\($0)\"" } ?? "")
+            + (lyric.part.map { " sp:part=\"\($0)\"" } ?? "")
+            + (lyric.box.map { " sp:box=\"\(numbers($0))\"" } ?? "")
             + " sp:from=\"\(escape(lyric.from))\"><contents>\(escape(lyric.to))</contents></freetext>"
     }
 
@@ -341,7 +347,8 @@ enum XFDF {
                 lyrics.append(Lyric(system: int(attributes["sp:system"]), bar: int(attributes["sp:bar"]),
                                     cell: int(attributes["sp:cell"]), verse: int(attributes["sp:verse"]),
                                     from: attributes["sp:from"] ?? "", to: text,
-                                    chord: attributes["sp:chord"], step: attributes["sp:step"].flatMap(Int.init)))
+                                    chord: attributes["sp:chord"], step: attributes["sp:step"].flatMap(Int.init),
+                                    part: attributes["sp:part"].flatMap(Int.init), box: rect(attributes["sp:box"])))
                 return
             }
             let offset = attributes["sp:offset"].map { value -> CGSize in

@@ -2,8 +2,9 @@
 //  check-lyric-fixes.swift
 //  SolaPraise
 //
-//  Checks lyric corrections on the 코드표: kept, laid over a reading, and
-//  left alone where the reading has changed.
+//  Checks lyric corrections on the 코드표 and on the 악보 page itself
+//  (가사 고치기): kept, laid over a reading, and left alone where the
+//  reading has changed.
 //
 //  WHY THIS EXISTS: a correction that lands on the wrong syllable puts a
 //  word where nobody sings it, and one that silently drops after a chord
@@ -15,7 +16,7 @@
 //  Run:
 //      swiftc -O -o /tmp/lyricfixes \
 //          Sources/Chords/ScoreChordText.swift Sources/Chords/ScoreRecognition.swift Sources/Chords/ChordGlyphs.swift Sources/Chords/ScoreChart.swift \
-//          Sources/Chords/LyricFixes.swift Tools/check-lyric-fixes.swift
+//          Sources/Chords/ScoreLyrics.swift Sources/Chords/LyricFixes.swift Tools/check-lyric-fixes.swift
 //      /tmp/lyricfixes
 //
 
@@ -119,6 +120,46 @@ struct CheckLyricFixes {
         expect(fixes.first?.chord == x && fixes.first?.step == -1, "before the first chord: \(fixes)")
         let leadThere = [line([[chorded(nil, "아", "")]], verses: 1), line([[chorded(nil, "오", ""), chorded(x, "가", "")]], verses: 1)]
         expect(text(LyricFixes.apply(fixes, to: leadThere)[1], verse: 0) == "우|가", "found before its chord on another line")
+
+        // ON THE PAGE: by the syllable's box, not by chords or bars.
+        func word(_ text: String, _ x: CGFloat) -> ScoreChart.Word {
+            ScoreChart.Word(text: text, box: CGRect(x: x, y: 0.30, width: 0.02, height: 0.015))
+        }
+        let asRead = ScoreLyrics.Line(band: CGRect(x: 0, y: 0.29, width: 1, height: 0.03),
+                                    words: [word("가", 0.10), word("냐", 0.15), word("다", 0.20)])
+        let below = ScoreLyrics.Line(band: CGRect(x: 0, y: 0.33, width: 1, height: 0.03),
+                                     words: [ScoreChart.Word(text: "냐", box: CGRect(x: 0.15, y: 0.34, width: 0.02, height: 0.015))])
+        var pageFixes = LyricFixes.merge([], page: 1, read: asRead, shown: asRead, edited: ["가", "나", "다"])
+        expect(pageFixes == [.onPage(1, box: asRead.words[1].box, from: "냐", to: "나")], "one syllable corrected: \(pageFixes)")
+        var shownPage = LyricFixes.apply(pageFixes, toPage: 1, lines: [asRead, below])
+        expect(shownPage[0].words.map(\.text) == ["가", "나", "다"], "laid on its syllable: \(shownPage[0].words.map(\.text))")
+        expect(shownPage[1] == below, "not on the same misread a line below")
+        expect(LyricFixes.apply(pageFixes, toPage: 0, lines: [asRead]) == [asRead], "nor on another page")
+        // Another stand's reading boxes the syllable a little differently.
+        let nudged = ScoreLyrics.Line(band: asRead.band, words: [word("가", 0.101), word("냐", 0.152), word("다", 0.199)])
+        expect(LyricFixes.apply(pageFixes, toPage: 1, lines: [nudged])[0].words[1].text == "나", "found on another stand's reading")
+        // Read right there: left alone.
+        let right = ScoreLyrics.Line(band: asRead.band, words: [word("가", 0.10), word("라", 0.15), word("다", 0.20)])
+        expect(LyricFixes.apply(pageFixes, toPage: 1, lines: [right])[0] == right, "a reading that differs there is left alone")
+        // Corrected again: still from what was read; put back: gone.
+        pageFixes = LyricFixes.merge(pageFixes, page: 1, read: asRead, shown: shownPage[0], edited: ["가", "너", "다"])
+        expect(pageFixes.count == 1 && pageFixes[0].from == "냐" && pageFixes[0].to == "너", "corrected twice, one fix: \(pageFixes)")
+        shownPage = LyricFixes.apply(pageFixes, toPage: 1, lines: [asRead])
+        pageFixes = LyricFixes.merge(pageFixes, page: 1, read: asRead, shown: shownPage[0], edited: ["가", "냐", "다"])
+        expect(pageFixes.isEmpty, "put back as read, no fix: \(pageFixes)")
+        // Cleared — a mark read as a syllable — stays, empty, to fill again.
+        pageFixes = LyricFixes.merge([], page: 1, read: asRead, shown: asRead, edited: ["", "냐", "다"])
+        expect(LyricFixes.apply(pageFixes, toPage: 1, lines: [asRead])[0].words.map(\.text) == ["", "냐", "다"], "cleared")
+        // The 코드표's own fixes and the page's: neither touches the other.
+        let both = pageFixes + LyricFixes.merge([], system: 0, shown: lead, edited: edited)
+        expect(both.count == 2 && LyricFixes.apply(both, to: [lead]) == LyricFixes.apply(Array(both.dropFirst()), to: [lead]),
+               "a page fix does nothing to the 코드표's lines")
+        expect(!both[0].samePlace(both[1]) && !both[1].samePlace(both[0]), "nor is it at a 코드표 fix's place")
+        let kept = (try? JSONEncoder().encode(both)).flatMap { try? JSONDecoder().decode([LyricFix].self, from: $0) }
+        expect(kept == both, "kept on disk and read back")
+        let old = #"[{"system":0,"bar":1,"cell":0,"verse":0,"from":"가","to":"나"}]"#
+        expect((try? JSONDecoder().decode([LyricFix].self, from: Data(old.utf8)))?.first?.isOnPage == false,
+               "a fix kept before page fixes still reads")
 
         if failures == 0 {
             print("all lyric fix checks passed")

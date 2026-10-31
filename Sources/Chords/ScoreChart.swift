@@ -38,7 +38,7 @@ enum ScoreChart {
     /// One chord as the chart needs it: which, and where on the page.
     /// Raised whenever the reading changes what it returns, so a 코드표
     /// kept on the device from an older reading is read again.
-    static let version = 2
+    static let version = 3
 
     struct ChordMark {
         let id: UUID
@@ -86,10 +86,13 @@ enum ScoreChart {
 
     // MARK: - Reading
 
-    static func read(_ image: CGImage, chords: [ChordMark]) -> [System] {
+    /// `words`: the page's lyrics as already read (ScoreLyrics, with the
+    /// hand's corrections laid over them); read here, by the voted reader,
+    /// when not given.
+    static func read(_ image: CGImage, chords: [ChordMark], words given: [Word]? = nil) -> [System] {
         let staves = ScoreRecognition.staves(in: image)
         guard !staves.isEmpty else { return [] }
-        let words = lyricWords(in: image, staves: staves.map(\.staff), chords: chords.map(\.box))
+        let words = given ?? lyricWords(in: image, staves: staves.map(\.staff), chords: chords.map(\.box))
         let height = CGFloat(image.height), width = CGFloat(image.width)
 
         return staves.enumerated().map { index, staff in
@@ -399,7 +402,7 @@ enum ScoreChart {
 
     // MARK: - Lyrics
 
-    struct Word {
+    struct Word: Codable, Equatable {
         let text: String
         /// Normalised, origin top-left.
         let box: CGRect
@@ -705,58 +708,65 @@ enum ScoreChart {
     }
 
     private static func readWords(_ image: CGImage) -> [Word] {
-        var words: [Word] = []
-        for observation in recognisedLines(in: image) {
-            guard let candidate = observation.topCandidates(1).first else { continue }
-            let lineStart = words.count
-            let text = candidate.string
-            guard isLyricLine(text) else { continue }
+        recognisedLines(in: image).flatMap { observation -> [Word] in
+            guard let text = observation.topCandidates(1).first?.string, isLyricLine(text) else { return [] }
+            return words(in: observation)
+        }
+    }
 
-            var index = text.startIndex
-            while index < text.endIndex {
-                guard !text[index].isWhitespace else { index = text.index(after: index); continue }
-                var end = index
-                while end < text.endIndex, !text[end].isWhitespace { end = text.index(after: end) }
-                let range = index..<end
-                let token = text[range]
-                // Korean is boxed syllable by syllable: Vision often runs
-                // spaced syllables together, and 「거룩하」 as one box put
-                // 「하」 in the bar before its own.
-                if token.unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }) {
-                    var c = range.lowerBound
-                    while c < range.upperBound {
-                        let next = text.index(after: c)
-                        if text[c].unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }),
-                           let box = try? candidate.boundingBox(for: c..<next)?.boundingBox {
-                            // A dash straight after it, in the same token: held.
-                            let held = next < range.upperBound && Self.dashes.contains(text[next])
-                            words.append(Word(text: String(text[c..<next]), box: flipped(box), held: held))
-                        } else if Self.dashes.contains(text[c]), let last = words.indices.last,
-                                  last >= lineStart, Self.isKorean(words[last].text) {
-                            // A dash before a syllable — 「하 —며」 — holds the
-                            // one before it, on the same line.
-                            words[last].held = true
-                        }
-                        c = next
-                    }
-                } else if token.allSatisfy({ Self.dashes.contains($0) }) {
-                    // 「하 - 시네」: a dash on its own holds the syllable
-                    // before it. As a word of its own it found no slot in
-                    // the vote and the hold was lost.
-                    if let last = words.indices.last, last >= lineStart, Self.isKorean(words[last].text) {
+    /// One line Vision read, as words: Korean syllable by syllable, Latin
+    /// word by word, each with its own box — normalised to the picture
+    /// read, origin top-left — and a syllable with a dash after it held.
+    static func words(in observation: VNRecognizedTextObservation) -> [Word] {
+        guard let candidate = observation.topCandidates(1).first else { return [] }
+        var words: [Word] = []
+        let text = candidate.string
+        var index = text.startIndex
+        while index < text.endIndex {
+            guard !text[index].isWhitespace else { index = text.index(after: index); continue }
+            var end = index
+            while end < text.endIndex, !text[end].isWhitespace { end = text.index(after: end) }
+            let range = index..<end
+            let token = text[range]
+            // Korean is boxed syllable by syllable: Vision often runs
+            // spaced syllables together, and 「거룩하」 as one box put
+            // 「하」 in the bar before its own.
+            if token.unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }) {
+                var c = range.lowerBound
+                while c < range.upperBound {
+                    let next = text.index(after: c)
+                    if text[c].unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }),
+                       let box = try? candidate.boundingBox(for: c..<next)?.boundingBox {
+                        // A dash straight after it, in the same token: held.
+                        let held = next < range.upperBound && Self.dashes.contains(text[next])
+                        words.append(Word(text: String(text[c..<next]), box: flipped(box), held: held))
+                    } else if Self.dashes.contains(text[c]), let last = words.indices.last,
+                              Self.isKorean(words[last].text) {
+                        // A dash before a syllable — 「하 —며」 — holds the
+                        // one before it, on the same line.
                         words[last].held = true
                     }
-                } else if let box = try? candidate.boundingBox(for: range)?.boundingBox {
-                    words.append(Word(text: String(token), box: flipped(box)))
+                    c = next
                 }
-                index = end
+            } else if token.allSatisfy({ Self.dashes.contains($0) }) {
+                // 「하 - 시네」: a dash on its own holds the syllable
+                // before it. As a word of its own it found no slot in
+                // the vote and the hold was lost.
+                if let last = words.indices.last, Self.isKorean(words[last].text) {
+                    words[last].held = true
+                }
+            } else if let box = try? candidate.boundingBox(for: range)?.boundingBox {
+                words.append(Word(text: String(token), box: flipped(box)))
             }
+            index = end
         }
         return words
     }
 
     /// The marks a held syllable is printed with.
-    static let dashes: Set<Character> = ["—", "–", "-", "_", "~", "ー", "ㅡ"]
+    /// 「•」: how Vision reads a short dash between two syllables,
+    /// 「하 - 늘」 as 「하•늘」.
+    static let dashes: Set<Character> = ["—", "–", "-", "_", "~", "ー", "ㅡ", "•"]
 
     /// A line of lyrics rather than an instruction, a credit or noise.
     static func isLyricLine(_ text: String) -> Bool {
@@ -798,7 +808,7 @@ enum ScoreChart {
                 text.removeSubrange(number)
             }
             let hyphenated = text.hasSuffix("-")
-            text = text.filter { !"—–-_~".contains($0) }
+            text = text.filter { !"—–-_~•".contains($0) }
             guard !text.isEmpty else { continue }
             let korean = text.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }
             if !out.isEmpty, !glue, !korean { out += " " }

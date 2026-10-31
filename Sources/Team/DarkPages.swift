@@ -212,6 +212,14 @@ final class DarkPageRenderer: @unchecked Sendable {
         return (ScanEdges.erased(raw, width: cg.width, height: cg.height, frame: analysis.frame), key, analysis)
     }
 
+    /// A page's key and its staves, as kept with its analysis — found now,
+    /// and kept, if never before: what reading its lyrics needs
+    /// (PageLyricStore), without making a dark page. Off the main thread.
+    func keyAndStaves(_ cg: CGImage) -> (key: String, staves: [CGRect])? {
+        guard let ready = prepare(cg) else { return nil }
+        return (ready.key, ready.analysis.staves.map(\.staff))
+    }
+
     /// The dark page alone, before its shade: a frame or two sooner than
     /// `render`, for the moment the page is first shown — the filter the
     /// view shows until then cannot take a scanner's frame off.

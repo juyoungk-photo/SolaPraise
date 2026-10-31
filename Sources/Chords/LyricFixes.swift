@@ -14,6 +14,12 @@
 //  reading that now gets it right, or lines up differently, is left alone
 //  (Tools/check-lyric-fixes.swift).
 //
+//  On the 악보 page itself (편집 → 가사 고치기) a correction is kept by
+//  where the syllable is printed: the page of the chart and the box the
+//  reader found it in (ScoreLyrics) — not by the chords, which a hand
+//  moves, nor by the 코드표's bars. The page's reading is the same on
+//  every stand that reads the same page, so the box finds it there too.
+//
 
 import Foundation
 
@@ -36,8 +42,25 @@ struct LyricFix: Codable, Equatable {
     /// kept before this.
     var chord: UUID? = nil
     var step: Int? = nil
+    /// On the page (가사 고치기): which page of the chart, from 0, and the
+    /// syllable's box there as read, normalised, origin top-left. Such a
+    /// fix has -1 for its system, bar, cell and verse, which no 코드표
+    /// has. Nil for a fix made on the 코드표.
+    var page: Int? = nil
+    var box: CGRect? = nil
+
+    /// A fix made on the page.
+    static func onPage(_ page: Int, box: CGRect, from: String, to: String) -> LyricFix {
+        LyricFix(system: -1, bar: -1, cell: -1, verse: -1, from: from, to: to, page: page, box: box)
+    }
+
+    var isOnPage: Bool { page != nil && box != nil }
 
     func samePlace(_ other: LyricFix) -> Bool {
+        if isOnPage || other.isOnPage {
+            guard let page, let box, let theirs = other.box, page == other.page else { return false }
+            return LyricFixes.sameSyllable(box, theirs)
+        }
         if let chord, let step, let theirs = other.chord, let their = other.step {
             return chord == theirs && step == their && verse == other.verse
         }
@@ -50,7 +73,9 @@ enum LyricFixes {
     /// The reading with the corrections laid over it.
     static func apply(_ fixes: [LyricFix], to systems: [ScoreChart.System]) -> [ScoreChart.System] {
         var out = systems
-        for fix in fixes {
+        // The page's own are laid over its reading before the 코드표 is
+        // made from it (`apply(_:toPage:lines:)`).
+        for fix in fixes where !fix.isOnPage {
             // By the music first; by the numbers where that finds nothing.
             let places = [place(of: fix, in: out), numbered(fix, in: out)].compactMap { $0 }
             for (s, b, c) in places {
@@ -131,6 +156,56 @@ enum LyricFixes {
                     }
                 }
             }
+        }
+        return fixes
+    }
+
+    // MARK: - On the page
+
+    /// One printed syllable, as two readings box it: overlapping by more
+    /// than half the smaller box. Readings of one page on two stands box a
+    /// syllable alike; its neighbours, a syllable's width away, do not.
+    static func sameSyllable(_ a: CGRect, _ b: CGRect) -> Bool {
+        let shared = a.intersection(b)
+        guard !shared.isNull, shared.width > 0, shared.height > 0 else { return false }
+        return shared.width * shared.height > min(a.width * a.height, b.width * b.height) * 0.5
+    }
+
+    /// A page's reading with the corrections laid over it — only where
+    /// the same misread is still there. A syllable cleared stays, empty, so
+    /// it can be filled again; whoever lays words out leaves it out.
+    static func apply(_ fixes: [LyricFix], toPage page: Int, lines: [ScoreLyrics.Line]) -> [ScoreLyrics.Line] {
+        var out = lines
+        for fix in fixes where fix.page == page {
+            guard let box = fix.box else { continue }
+            outer: for l in out.indices {
+                for w in out[l].words.indices where sameSyllable(out[l].words[w].box, box) {
+                    let word = out[l].words[w]
+                    guard word.text == fix.from else { continue }
+                    out[l].words[w] = ScoreChart.Word(text: fix.to, box: word.box, held: word.held)
+                    break outer
+                }
+            }
+        }
+        return out
+    }
+
+    /// The corrections after a line was edited on the page: `read` the
+    /// line as the reader gave it, `shown` with the corrections over it,
+    /// `edited` one text per syllable as saved. A place corrected before
+    /// keeps what was first read there, and a correction put back to what
+    /// was read goes.
+    static func merge(_ existing: [LyricFix], page: Int, read: ScoreLyrics.Line, shown: ScoreLyrics.Line,
+                      edited: [String]) -> [LyricFix] {
+        var fixes = existing
+        for (index, word) in shown.words.enumerated() where edited.indices.contains(index) {
+            let now = edited[index].trimmingCharacters(in: .whitespaces)
+            guard now != word.text else { continue }
+            let place = LyricFix.onPage(page, box: word.box, from: "", to: now)
+            let first = fixes.first(where: { $0.samePlace(place) })?.from
+                ?? (read.words.indices.contains(index) ? read.words[index].text : word.text)
+            fixes.removeAll { $0.samePlace(place) }
+            if first != now { fixes.append(.onPage(page, box: word.box, from: first, to: now)) }
         }
         return fixes
     }

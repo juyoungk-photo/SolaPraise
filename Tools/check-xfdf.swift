@@ -77,6 +77,18 @@ struct CheckXFDF {
         expect(inkXML.contains("<ink page=\"1\""), true, "the standard's ink, on its page")
         expect(inkXML.contains("<gesture>60.00,600.00;120.00,400.00</gesture>"), true, "in PDF points, origin bottom-left")
 
+        // A lyric corrected on the page: its page and box go and come back.
+        let onPage = XFDF.Lyric(system: -1, bar: -1, cell: -1, verse: -1, from: "냐", to: "나",
+                                part: 1, box: CGRect(x: 0.25, y: 0.5, width: 0.02, height: 0.015))
+        let byChord = XFDF.Lyric(system: 0, bar: 1, cell: 2, verse: 0, from: "가", to: "거", chord: "c1", step: 1)
+        let lyricXML = XFDF.encode(XFDF.Document(pages: [[], []], lyrics: [onPage, byChord]), pdfPages: [0, 1], sizes: [])
+        let lyricsBack = XFDF.decode(lyricXML)?.lyrics ?? []
+        expect(lyricsBack.count, 2, "both lyric fixes")
+        expect(lyricsBack.first?.part, 1, "the page fix's page")
+        expect(lyricsBack.first?.box.map { [$0.minX, $0.minY, $0.width, $0.height] }, [0.25, 0.5, 0.02, 0.015], "and box")
+        expect(lyricsBack.last?.box == nil && lyricsBack.last?.part == nil && lyricsBack.last?.chord == "c1", true,
+               "a 코드표 fix stays one")
+
         // A hand's stroke: a point every few pixels, kept to its shape.
         let wobble = (0...200).map { i in CGPoint(x: Double(i) / 400, y: 0.5 + (i % 2 == 0 ? 0.0001 : -0.0001)) }
         expect(XFDF.simplify(wobble).count, 2, "a straight line, two points")

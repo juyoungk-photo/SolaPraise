@@ -210,6 +210,17 @@ struct ScoreStandView: View {
     /// 가사 확인 open, for the song on the stand.
     @State private var checkingLyrics: ScoreStandItem?
     @State private var confirmingReread = false
+    /// 가사 고치기: the chart whose lyrics are shown over its page, in 편집.
+    /// Off on leaving 편집 or the song — read only for the chart asked.
+    @State private var lyricsFor: String?
+    /// A line of the page's lyrics being corrected.
+    @State private var lyricEntry: LyricEntry?
+    struct LyricEntry: Identifiable {
+        let page: Int
+        let line: Int
+        let word: Int
+        let id = UUID()
+    }
     /// Where an added chord starts: near the top left of the page, clear of
     /// the title, ready to be dragged.
     static let addPoint = CGPoint(x: 0.2, y: 0.08)
@@ -263,6 +274,8 @@ struct ScoreStandView: View {
     var body: some View {
         editPresentations(followingLeader(stand))
             .onReceive(team.$attachments.dropFirst()) { _ in takeNewVersions() }
+            .onChange(of: editing) { _, on in if !on { lyricsFor = nil; lyricEntry = nil } }
+            .onChange(of: index) { _, _ in lyricsFor = nil; lyricEntry = nil }
     }
 
     /// Charts put up since the stand opened, among their songs' versions —
@@ -515,6 +528,49 @@ struct ScoreStandView: View {
                                     set: { if !$0 { entry = nil } })) {
             if let current = entry { chordEntryView(current) }
         }
+        // 가사 고치기: a sheet on both — on iPad a popover at the syllable
+        // was pushed up by the keyboard until its 저장 was off screen. The
+        // sheet shows the print round the syllable itself.
+        .sheet(item: $lyricEntry) { current in lyricEditor(current) }
+    }
+
+    /// 가사 고치기 for the line of a syllable tapped on the page.
+    @ViewBuilder
+    private func lyricEditor(_ current: LyricEntry) -> some View {
+        if let item, let read = model.readLyrics(item, page: current.page), read.indices.contains(current.line),
+           let shown = model.shownLyrics(item, page: current.page) {
+            PageLyricEditor(read: read[current.line].words.map(\.text),
+                            shown: shown[current.line].words.map(\.text),
+                            focus: current.word,
+                            original: { word in model.lyricPatch(item, page: current.page, line: current.line, word: word) },
+                            onSave: { edited in
+                                model.fixPageLyrics(item, page: current.page, line: current.line, edited: edited)
+                                lyricEntry = nil
+                            },
+                            onCancel: { lyricEntry = nil })
+        }
+    }
+
+    /// 가사 고치기, beside 코드 다시 읽기: the lyrics read — now, if this
+    /// chart's never were — and drawn over the page to be checked and
+    /// corrected. Pressed again, put away.
+    private func lyricsButton(_ item: ScoreStandItem) -> some View {
+        let on = lyricsFor == item.id
+        return Button {
+            if on { lyricsFor = nil; lyricEntry = nil } else {
+                lyricsFor = item.id
+                Task { await model.readLyrics(item) }
+            }
+        } label: {
+            Label(on ? "가사 닫기" : "가사 고치기", systemImage: on ? "checkmark" : "character.cursor.ibeam")
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(Capsule().fill(on ? Color.accentColor : Color.clear))
+                .overlay(Capsule().stroke(Color.accentColor, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(on ? Color.black : Color.accentColor)
+        .accessibilityLabel(on ? "가사 고치기 끝내기" : "읽은 가사를 악보 위에 보고 고치기")
     }
 
     /// 코드 추가 / 코드 고치기 for an entry — as a sheet on a phone, a
@@ -640,6 +696,9 @@ struct ScoreStandView: View {
                 .accessibilityLabel("닫기")
             }
         }
+        // Nothing on the stand itself takes typing; an editor over it
+        // brings the keyboard, and the page shrank under it on iPad.
+        .ignoresSafeArea(.keyboard)
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .preferredColorScheme(.dark)
@@ -652,6 +711,25 @@ struct ScoreStandView: View {
             model.joinRoom(items: items, team: TeamSheetSource.current)
         }
         #if DEBUG
+        // -uiTestLyricSteps: 일반, then 편집, then 가사 고치기, ten seconds
+        // apart, then a line's editor — to screenshot each from outside,
+        // and see the page stay where it was, on a simulator nobody taps.
+        .task {
+            guard DebugHarness.args.contains("-uiTestLyricSteps"), let item else { return }
+            try? await Task.sleep(for: .seconds(10))
+            await model.ensureRead(item)
+            editing = true
+            print("[LyricSteps] 편집")
+            try? await Task.sleep(for: .seconds(10))
+            lyricsFor = item.id
+            await model.readLyrics(item)
+            print("[LyricSteps] 가사 고치기")
+            // Then the editor on the first syllable corrected, else the first read.
+            try? await Task.sleep(for: .seconds(6))
+            guard let lines = model.shownLyrics(item, page: 0), !lines.isEmpty else { return }
+            let spot = model.correctedLyrics(item, page: 0).first ?? LyricSpot(line: 0, word: 0)
+            lyricEntry = LyricEntry(page: 0, line: spot.line, word: spot.word)
+        }
         // -uiTestRehearsalEdit: take the first chord off, as a hand would,
         // once the room has had time to connect — to watch it leave the
         // other simulator's stand.
@@ -1059,19 +1137,26 @@ struct ScoreStandView: View {
                         // Both lines laid over each other, two lines kept:
                         // 원본 on and off must not move the page either.
                         let printed = state?.showsOriginal == true
+                        let lyrics = lyricsFor == item.id
                         ZStack(alignment: .topLeading) {
                             Text("코드를 끌어서 옮기고, 눌러서 고치거나 지우세요. 빠진 코드는 그 자리를 누르면 읽어 봅니다 — 「+ 코드」로 넣어도 됩니다. 지운 코드는 점선 상자를 누르면 되살아납니다. 「원본」으로 인쇄된 악보와 비교하세요. 페이지는 두 손가락으로 넘깁니다.")
                                 .foregroundStyle(Color.accentColor)
-                                .opacity(printed ? 0 : 1)
+                                .opacity(printed || lyrics ? 0 : 1)
+                            Text("색 칸이 읽은 가사, 하늘색은 고친 곳입니다. 틀린 곳을 누르면 고쳐서 팀원에게 보냅니다. 칸 없이 남은 글자는 읽지 못한 곳 — 「원본」으로 비교하세요.")
+                                .foregroundStyle(Color.accentColor)
+                                .opacity(lyrics && !printed ? 1 : 0)
                             Text("원본을 보는 중 — 편집은 멈춥니다. 「원본」을 다시 누르면 이어서 편집합니다.")
                                 .foregroundStyle(.orange)
                                 .opacity(printed ? 1 : 0)
                         }
                         .font(.footnote)
                         .lineLimit(2, reservesSpace: true)
-                        rereadButton(item)
-                            .opacity(printed ? 0.3 : 1)
-                            .disabled(printed)
+                        HStack(spacing: 8) {
+                            rereadButton(item)
+                            lyricsButton(item)
+                        }
+                        .opacity(printed ? 0.3 : 1)
+                        .disabled(printed)
                     }
                 }
             }
@@ -1149,7 +1234,15 @@ struct ScoreStandView: View {
                             onPopoverDismiss: { entry = nil },
                             ink: inkFor(item, page: pageIndex),
                             drawing: drawing,
-                            onInk: { data in model.setMyInk(item, page: pageIndex, drawing: data) }) }
+                            onInk: { data in model.setMyInk(item, page: pageIndex, drawing: data) },
+                            // Empty, not nil, while they are read: a tap then is
+                            // meant for a syllable, not to look for a chord.
+                            lyrics: editing && !drawing && lyricsFor == item.id ? model.shownLyrics(item, page: pageIndex) ?? [] : nil,
+                            correctedLyrics: lyricsFor == item.id ? model.correctedLyrics(item, page: pageIndex) : [],
+                            onTapLyric: { spot in
+                                entry = nil
+                                lyricEntry = LyricEntry(page: pageIndex, line: spot.line, word: spot.word)
+                            }) }
                         }
                         .modifier(ScreenPage(on: fits, zoom: zoom, screen: screen))
                         // A phone's page is the screen's width, times the zoom.
@@ -1210,10 +1303,16 @@ struct ScoreStandView: View {
             // Reading the chords takes seconds a page: said over the page,
             // where the eye is, not in a line at the top.
             .overlay {
-                if state.isReading || probing {
+                let lyricProgress = model.lyricProgress[item.id]
+                if state.isReading || probing || lyricProgress != nil {
                     HStack(spacing: 10) {
                         ProgressView().tint(.white)
-                        Text("코드를 읽는 중…").font(.callout.weight(.semibold))
+                        if let lyricProgress, !state.isReading, !probing {
+                            Text(lyricProgress.of > 1 ? "가사를 읽는 중… \(lyricProgress.done + 1)/\(lyricProgress.of)쪽" : "가사를 읽는 중…")
+                                .font(.callout.weight(.semibold))
+                        } else {
+                            Text("코드를 읽는 중…").font(.callout.weight(.semibold))
+                        }
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 18).padding(.vertical, 12)
@@ -1222,7 +1321,7 @@ struct ScoreStandView: View {
                     .transition(.opacity)
                 }
             }
-            .animation(.easeInOut(duration: 0.2), value: state.isReading || probing)
+            .animation(.easeInOut(duration: 0.2), value: state.isReading || probing || model.lyricProgress[item.id] != nil)
             // 가사 외 흐리게 shades everything printed but the words: the
             // chords are read, so they are drawn clean over the page — not
             // in 연주 모드, where nothing is read unasked.
@@ -1786,6 +1885,14 @@ private struct ScorePageView: View {
     var ink = PageInk()
     var drawing = false
     var onInk: (RichPage) -> Void = { _ in }
+    /// 가사 고치기: the lyrics as read — corrections over them — each
+    /// syllable drawn over its print, in colour; what was not read stays
+    /// black. Nil when not asked for, which is nearly always.
+    var lyrics: [ScoreLyrics.Line]? = nil
+    /// Syllables corrected by hand, in another colour.
+    var correctedLyrics: Set<LyricSpot> = []
+    /// A syllable tapped, or the one nearest the finger.
+    var onTapLyric: (LyricSpot) -> Void = { _ in }
 
     /// The chord being dragged and how far, in view points.
     @State private var dragging: (id: UUID, by: CGSize)?
@@ -1825,12 +1932,22 @@ private struct ScorePageView: View {
                             }
                         // Under everything: the page itself, pressed where a
                         // chord was missed.
+                        // With the lyrics shown, the syllable nearest the
+                        // finger: verses printed close are a few points
+                        // apart on a phone, too close for a target each.
                         if editing {
                             Color.clear
                                 .contentShape(Rectangle())
                                 .frame(width: size.width, height: size.height)
                                 .onTapGesture(coordinateSpace: .local) { location in
-                                    onTapPage(CGPoint(x: location.x / size.width, y: location.y / size.height))
+                                    let point = CGPoint(x: location.x / size.width, y: location.y / size.height)
+                                    if let lyrics {
+                                        if let spot = Self.syllable(near: point, in: lyrics, aspect: size.height / size.width) {
+                                            onTapLyric(spot)
+                                        }
+                                    } else {
+                                        onTapPage(point)
+                                    }
                                 }
                         }
                         ForEach(ghosts(in: size)) { chord in
@@ -1844,6 +1961,14 @@ private struct ScorePageView: View {
                         }
                         ForEach(labels) { label in
                             chordView(label, size: size)
+                        }
+                        if let lyrics {
+                            ForEach(Array(lyrics.enumerated()), id: \.offset) { index, line in
+                                ForEach(Array(line.words.enumerated()), id: \.offset) { w, word in
+                                    syllableView(word, corrected: correctedLyrics.contains(LyricSpot(line: index, word: w)), size: size)
+                                }
+                                lyricLabel(line, index: index, size: size)
+                            }
                         }
                     }
                 }
@@ -1866,6 +1991,63 @@ private struct ScorePageView: View {
             }
             .background(dark ? Color.black : Color.white)
             .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+
+    /// A syllable as read, over its print: the print covered, the
+    /// reading in its place at its height, on a box of colour — a misread
+    /// shows as the wrong syllable among the right ones, and one not read
+    /// as print with no box. A box, not a colour of text: on the dark page
+    /// the lyrics may already be coloured (색 강조), in any colour there
+    /// is. A syllable cleared by hand shows as a dot, to be filled again.
+    private func syllableView(_ word: ScoreChart.Word, corrected: Bool, size: CGSize) -> some View {
+        let rect = CGRect(x: word.box.minX * size.width, y: word.box.minY * size.height,
+                          width: word.box.width * size.width, height: word.box.height * size.height)
+        return Text(word.text.isEmpty ? "·" : word.text)
+            // The box is the syllable's ink, a little short of its type.
+            .font(.system(size: max(6, rect.height * 1.15), weight: .semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.4)
+            .foregroundStyle(dark ? Color.white : Color.black)
+            .frame(width: max(rect.width, rect.height) + 4, height: rect.height + 4)
+            .background {
+                ZStack {
+                    dark ? Color.black : Color.white
+                    RoundedRectangle(cornerRadius: 3).fill((corrected ? Color.cyan : Color.accentColor).opacity(dark ? 0.45 : 0.4))
+                }
+            }
+            .position(x: rect.midX, y: rect.midY)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    /// The syllable a tap on the page meant: on the line whose print is
+    /// nearest it up and down — within a line's height — the syllable
+    /// nearest it across.
+    static func syllable(near point: CGPoint, in lines: [ScoreLyrics.Line], aspect: CGFloat) -> LyricSpot? {
+        let reach = lines.enumerated().compactMap { index, line -> (Int, CGFloat)? in
+            let box = line.box
+            guard !box.isNull, point.x > box.minX - box.height * aspect, point.x < box.maxX + box.height * aspect else { return nil }
+            let off = point.y < box.minY ? box.minY - point.y : point.y > box.maxY ? point.y - box.maxY : 0
+            return off < box.height ? (index, off + abs(point.y - box.midY) * 0.01) : nil
+        }
+        guard let line = reach.min(by: { $0.1 < $1.1 })?.0,
+              let word = lines[line].words.indices.min(by: {
+                  abs(lines[line].words[$0].box.midX - point.x) < abs(lines[line].words[$1].box.midX - point.x)
+              }) else { return nil }
+        return LyricSpot(line: line, word: word)
+    }
+
+    /// A line for VoiceOver: what was read, and to correct it.
+    private func lyricLabel(_ line: ScoreLyrics.Line, index: Int, size: CGSize) -> some View {
+        let ink = line.box
+        return Color.clear
+            .frame(width: ink.width * size.width, height: ink.height * size.height)
+            .position(x: ink.midX * size.width, y: ink.midY * size.height)
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel("가사 \(line.words.map(\.text).joined()) 고치기")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onTapLyric(LyricSpot(line: index, word: 0)) }
     }
 
     /// The chords taken off, less any a chord now on the page covers — one
@@ -2422,12 +2604,17 @@ final class ScoreStandModel: ObservableObject {
     }
 
     private static func patch(_ page: ScoreTransposer.Page, box: CGRect) -> UIImage? {
-        guard let image = page.image.cgImage else { return nil }
         let h = max(page.chordHeight, box.height)
         // The chord and its neighbours, the top of the staff under it: big
         // enough to read the printed symbol at a glance.
         let area = CGRect(x: box.midX - 0.12, y: box.minY - h * 0.9, width: 0.24, height: h * 3.6)
-            .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        return cut(page, area: area, mark: box)
+    }
+
+    /// A piece of the page as printed, `box` outlined on it.
+    private static func cut(_ page: ScoreTransposer.Page, area wanted: CGRect, mark box: CGRect) -> UIImage? {
+        guard let image = page.image.cgImage else { return nil }
+        let area = wanted.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         let width = CGFloat(image.width), tall = CGFloat(image.height)
         let pixels = CGRect(x: area.minX * width, y: area.minY * tall,
                             width: area.width * width, height: area.height * tall).integral
@@ -2514,16 +2701,24 @@ final class ScoreStandModel: ObservableObject {
         // to read, and a song turned to on Sunday should not take them
         // again. Kept against the chords it was read with — a chord moved
         // or added by hand reads the 코드표 again.
-        let signature = ScoreChartStore.signature(pages.map(\.1))
         // Lyrics corrected by hand, laid over every reading: kept apart from
-        // it, which a moved chord throws away.
+        // it, which a moved chord throws away. Those made on the page go
+        // into the reading the 코드표 is made from, so they are part of
+        // what it is kept against.
         let fixes = ScoreLyricFixStore.load(item.id)
+        let signature = ScoreChartStore.signature(pages.map(\.1)) + "|" + Self.digest([], lyrics: fixes.filter(\.isOnPage))
         if let kept = ScoreChartStore.load(item.id, signature: signature) {
             charts[item.id] = LyricFixes.apply(fixes, to: kept)
             return
         }
-        let systems = await Task.detached(priority: .userInitiated) {
-            pages.flatMap { image, marks in image.map { ScoreChart.read($0, chords: marks) } ?? [] }
+        // The words from the page's own reading (PageLyricStore) — read
+        // once, kept by the page, the same 가사 고치기 shows.
+        let systems = await Task.detached(priority: .userInitiated) { () -> [ScoreChart.System] in
+            pages.enumerated().flatMap { index, page -> [ScoreChart.System] in
+                guard let image = page.0 else { return [] }
+                let lines = LyricFixes.apply(fixes, toPage: index, lines: PageLyricStore.lines(for: image))
+                return ScoreChart.read(image, chords: page.1, words: lines.flatMap(\.words).filter { !$0.text.isEmpty })
+            }
         }.value
         charts[item.id] = LyricFixes.apply(fixes, to: systems)
         ScoreChartStore.save(systems, for: item.id, signature: signature)
@@ -2534,16 +2729,109 @@ final class ScoreStandModel: ObservableObject {
         guard var systems = charts[item.id], systems.indices.contains(index) else { return }
         let fixes = LyricFixes.merge(ScoreLyricFixStore.load(item.id), system: index,
                                      shown: systems[index], edited: edited)
-        ScoreLyricFixStore.save(fixes, for: item.id)
         systems[index] = edited
         charts[item.id] = systems
-        // The room reads the same words at once.
+        shareLyricFixes(item, fixes)
+    }
+
+    /// Lyric fixes made here: kept, and sent to the room, which reads the
+    /// same words at once.
+    private func shareLyricFixes(_ item: ScoreStandItem, _ fixes: [LyricFix]) {
+        ScoreLyricFixStore.save(fixes, for: item.id)
+        if lyricFixes[item.id] != nil { lyricFixes[item.id] = fixes }
         if var saved = ScoreEditStore.load(item.id) {
             saved.correctedAt = Date()
             ScoreEditStore.write(saved, for: item.id)
         }
         send(.lyrics, item, xfdf: XFDF.encode(CorrectionsBody.document([], lyrics: fixes), pdfPages: [], sizes: []),
              corrected: ScoreEditStore.load(item.id)?.correctedAt)
+    }
+
+    /// Lyric fixes from the room, kept — and on the page at once where its
+    /// lyrics are shown.
+    private func takeLyricFixes(_ item: ScoreStandItem, _ fixes: [LyricFix]) {
+        ScoreLyricFixStore.save(fixes, for: item.id)
+        if lyricFixes[item.id] != nil { lyricFixes[item.id] = fixes }
+        charts[item.id] = nil
+    }
+
+    // MARK: 가사 고치기
+
+    /// Each chart's lyrics as read, page by page — nil for a page not read
+    /// yet. Read only when 가사 고치기 asks, never on opening a chart and
+    /// never in 연주 모드, and kept by the page (PageLyricStore): a page is
+    /// read once, and a chart opened again is not read again.
+    @Published private(set) var lyricPages: [String: [[ScoreLyrics.Line]?]] = [:]
+    /// The lyric fixes of each chart whose lyrics have been asked for.
+    @Published private(set) var lyricFixes: [String: [LyricFix]] = [:]
+    /// A reading under way: how many pages are done, of how many.
+    @Published private(set) var lyricProgress: [String: LyricProgress] = [:]
+    struct LyricProgress: Equatable { var done: Int; var of: Int }
+
+    /// The chart's lyrics, every page not yet read read now, one after
+    /// another — each shown as it comes.
+    func readLyrics(_ item: ScoreStandItem) async {
+        guard let state = states[item.id], state.isReady, lyricProgress[item.id] == nil else { return }
+        lyricFixes[item.id] = ScoreLyricFixStore.load(item.id)
+        var pages = lyricPages[item.id] ?? []
+        if pages.count != state.pages.count { pages = Array(repeating: nil, count: state.pages.count) }
+        let todo = pages.indices.filter { pages[$0] == nil }
+        for (done, index) in todo.enumerated() {
+            lyricProgress[item.id] = LyricProgress(done: done, of: todo.count)
+            let image = state.pages[index].image.cgImage
+            pages[index] = await Task.detached(priority: .userInitiated) {
+                image.map(PageLyricStore.lines(for:)) ?? []
+            }.value
+            lyricPages[item.id] = pages
+        }
+        lyricProgress[item.id] = nil
+    }
+
+    /// A page's lyrics as read, before any correction.
+    func readLyrics(_ item: ScoreStandItem, page: Int) -> [ScoreLyrics.Line]? {
+        guard let pages = lyricPages[item.id], pages.indices.contains(page) else { return nil }
+        return pages[page]
+    }
+
+    /// A page's lyrics as shown: the reading, corrections over it.
+    func shownLyrics(_ item: ScoreStandItem, page: Int) -> [ScoreLyrics.Line]? {
+        readLyrics(item, page: page).map { LyricFixes.apply(lyricFixes[item.id] ?? [], toPage: page, lines: $0) }
+    }
+
+    /// The syllables of a page shown otherwise than they were read.
+    func correctedLyrics(_ item: ScoreStandItem, page: Int) -> Set<LyricSpot> {
+        guard let read = readLyrics(item, page: page), let shown = shownLyrics(item, page: page) else { return [] }
+        var out: Set<LyricSpot> = []
+        for (l, line) in shown.enumerated() {
+            for (w, word) in line.words.enumerated() where word.text != read[l].words[w].text {
+                out.insert(LyricSpot(line: l, word: w))
+            }
+        }
+        return out
+    }
+
+    /// A line of the page corrected by hand, one text per syllable — kept
+    /// by where each is printed, and sent to the room.
+    func fixPageLyrics(_ item: ScoreStandItem, page: Int, line: Int, edited: [String]) {
+        guard let read = readLyrics(item, page: page), let shown = shownLyrics(item, page: page),
+              read.indices.contains(line) else { return }
+        let fixes = LyricFixes.merge(ScoreLyricFixStore.load(item.id), page: page, read: read[line],
+                                     shown: shown[line], edited: edited)
+        lyricFixes[item.id] = fixes
+        charts[item.id] = nil
+        shareLyricFixes(item, fixes)
+    }
+
+    /// The page as printed round a syllable: its line and a little above
+    /// and below, the syllable outlined — to check the reading by eye.
+    func lyricPatch(_ item: ScoreStandItem, page: Int, line: Int, word: Int) -> UIImage? {
+        guard let state = states[item.id], state.pages.indices.contains(page),
+              let lines = readLyrics(item, page: page), lines.indices.contains(line),
+              lines[line].words.indices.contains(word) else { return nil }
+        let mark = lines[line].words[word].box
+        let ink = lines[line].box
+        let area = CGRect(x: mark.midX - 0.22, y: ink.minY - ink.height * 0.8, width: 0.44, height: ink.height * 2.6)
+        return Self.cut(state.pages[page], area: area, mark: mark)
     }
 
     /// Forgets every hand edit and reads the chart again.
@@ -2884,8 +3172,7 @@ final class ScoreStandModel: ObservableObject {
                 continue
             case .lyrics:
                 let fixes = message.xfdf.flatMap(XFDF.decode)?.lyrics.map(CorrectionsBody.lyric) ?? []
-                ScoreLyricFixStore.save(fixes, for: item.id)
-                charts[item.id] = nil
+                takeLyricFixes(item, fixes)
                 if var saved = ScoreEditStore.load(item.id) {
                     saved.correctedAt = message.corrected ?? Date()
                     ScoreEditStore.write(saved, for: item.id)
@@ -2924,8 +3211,7 @@ final class ScoreStandModel: ObservableObject {
         if let at = tookChords[item.id], Date().timeIntervalSince(at) < 2 { return }
         keep(item, pages: pages, corrected: corrected)
         if let root { useRoot(item, root) }
-        ScoreLyricFixStore.save(lyrics, for: item.id)
-        charts[item.id] = nil
+        takeLyricFixes(item, lyrics)
         tookChords[item.id] = Date()
         waitingForRoom.remove(item.id)
     }
@@ -2992,7 +3278,12 @@ final class ScoreStandModel: ObservableObject {
                 return "\(page):\(chord.original)@\(Int(at.midX * 200)),\(Int(at.midY * 200))"
             }.sorted().joined(separator: ";")
         }
-        let words: [String] = lyrics.map { "\($0.system).\($0.bar).\($0.cell).\($0.verse)=\($0.to)" }.sorted()
+        let words: [String] = lyrics.map { fix in
+            if let page = fix.page, let box = fix.box {
+                return "p\(page)@\(Int(box.midX * 200)),\(Int(box.midY * 200))=\(fix.to)"
+            }
+            return "\(fix.system).\(fix.bar).\(fix.cell).\(fix.verse)=\(fix.to)"
+        }.sorted()
         let text = chords.joined(separator: "|") + "#" + words.joined(separator: ";")
         return SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
@@ -3390,7 +3681,8 @@ enum ScoreChartStore {
     }
 }
 
-/// 코드표 lyrics corrected by hand on this device (LyricFixes).
+/// Lyrics corrected by hand — on the 코드표, and on the page in 가사 고치기
+/// (LyricFixes) — on this device, or taken from the room or a 콘티.
 enum ScoreLyricFixStore {
     private static var folder: URL? {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
