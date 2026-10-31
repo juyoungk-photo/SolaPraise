@@ -159,6 +159,17 @@ struct ScoreStandView: View {
     /// The scroll view under the pages, to keep what is under the fingers
     /// where it is when the pages are laid out at a new zoom.
     @State private var pagesScroll = ScrollHandle()
+    /// When two fingers last pinched: a pinch's fingers drift, and that
+    /// drift is not a swipe.
+    @State private var lastPinch = Date.distantPast
+    /// The key just stepped by a swipe, shown large for a moment: mid-song
+    /// there is little else to say it took.
+    @State private var keyFlash: String?
+    /// 연주 모드 at the page's own size: swipes are read here, not scrolled —
+    /// sideways a page on or back (and on into the next song), up or down
+    /// the key a semitone. Buttons are hard to press while playing. Zoomed
+    /// in, a swipe pans the page instead.
+    private var swipeTurns: Bool { fullPage && !editing && !drawing && zoom <= 1 }
     private var showsChrome: Bool { !fullPage || editing }
     /// A phone's header and bottom bars, as last measured while shown: the
     /// room the page keeps clear of them in every mode, so it does not move
@@ -300,6 +311,19 @@ struct ScoreStandView: View {
                 guard !editing, !drawing else { return }
                 withAnimation(.easeInOut(duration: 0.2)) { fullPage.toggle() }
             }
+            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded(swiped),
+                                 including: swipeTurns ? .all : .subviews)
+            .overlay {
+                if let keyFlash {
+                    Text(keyFlash)
+                        .font(.system(size: 64, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 28).padding(.vertical, 12)
+                        .background(Color.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 18))
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
             .accessibilityAction(named: fullPage ? "메뉴 보이기" : "연주 모드") {
                 withAnimation(.easeInOut(duration: 0.2)) { fullPage.toggle() }
             }
@@ -315,6 +339,28 @@ struct ScoreStandView: View {
                 .frame(maxWidth: .infinity)
                 .background(sizeClass == .regular ? Color.black.opacity(0.88) : .clear)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    /// A swipe in 연주 모드: the way it mostly went decides. Sideways turns,
+    /// up raises the key a semitone, down lowers it.
+    private func swiped(_ value: DragGesture.Value) {
+        guard swipeTurns, Date().timeIntervalSince(lastPinch) > 0.4, let item else { return }
+        // Two fingers scrolling a tall page are not a swipe.
+        if let scroll = pagesScroll.scrollView, scroll.isDragging || scroll.isDecelerating { return }
+        let dx = value.translation.width, dy = value.translation.height
+        let reach = 50.0
+        if abs(dx) > abs(dy) * 1.2, abs(value.predictedEndTranslation.width) > reach {
+            turn(dx < 0 ? 1 : -1)
+        } else if abs(dy) > abs(dx) * 1.2, abs(value.predictedEndTranslation.height) > reach {
+            Task {
+                await model.stepAsking(item, dy < 0 ? 1 : -1)
+                guard let state = model.states[item.id], let root = state.targetRoot else { return }
+                let name = ScoreStandModel.name(root, flats: state.useFlats)
+                withAnimation(.easeOut(duration: 0.12)) { keyFlash = name }
+                try? await Task.sleep(for: .milliseconds(900))
+                if keyFlash == name { withAnimation(.easeIn(duration: 0.25)) { keyFlash = nil } }
+            }
         }
     }
 
@@ -1121,13 +1167,16 @@ struct ScoreStandView: View {
                 // chart taller than the screen could not be edited below
                 // the fold; with one-finger scrolling, a drag that missed a
                 // chord by a little moved the page instead.
-                .background(ScrollTouches(minimum: editing || drawing ? 2 : 1, handle: pagesScroll))
+                // In 연주 모드 too: one finger swipes (swiped), two scroll —
+                // a phone held sideways has pages taller than the screen.
+                .background(ScrollTouches(minimum: editing || drawing || swipeTurns ? 2 : 1, handle: pagesScroll))
                 // The pinch, live: the pages scaled as a picture about the
                 // fingers until it ends.
                 .scaleEffect(pagePinch?.scale ?? 1, anchor: pagePinch?.anchor ?? .center)
                 .simultaneousGesture(
                     MagnifyGesture(minimumScaleDelta: 0.02)
                         .onChanged { value in
+                            lastPinch = Date()
                             // At 1×, a pinch inward shrinks the page with the
                             // fingers — the stand closing, as a photo does.
                             if closesByPinch {
@@ -1254,6 +1303,7 @@ struct ScoreStandView: View {
                     .coordinateSpace(name: "pager")
                     .scrollIndicators(.hidden)
                     .scrollTargetBehavior(.paging)
+                    .scrollDisabled(swipeTurns)
                 }
                 // Turned by the arrows, a key, or the session leader: the
                 // scroll is brought there.

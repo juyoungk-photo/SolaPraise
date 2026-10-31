@@ -58,8 +58,11 @@ found by the user rather than by me:
   their place if it jumps. On iPad the bars float over the page (a little
   of it under them) rather than pushing it; hints and buttons that come
   with a mode take the place of what they replace, at the same height.
-- **One tap toggles 연주 모드**, in and out. Swiping turns: sideways to the
-  next song, down a song's pages.
+- **One tap toggles 연주 모드**, in and out. In 연주 모드 a swipe is read,
+  not scrolled — playing, a button is hard to press: sideways turns a page
+  (and past the last page, the next song); up or down steps the key a
+  semitone. Two fingers scroll a page taller than the screen. Outside 연주
+  모드, swiping scrolls as usual.
 - **Nothing heavy starts by itself in 연주 모드.** A chart not yet read
   shows as printed; reading chords or a 코드표 waits until asked.
 
