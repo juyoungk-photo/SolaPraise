@@ -217,6 +217,8 @@ struct ServicePrepView: View {
     @State private var tidyNote: String?
     @State private var repairing = false
     @State private var reordering: TeamService?
+    /// 순서 요약 보내기's paragraph, open to edit.
+    @State private var summary: ContiSummaryDraft?
     @State private var showsLibrary = false
     /// The song open in 곡 정보.
     @State private var songInfo: SongInfoTarget?
@@ -313,6 +315,14 @@ struct ServicePrepView: View {
                     try? await Task.sleep(for: .seconds(3))
                     await placeContiPages(first)
                     standOpen = StandOpen(service: first)
+                }
+                if DebugHarness.openSummary {
+                    try? await Task.sleep(for: .seconds(2))
+                    if let first = team.services.first(where: { service in
+                        !service.isPast && team.plan(for: service).contains { $0.kind == .song }
+                    }) {
+                        summary = ContiSummaryDraft(text: summaryText(first))
+                    }
                 }
                 if DebugHarness.seedTeam { return }
                 #endif
@@ -425,6 +435,7 @@ struct ServicePrepView: View {
                 ReorderPlanSheet(service: service, sheetId: sheetId)
                     .environmentObject(team)
             }
+            .sheet(item: $summary) { ContiSummarySheet(draft: $0) }
             .navigationDestination(item: $openChart) { LeadSheetView(song: $0) }
         }
     }
@@ -1153,6 +1164,16 @@ struct ServicePrepView: View {
                 Label("배정표 보내기", systemImage: "paperplane")
             }
             .buttonStyle(.borderless)
+            // The 콘티 as the short paragraph the team passes around: the
+            // songs with their keys, the 헌금·헌신 찬양, the rehearsal.
+            if items.contains(where: { $0.kind == .song }) {
+                Button {
+                    summary = ContiSummaryDraft(text: summaryText(service))
+                } label: {
+                    Label("순서 요약 보내기", systemImage: "text.alignleft")
+                }
+                .buttonStyle(.borderless)
+            }
 
             // A sheet rather than a menu. The menu could only list the
             // playlists pinned in the 찬양 tab — two, on most devices — and
@@ -1860,6 +1881,44 @@ struct ServicePrepView: View {
         return RosterMessage.text(day: service.date, title: service.title,
                                   time: service.time ?? Self.clockFormatter.string(from: serviceStart(service)),
                                   parts: parts, pending: team.pendingNames(for: service), link: teamSheetURL)
+    }
+
+    /// 순서 요약 보내기's paragraph: the songs as sung, the 헌금·헌신 찬양
+    /// (the church sheet's 헌신찬양 when no song is marked), and the
+    /// rehearsal before it that week — its time and whoever leads its
+    /// 시편 or 기도.
+    private func summaryText(_ service: TeamService) -> String {
+        let songs = team.plan(for: service).filter { $0.kind == .song }.map {
+            ContiSummary.Song(title: PlanSongTitle.split($0.title).title, key: $0.key,
+                              role: SongRole.of(notes: $0.notes, orderLabel: $0.orderLabel))
+        }
+        let calendar = Calendar.current
+        let weekBefore = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: service.date)) ?? service.date
+        let rehearsal = team.services
+            .filter { $0.isRehearsal && $0.date >= weekBefore && $0.start() <= service.start() }
+            .max { $0.start() < $1.start() }
+            .map { practice in
+                ContiSummary.Rehearsal(
+                    date: practice.date,
+                    time: Self.clock(of: practice.time),
+                    leads: holders(practice, team.responses(for: practice)).holders
+                        .filter { ContiSummary.isDevotion($0.role) }
+                        .map { (part: $0.role, who: $0.who) })
+            }
+        return ContiSummary.text(day: service.date, service: service.title, songs: songs,
+                                 dedication: team.churchNote(for: service)?.dedicationSong,
+                                 rehearsal: rehearsal)
+    }
+
+    /// Hour and minute of a time as the sheet writes it — 「9:30 AM」 or
+    /// 「오전 9:30」; nil for anything else, never a guess.
+    private static func clock(of time: String?) -> DateComponents? {
+        guard let time = time?.trimmingCharacters(in: .whitespaces), !time.isEmpty else { return nil }
+        let korean = DateFormatter()
+        korean.locale = Locale(identifier: "ko_KR")
+        korean.dateFormat = "a h:mm"
+        guard let parsed = TeamSheet.timeFormatter.date(from: time) ?? korean.date(from: time) else { return nil }
+        return Calendar.current.dateComponents([.hour, .minute], from: parsed)
     }
 
     /// What each song's chart carries besides, by song as written: as the

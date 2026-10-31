@@ -141,6 +141,8 @@ enum DebugHarness {
 
     /// Open 악보 연주모드 for the first service: -uiTestOpenStand
     static var openStand: Bool { args.contains("-uiTestOpenStand") }
+    /// 순서 요약 for the first service with songs, open on load: -uiTestSummary
+    static var openSummary: Bool { args.contains("-uiTestSummary") }
 
     /// The sample team's nearest service with a 콘티 put up by another
     /// leader, v1 and v2 (with -uiTestTeam): what a member sees arrive.
