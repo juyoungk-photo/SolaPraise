@@ -754,7 +754,9 @@ struct ChartCropView: View {
                 }
             }
         }
-        .ignoresSafeArea(edges: .bottom)
+        // Inside the safe area: laid out under the bottom bar and the home
+        // indicator, the bottom edge's handles were under them and could not
+        // be dragged — in a small window, under the bar outright.
         .navigationTitle("자르기")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -770,9 +772,13 @@ struct ChartCropView: View {
         }
     }
 
+    /// Room around the picture for a whole handle (44pt square, centred
+    /// on the edge) — less, and an edge's handle was half off the view.
+    private static let margin: CGFloat = 28
+
     private func fitted(in size: CGSize) -> CGRect {
-        let inset = size.applying(.init(scaleX: 1, y: 1))
-        let scale = min((inset.width - 32) / image.size.width, (inset.height - 32) / image.size.height)
+        let room = Self.margin * 2
+        let scale = max(0.01, min((size.width - room) / image.size.width, (size.height - room) / image.size.height))
         let w = image.size.width * scale, h = image.size.height * scale
         return CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h)
     }

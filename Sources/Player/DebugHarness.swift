@@ -146,6 +146,13 @@ enum DebugHarness {
     /// leader, v1 and v2 (with -uiTestTeam): what a member sees arrive.
     static var samplePublished: Bool { args.contains("-uiTestPublished") }
 
+    /// 자르기 on a picture, in a sheet as 「이 악보로 연주」 opens it:
+    /// -uiTestCrop /path/to/image.png
+    static var cropImagePath: String? {
+        guard let i = args.firstIndex(of: "-uiTestCrop"), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
     /// 찬양 곡 목록 from made-up rows, no sheet: -uiTestLibrary
     static var sampleLibrary: Bool { args.contains("-uiTestLibrary") }
     static let sampleLibraryRows: [[String]] = [

@@ -222,6 +222,13 @@ struct ContentView: View {
         // Back to the app after a while: the sheet read again, so a 콘티
         // put up since — or a chart a teammate proposed — is here without a
         // pull to refresh. Nothing pushes it; this is when a member looks.
+        #if DEBUG
+        .sheet(isPresented: .constant(DebugHarness.cropImagePath.flatMap(UIImage.init(contentsOfFile:)) != nil)) {
+            if let image = DebugHarness.cropImagePath.flatMap(UIImage.init(contentsOfFile:)) {
+                NavigationStack { ChartCropView(image: image) { _ in } }
+            }
+        }
+        #endif
         // The one sign-in, asked for where it is needed.
         .sheet(item: $prompter.request) { request in AccountPrompt(request: request) }
         // Signed in or out from anywhere: the sheet is read as whoever is

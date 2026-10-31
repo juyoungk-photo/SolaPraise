@@ -1327,6 +1327,13 @@ struct ServicePrepView: View {
         return out.font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
     }
 
+    /// 「지난주」 beside the title: sung the week before (sungLastWeek), said
+    /// before the 콘티 goes out so a repeat is a choice.
+    private func lastWeekMark(_ item: PlanItem, in service: TeamService) -> Text {
+        guard team.sungLastWeek(item, in: service) else { return Text("") }
+        return Text("   지난주").font(.caption.weight(.semibold)).foregroundStyle(.orange)
+    }
+
     /// The notes less the 헌금송 and 헌신찬양 marks, or nil when that is all
     /// they held.
     static func notesWithoutMarks(_ item: PlanItem) -> String? {
@@ -1402,27 +1409,11 @@ struct ServicePrepView: View {
                     // right after the key, in the same text: a line of its
                     // own pushed every 순서 down for two words. Changed in
                     // 곡 정보, which the title opens.
-                    Text("\(Text(parts.title).font(.subheadline.weight(.medium)))\(key)\(songRole(item))")
+                    Text("\(Text(parts.title).font(.subheadline.weight(.medium)))\(key)\(songRole(item))\(lastWeekMark(item, in: service))")
                         .fixedSize(horizontal: false, vertical: true)
                     let details = songDetails(person: item.person,
                                               details: (parts.hymn.map { ["찬송가 \($0)장"] } ?? []) + parts.meta)
-                    // Sung the week before: said before the 콘티 goes out,
-                    // so a repeat is a choice rather than an accident.
-                    let lastWeek = team.sungLastWeek(item, in: service)
-                    if lastWeek || details != nil {
-                        HStack(spacing: 6) {
-                            if lastWeek {
-                                Text("지난주")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.orange)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1)
-                                    .background(Capsule().fill(Color.orange.opacity(0.16)))
-                                    .fixedSize()
-                            }
-                            if let details { details.font(.caption2).lineLimit(1) }
-                        }
-                    }
+                    if let details { details.font(.caption2).lineLimit(1) }
                 } else {
                     Text(item.title).font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
