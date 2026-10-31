@@ -185,15 +185,8 @@ struct ServicePrepView: View {
     @State private var recording: TeamService?
     /// Assignments already seen on this device, so each is said once.
     @AppStorage("team.seenAssignments") private var seenAssignmentsRaw = ""
-    /// A song being made the 헌금송, or its prayer changed.
-    @State private var offeringEdit: OfferingEdit?
     /// A 콘티 version asked to be taken off, waiting for 「지우기」.
     @State private var removingConti: (file: Attachment, service: TeamService)?
-    struct OfferingEdit: Identifiable {
-        let service: TeamService
-        let item: PlanItem
-        let id = UUID()
-    }
     struct StandOpen: Identifiable {
         let service: TeamService
         var startSong: String? = nil
@@ -225,6 +218,8 @@ struct ServicePrepView: View {
     @State private var repairing = false
     @State private var reordering: TeamService?
     @State private var showsLibrary = false
+    /// The song open in 곡 정보.
+    @State private var songInfo: SongInfoTarget?
     /// 순서에 넣기 from the church sheet: which service is being written, and
     /// what each one's last run did.
     @State private var applyingChurch: String?
@@ -343,15 +338,6 @@ struct ServicePrepView: View {
                 Button("취소", role: .cancel) {}
             } message: { target in
                 Text("「\((target.file.name as NSString).deletingPathExtension)」 파일 하나가 지워집니다 — 곡마다 나뉜 페이지도 함께 없어집니다. 팀 시트의 첨부에서 빠지고, 이 계정이 올린 파일이면 드라이브에서도 지워집니다. 되돌릴 수 없습니다.")
-            }
-            .sheet(item: $offeringEdit) { edit in
-                OfferingSheet(song: edit.item.title, prayer: edit.item.offering.prayer,
-                              isOffering: edit.item.offering.isOffering,
-                              onSave: { prayer in
-                                  await setOffering(edit, isOffering: true, prayer: prayer)
-                              },
-                              onRemove: { await setOffering(edit, isOffering: false, prayer: nil) },
-                              onCancel: { offeringEdit = nil })
             }
             .sheet(item: $reviewing) { review in
                 SongTitleReviewSheet(playlistTitle: review.playlistTitle, songs: review.songs, loading: review.loading,
@@ -974,6 +960,40 @@ struct ServicePrepView: View {
         }
     }
 
+    struct SongInfoTarget: Identifiable {
+        let service: TeamService
+        let item: PlanItem
+        var id: String { service.id + "|" + item.id }
+    }
+
+    private func songInfoSheet(_ target: SongInfoTarget) -> some View {
+        let (service, item) = (target.service, target.item)
+        let hasCharts = songVersions(service)[item.title]?.isEmpty == false
+        let made = hasCharts ? nil : existingSheet(forTitle: item.title)
+        // The sheet goes first; a cover asked for while it is still
+        // closing does not come up.
+        func after(_ action: @escaping () -> Void) {
+            songInfo = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: action)
+        }
+        return SongInfoSheet(
+            item: item,
+            churchPrayer: team.churchNote(for: service)?.offeringPrayer,
+            canEdit: sheetId != nil && !team.isReadOnly,
+            onOpenChart: hasCharts
+                ? { after { makingConti = false; openStand(service, startSong: item.title) } }
+                : made.map { chart in { after { openChart = chart } } },
+            onPlay: item.videoId.map { id in { songInfo = nil; play(item, in: service, videoId: id) } },
+            onSave: { title, key, role in
+                guard let sheetId else { return "팀 시트가 연결되어 있지 않습니다." }
+                let failure = await team.editPlanSong(item, in: service, title: title,
+                                                      key: key.isEmpty ? nil : key, role: role, sheetId: sheetId)
+                if failure == nil { songInfo = nil }
+                return failure
+            },
+            onCancel: { songInfo = nil })
+    }
+
     /// What the church sheet says that the 순서 lacks, put in on a tap —
     /// never by itself: the team sheet is written from a button.
     @ViewBuilder
@@ -1205,30 +1225,12 @@ struct ServicePrepView: View {
     private func chartButton(_ item: PlanItem, in service: TeamService) -> some View {
         let versions = songVersions(service)[item.title] ?? []
         let uploaded = !versions.isEmpty
-        // Only the chart it was played from before: shown as that, quiet,
-        // with the search beside it. It read as the week's chart, and a
-        // song added to the 콘티 looked as if its chart were already up.
+        // A chart played from before is a chart: the same chip as this
+        // week's (user, 2026-10-30) — the stand opens on it, and the search
+        // for another is in 📎.
         let earlierOnly = uploaded && versions.allSatisfy { $0.earlierDay != nil }
         let made = uploaded ? nil : existingSheet(forTitle: item.title)
-        if earlierOnly, isWide {
-            HStack(spacing: 6) {
-                Button {
-                    standSong = SongStand(service: service, song: item.title)
-                } label: {
-                    ChartBadge(text: "지난 악보", systemImage: "clock.arrow.circlepath", tint: .secondary)
-                        .frame(minHeight: Self.rowButtonHeight)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("\(PlanSongTitle.split(item.title).title) 지난 악보 보기")
-                searchButton(item, in: service)
-            }
-        } else if earlierOnly {
-            // A phone has room for one button beside the title: the search,
-            // marked, with the chart played before at the top of its menu.
-            searchButton(item, in: service, earlier: versions.first?.earlierDay)
-        } else if uploaded || made != nil {
+        if uploaded || made != nil {
             // The key the chart was last shown in, only when it is not the
             // 순서's: a chart left in the wrong key is caught before Sunday.
             let off = uploaded ? offKey(item, in: service) : nil
@@ -1245,7 +1247,7 @@ struct ServicePrepView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(tint)
-            .accessibilityLabel("\(PlanSongTitle.split(item.title).title) 악보 보기"
+            .accessibilityLabel("\(PlanSongTitle.split(item.title).title) \(earlierOnly ? "지난 악보" : "악보") 보기"
                                 + (off.map { ", 악보는 \($0) 키" } ?? ""))
         } else {
             // No chart yet — often, for a song just added to the 콘티.
@@ -1255,37 +1257,20 @@ struct ServicePrepView: View {
 
     /// The search where the chart would be, the one found attached to this
     /// song of this service (ScoreFinder).
-    private func searchButton(_ item: PlanItem, in service: TeamService, earlier: Date? = nil) -> some View {
+    private func searchButton(_ item: PlanItem, in service: TeamService) -> some View {
         Menu {
-            if let earlier {
-                Button {
-                    standSong = SongStand(service: service, song: item.title)
-                } label: {
-                    Label("지난 악보 보기 — \(earlier.formatted(.dateTime.month().day()))", systemImage: "clock.arrow.circlepath")
-                }
-                Divider()
-            }
             SheetMusicLinks(title: item.title, channel: channelTitle(forVideo: item.videoId),
                             published: sheetLinks(forVideo: item.videoId), videoId: item.videoId,
                             destination: ScoreDestination(service: service, song: item.title, key: item.key))
         } label: {
             ChartBadge(text: isWide ? "악보 검색" : "", systemImage: "doc.text.magnifyingglass", tint: .secondary)
-                .overlay(alignment: .topTrailing) {
-                    if earlier != nil {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .font(.system(size: 9, weight: .bold))
-                            .padding(2)
-                            .background(Circle().fill(Color(.systemBackground)))
-                            .offset(x: 4, y: -4)
-                    }
-                }
                 .frame(minHeight: Self.rowButtonHeight)
                 .contentShape(Rectangle())
         }
         // As written, wherever the button sits (SheetMusicMenu).
         .menuOrder(.fixed)
         .foregroundStyle(.secondary)
-        .accessibilityLabel("\(PlanSongTitle.split(item.title).title) 악보 검색" + (earlier == nil ? "" : ", 지난 악보 있음"))
+        .accessibilityLabel("\(PlanSongTitle.split(item.title).title) 악보 검색")
     }
 
     /// The key the song's chart was last shown in, when it differs from the
@@ -1297,9 +1282,6 @@ struct ServicePrepView: View {
         return ScoreRecognition.keyRoot(planned) == chartRoot ? nil : chartKey
     }
 
-    /// A link in the song's title text that opens 헌금기도자 editing.
-    static let offeringScheme = "solapraise-offering"
-
     /// 「🎁 홍길동 형제님」 (the 헌금송 and who prays) or 「헌신찬양」, to follow
     /// the title and key.
     private func songRole(_ item: PlanItem) -> Text {
@@ -1308,9 +1290,7 @@ struct ServicePrepView: View {
         var out = Text("")
         if offering.isOffering {
             // The gift is the 헌금송; beside it, who prays.
-            var words = AttributedString(offering.prayer ?? "헌금송")
-            if !team.isReadOnly { words.link = URL(string: "\(Self.offeringScheme):edit") }
-            out = Text("\(out)   \(Image(systemName: "gift")) \(Text(words))")
+            out = Text("\(out)   \(Image(systemName: "gift")) \(offering.prayer ?? "헌금송")")
         }
         if DedicationNote.isDedication(notes: item.notes, orderLabel: item.orderLabel) {
             out = Text("\(out)   헌신찬양")
@@ -1391,15 +1371,10 @@ struct ServicePrepView: View {
                     } ?? Text("")
                     // What the song is for — 헌금송 and who prays, 헌신찬양 —
                     // right after the key, in the same text: a line of its
-                    // own pushed every 순서 down for two words. Who prays is
-                    // a link in the text; a tap changes it.
+                    // own pushed every 순서 down for two words. Changed in
+                    // 곡 정보, which the title opens.
                     Text("\(Text(parts.title).font(.subheadline.weight(.medium)))\(key)\(songRole(item))")
                         .fixedSize(horizontal: false, vertical: true)
-                        .environment(\.openURL, OpenURLAction { url in
-                            guard url.scheme == Self.offeringScheme else { return .systemAction }
-                            if !team.isReadOnly { offeringEdit = OfferingEdit(service: service, item: item) }
-                            return .handled
-                        })
                     if let details = songDetails(person: item.person,
                                                  details: (parts.hymn.map { ["찬송가 \($0)장"] } ?? []) + parts.meta) {
                         details.font(.caption2).lineLimit(1)
@@ -1437,18 +1412,13 @@ struct ServicePrepView: View {
                     .lineLimit(2)
                 }
             }
-            // A song's title opens 전체 악보 at its chart, the rest of the
-            // set a swipe away — what a player reaches for on the day. A song
-            // with no chart yet plays instead, as ▶ does.
+            // A song's title opens 곡 정보: its chart and recording a tap
+            // away, and its title, key and 헌금송 / 헌신찬양 to correct. The
+            // 악보 chip and ▶ beside it still open the chart and play it.
             .contentShape(Rectangle())
             .onTapGesture {
                 guard item.kind == .song else { return }
-                if songVersions(service)[item.title]?.isEmpty == false {
-                    makingConti = false
-                    openStand(service, startSong: item.title)
-                } else if let id = item.videoId {
-                    play(item, in: service, videoId: id)
-                }
+                songInfo = SongInfoTarget(service: service, item: item)
             }
 
             Spacer(minLength: 0)
@@ -1875,15 +1845,6 @@ struct ServicePrepView: View {
                                   parts: parts, pending: team.pendingNames(for: service), link: teamSheetURL)
     }
 
-    /// The 헌금송 mark written; the sheet closes on success.
-    private func setOffering(_ edit: OfferingEdit, isOffering: Bool, prayer: String?) async -> String? {
-        guard let sheetId else { return "시트가 연결되어 있지 않습니다." }
-        let failure = await team.setOffering(edit.item, in: edit.service, isOffering: isOffering,
-                                             prayer: prayer, sheetId: sheetId)
-        if failure == nil { offeringEdit = nil }
-        return failure
-    }
-
     /// What each song's chart carries besides, by song as written: as the
     /// 헌금송, who prays and the call before the offering; and the team's
     /// 곡 메모. The first line heads the card.
@@ -2103,6 +2064,7 @@ struct ServicePrepView: View {
     private func publishAlert<Content: View>(_ content: Content) -> some View {
         content
         .sheet(isPresented: $showsLibrary) { SongLibraryView() }
+        .sheet(item: $songInfo) { target in songInfoSheet(target) }
         .alert(publishing.map { "콘티 v\(team.nextContiVersion(for: $0.service)) 올리기" } ?? "",
                isPresented: Binding(get: { publishing != nil }, set: { if !$0 { publishing = nil } }),
                presenting: publishing) { target in

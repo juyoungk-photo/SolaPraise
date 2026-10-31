@@ -573,75 +573,40 @@ final class TeamStore: ObservableObject {
     /// what the notes say (OfferingNote). Returns an error message, or nil.
     func setOffering(_ item: PlanItem, in service: TeamService, isOffering: Bool,
                      prayer: String?, sheetId: String) async -> String? {
-        beginWrite()
-        defer { endWrite() }
-        let notes = OfferingNote.notes(isOffering: isOffering, prayer: prayer, rest: item.offering.rest)
-        #if DEBUG
-        if isSample {
-            let day = Calendar.current.startOfDay(for: service.date)
-            if let index = plans[day]?.firstIndex(where: { $0.id == item.id }), let old = plans[day]?[index] {
-                plans[day]?[index] = PlanItem(order: old.order, kind: old.kind, title: old.title, minutes: old.minutes,
-                                              person: old.person, key: old.key, url: old.url, notes: notes, row: old.row,
-                                              orderLabel: isOffering ? old.orderLabel : nil)
-            }
-            return nil
-        }
-        #endif
-        // The 순서 read from a Plan tab is laid out by the team; only the
-        // Songs tab is known well enough to write into.
-        guard !hasPlanTab else { return "Plan 탭으로 순서를 쓰는 시트에서는 Plan 탭의 메모에 「헌금송 · 헌금기도: 이름」을 적어 주세요." }
-        guard let client else { return "시트에 연결되어 있지 않습니다." }
-        guard let row = item.row, row >= 2 else { return "줄 번호를 알 수 없습니다." }
-        do {
-            let rows = try await rawSongRows(sheetId: sheetId)
-            guard let header = rows.first,
-                  let notesColumn = TeamSheet.column(header, ["notes", "note", "비고", "메모"]) else {
-                return "Songs 탭에 Notes(비고) 열이 없어 적지 못했습니다."
-            }
-            guard await confirm(TeamSheet.songsTab, row: row, holds: [item.title], sheetId: sheetId, client: client) else {
-                return Self.sheetMovedMessage
-            }
-            func range(_ column: Int) -> String {
-                let cell = "\(TeamSheet.columnLetter(column))\(row)"
-                return "\(TeamSheet.songsTab)!\(cell):\(cell)"
-            }
-            var updates: [(range: String, rows: [[String]])] = [(range(notesColumn), [[notes ?? ""]])]
-            // Unmarked: an Order cell that said 헌금찬양 says its place again.
-            if !isOffering, item.orderLabel != nil,
-               let orderColumn = TeamSheet.column(header, ["order", "순서", "#"]) {
-                updates.append((range(orderColumn), [[String(item.order)]]))
-            }
-            try await client.batchWrite(sheetId: sheetId, updates: updates)
-            await load(sheetId: sheetId)
-            return nil
-        } catch SheetsClient.SheetsError.http(403, _) {
-            isReadOnly = true
-            return "이 시트에 편집 권한이 없어 적지 못했습니다."
-        } catch {
-            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        }
+        await editPlanSong(item, in: service, title: item.title, key: item.key,
+                           role: isOffering ? .offering(prayer: prayer) : .plain, sheetId: sheetId)
     }
 
-    /// A 순서 song's title and key, corrected — a title that came in as the
-    /// video's, or the wrong song's. Written at once, to the row it was
-    /// read from (Plan or Songs tab), after checking the row still holds
-    /// the old title. The title is also kept for the video, so the next
-    /// entry of the same video comes in under it.
+    /// A 순서 song's title, key and role (헌금송 / 헌신찬양), corrected from 곡
+    /// 정보 — a title that came in as the video's, or the wrong song's.
+    /// Written at once to the row it was read from, Plan or Songs tab,
+    /// after checking the row still holds the old title. The title is also
+    /// kept for the video, so the next entry of it comes in under it.
+    ///
+    /// The role is the mark in the Notes cell (SongRole); the rest of the
+    /// notes are kept. A song unmarked as 헌금찬양 in its Order cell gets its
+    /// place back there. `role` nil leaves the notes as they are.
     func editPlanSong(_ item: PlanItem, in service: TeamService, title: String, key: String?,
-                      sheetId: String) async -> String? {
+                      role: SongRole? = nil, sheetId: String) async -> String? {
         let title = title.trimmingCharacters(in: .whitespaces)
         let key = key?.trimmingCharacters(in: .whitespaces)
         guard !title.isEmpty else { return "제목이 비어 있습니다." }
         beginWrite()
         defer { endWrite() }
-        if let video = item.videoId { SongTitleChoices.set(title, for: video) }
+        let notes = role.map { $0.notes(from: item.notes) } ?? item.notes
+        // Was 헌금찬양 by its Order cell, and is no longer the offering song.
+        var unlabel = false
+        if item.orderLabel != nil, let role {
+            if case .offering = role {} else { unlabel = true }
+        }
+        if title != item.title, let video = item.videoId { SongTitleChoices.set(title, for: video) }
         #if DEBUG
         if isSample {
             let day = Calendar.current.startOfDay(for: service.date)
             if let index = plans[day]?.firstIndex(where: { $0.id == item.id }), let old = plans[day]?[index] {
                 plans[day]?[index] = PlanItem(order: old.order, kind: old.kind, title: title, minutes: old.minutes,
                                               person: old.person, key: key?.isEmpty == false ? key : nil, url: old.url,
-                                              notes: old.notes, row: old.row, orderLabel: old.orderLabel)
+                                              notes: notes, row: old.row, orderLabel: unlabel ? nil : old.orderLabel)
             }
             return nil
         }
@@ -657,6 +622,10 @@ final class TeamStore: ObservableObject {
                     : TeamSheet.column(header, ["title", "곡", "곡명", "찬양"]) else {
                 return "\(tab) 탭에서 제목 열을 찾지 못했습니다."
             }
+            let notesColumn = TeamSheet.column(header, ["notes", "note", "비고", "메모"])
+            if role != nil, notes != item.notes, notesColumn == nil {
+                return "\(tab) 탭에 Notes(비고) 열이 없어 헌금송·헌신찬양을 적지 못했습니다."
+            }
             guard await confirm(tab, row: row, holds: [item.title], sheetId: sheetId, client: client) else {
                 await load(sheetId: sheetId)
                 return Self.sheetMovedMessage
@@ -665,11 +634,17 @@ final class TeamStore: ObservableObject {
                 let cell = "\(TeamSheet.columnLetter(column))\(row)"
                 return "\(tab)!\(cell):\(cell)"
             }
-            var updates: [(range: String, rows: [[String]])] = [(range(titleColumn), [[title]])]
-            if key != item.key, let key,
-               let keyColumn = TeamSheet.column(header, ["key", "키", "원키"]) {
+            var updates: [(range: String, rows: [[String]])] = []
+            if title != item.title { updates.append((range(titleColumn), [[title]])) }
+            if key != item.key, let key, let keyColumn = TeamSheet.column(header, ["key", "키", "원키"]) {
                 updates.append((range(keyColumn), [[key]]))
             }
+            if notes != item.notes, let notesColumn { updates.append((range(notesColumn), [[notes ?? ""]])) }
+            // Unmarked: an Order cell that said 헌금찬양 says its place again.
+            if unlabel, let orderColumn = TeamSheet.column(header, hasPlanTab ? ["order", "#"] : ["order", "순서", "#"]) {
+                updates.append((range(orderColumn), [[String(item.order)]]))
+            }
+            guard !updates.isEmpty else { return nil }
             try await client.batchWrite(sheetId: sheetId, updates: updates)
             await load(sheetId: sheetId)
             return nil

@@ -60,6 +60,20 @@ struct CheckOfferingNote {
             expect(OfferingNote.parse(notes: written), read, "round trip of 「\(notes)」")
         }
 
+        // A song's role, changed in 곡 정보: one mark at a time, the rest kept.
+        expect(SongRole.of(notes: "헌신찬양"), .dedication, "헌신찬양 read")
+        expect(SongRole.of(notes: "1절만 · 헌금송 · 헌금기도: 홍길동 형제님"), .offering(prayer: "홍길동 형제님"), "헌금송 read")
+        expect(SongRole.of(notes: "1절만"), .plain, "plain read")
+        expect(SongRole.of(notes: nil, orderLabel: "헌금찬양"), .offering(prayer: nil), "헌금찬양 in the Order cell")
+        expect(SongRole.dedication.notes(from: "1절만 · 헌금송 · 헌금기도: 홍길동 형제님"), "헌신찬양 · 1절만",
+               "헌금 → 헌신: the offering mark and prayer go, the rest stays")
+        expect(SongRole.plain.notes(from: "헌신찬양 · 1절만"), "1절만", "헌신 → 보통")
+        expect(SongRole.plain.notes(from: "헌신찬양"), nil, "헌신 → 보통, nothing else: empty")
+        expect(SongRole.offering(prayer: "김철수").notes(from: "헌신 찬양 · 2절 반복"), "헌금송 · 헌금기도: 김철수 · 2절 반복",
+               "헌신 → 헌금, spaced mark")
+        expect(SongRole.dedication.notes(from: "헌신찬양"), "헌신찬양", "already 헌신: the mark once")
+        expect(SongRole.offering(prayer: nil).notes(from: nil), "헌금송", "보통 → 헌금, no one yet")
+
         if failures == 0 {
             print("all offering note checks passed")
         } else {

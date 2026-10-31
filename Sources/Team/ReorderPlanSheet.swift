@@ -14,8 +14,9 @@
 //  schedule around a feature used once a week, the order gets its own
 //  List here, where dragging is native and works the same on both devices.
 //
-//  A song line says whether it is the 헌금송 (헌신찬양) and who prays, and
-//  sets it — here, with the 순서, not in the song's 📎 menu of files.
+//  A song line says whether it is the 헌금송 (with who prays) or the
+//  헌신찬양; a tap on it opens 곡 정보, where that, its title and its key
+//  are set — here, with the 순서, not in the song's 📎 menu of files.
 //
 //  Nothing is written until 저장. Dragging is exploratory — you try the
 //  bridge before the second chorus, then put it back — and writing every
@@ -48,9 +49,7 @@ struct ReorderPlanSheet: View {
     @State private var adding = false
     /// The shortcuts: 순서 추가 opened as the 헌금 찬양 or the 헌신 찬양.
     @State private var addingSong: AddPlanItemSheet.Mode?
-    /// The song whose 헌금송 mark is being set.
-    @State private var offeringFor: Line?
-    /// The song whose title and key are being corrected.
+    /// The song open in 곡 정보: title, key, 헌금송 / 헌신찬양.
     @State private var editingSong: Line?
 
     var body: some View {
@@ -66,14 +65,16 @@ struct ReorderPlanSheet: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(line.item.kind == .song ? PlanSongTitle.split(line.item.title).title : line.item.title)
                                     .lineLimit(2)
-                                if let key = line.item.key {
-                                    Text(key).font(.caption).foregroundStyle(.secondary)
-                                }
-                                let offering = line.item.offering
-                                if line.item.kind == .song, offering.isOffering {
-                                    Text("헌금송" + (offering.prayer.map { " · 헌금기도 \($0)" } ?? ""))
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(Color.accentColor)
+                                let role: String? = line.item.kind != .song ? nil : {
+                                    switch SongRole.of(notes: line.item.notes, orderLabel: line.item.orderLabel) {
+                                    case .plain: return nil
+                                    case .offering(let prayer): return "🎁 " + (prayer ?? "헌금송")
+                                    case .dedication: return "헌신찬양"
+                                    }
+                                }()
+                                if line.item.key != nil || role != nil {
+                                    Text("\(Text(line.item.key ?? "").foregroundStyle(.secondary))\(Text(role.map { (line.item.key == nil ? "" : "   ") + $0 } ?? "").foregroundStyle(Color.accentColor))")
+                                        .font(.caption)
                                 }
                             }
                             // A song that came in under the wrong title: tap
@@ -82,17 +83,6 @@ struct ReorderPlanSheet: View {
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 if line.item.kind == .song, !team.isReadOnly { editingSong = line }
-                            }
-                            // 헌금송으로 지정, or who prays: written at once,
-                            // as a line added is.
-                            if line.item.kind == .song, !team.isReadOnly {
-                                Button { offeringFor = line } label: {
-                                    Image(systemName: line.item.offering.isOffering ? "gift.fill" : "gift")
-                                        .foregroundStyle(line.item.offering.isOffering ? Color.accentColor : .secondary)
-                                        .frame(width: 36, height: 32)
-                                }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel(line.item.offering.isOffering ? "헌금송 · 헌금기도자 바꾸기" : "헌금송으로 지정")
                             }
                         }
                     }
@@ -104,7 +94,7 @@ struct ReorderPlanSheet: View {
                     }
                 } footer: {
                     Text(removed.isEmpty
-                         ? "끌어서 순서를 바꾸고, 왼쪽으로 밀어 지우세요. 곡을 누르면 제목과 키를 고칩니다. 저장하기 전까지는 시트가 바뀌지 않습니다. 아래 「순서 추가」로 더한 줄은 바로 시트 맨 뒤에 들어갑니다."
+                         ? "끌어서 순서를 바꾸고, 왼쪽으로 밀어 지우세요. 곡을 누르면 제목·키·헌금/헌신 찬양을 고칩니다. 저장하기 전까지는 시트가 바뀌지 않습니다. 아래 「순서 추가」로 더한 줄은 바로 시트 맨 뒤에 들어갑니다."
                          : "\(removed.count)개를 지웁니다. 저장하기 전까지는 시트가 바뀌지 않습니다.")
                 }
 
@@ -158,41 +148,20 @@ struct ReorderPlanSheet: View {
             AddPlanItemSheet(service: service, mode: addingSong ?? .plain).environmentObject(team)
         }
         .sheet(item: $editingSong) { line in
-            PlanSongEditSheet(title: line.item.title, key: line.item.key ?? "",
-                              onSave: { title, key in await editSong(line, title: title, key: key) },
-                              onCancel: { editingSong = nil })
-        }
-        .sheet(item: $offeringFor) { line in
-            OfferingSheet(song: line.item.title, prayer: line.item.offering.prayer,
-                          isOffering: line.item.offering.isOffering,
-                          onSave: { prayer in await setOffering(line, isOffering: true, prayer: prayer) },
-                          onRemove: { await setOffering(line, isOffering: false, prayer: nil) },
-                          onCancel: { offeringFor = nil })
+            SongInfoSheet(item: line.item,
+                          churchPrayer: team.churchNote(for: service)?.offeringPrayer,
+                          canEdit: !team.isReadOnly,
+                          onSave: { title, key, role in await editSong(line, title: title, key: key, role: role) },
+                          onCancel: { editingSong = nil })
         }
     }
 
-    /// Written to the song's notes at once; the line here takes the new
-    /// notes without losing a drag not yet saved.
-    private func setOffering(_ line: Line, isOffering: Bool, prayer: String?) async -> String? {
-        guard let sheetId else { return "팀 시트가 연결되어 있지 않습니다." }
-        let failure = await team.setOffering(line.item, in: service, isOffering: isOffering,
-                                             prayer: prayer, sheetId: sheetId)
-        guard failure == nil else { return failure }
-        let fresh = team.plan(for: service)
-        if let at = lines.firstIndex(where: { $0.id == line.id }),
-           let item = fresh.first(where: { $0.row == line.item.row && $0.title == line.item.title }) {
-            lines[at] = Line(id: line.id, item: item)
-        }
-        offeringFor = nil
-        return nil
-    }
-
-    /// Written at once, like the 헌금송 mark; the line here takes the new
-    /// title without losing a drag not yet saved.
-    private func editSong(_ line: Line, title: String, key: String) async -> String? {
+    /// Written at once, as a line added is; the line here takes the new
+    /// title and mark without losing a drag not yet saved.
+    private func editSong(_ line: Line, title: String, key: String, role: SongRole) async -> String? {
         guard let sheetId else { return "팀 시트가 연결되어 있지 않습니다." }
         let failure = await team.editPlanSong(line.item, in: service, title: title,
-                                              key: key.isEmpty ? nil : key, sheetId: sheetId)
+                                              key: key.isEmpty ? nil : key, role: role, sheetId: sheetId)
         guard failure == nil else { return failure }
         let fresh = team.plan(for: service)
         if let at = lines.firstIndex(where: { $0.id == line.id }),
@@ -243,71 +212,5 @@ struct ReorderPlanSheet: View {
             isSaving = false
             if let failure { errorMessage = failure } else { dismiss() }
         }
-    }
-}
-
-/// A 순서 song's title and key — the title as the sheet has it, with the
-/// readings of it the app can offer (a video's long title split into its
-/// parts) a tap away.
-struct PlanSongEditSheet: View {
-    let title: String
-    let key: String
-    let onSave: (_ title: String, _ key: String) async -> String?
-    let onCancel: () -> Void
-
-    @State private var newTitle = ""
-    @State private var newKey = ""
-    @State private var working = false
-    @State private var failure: String?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("곡 제목", text: $newTitle, axis: .vertical)
-                } header: {
-                    Text("제목")
-                } footer: {
-                    Text("팀 시트의 이 줄에 바로 적힙니다. 같은 영상이 다음에 들어올 때도 이 제목으로 들어갑니다.")
-                }
-                let others = PlanSongTitle.candidates(title).filter { $0 != newTitle }
-                if !others.isEmpty {
-                    Section("다른 읽기") {
-                        ForEach(others, id: \.self) { candidate in
-                            Button(candidate) { newTitle = candidate }
-                        }
-                    }
-                }
-                Section("키") {
-                    TextField("예: G", text: $newKey)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                }
-                if let failure {
-                    Section { Text(failure).font(.footnote).foregroundStyle(.orange) }
-                }
-            }
-            .disabled(working)
-            .navigationTitle("곡 고치기")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("취소", action: onCancel) }
-                ToolbarItem(placement: .confirmationAction) {
-                    if working { ProgressView() } else {
-                        Button("저장") {
-                            working = true
-                            Task {
-                                failure = await onSave(newTitle, newKey)
-                                working = false
-                            }
-                        }
-                        .disabled(newTitle.trimmingCharacters(in: .whitespaces).isEmpty
-                                  || (newTitle == title && newKey == key))
-                    }
-                }
-            }
-            .onAppear { newTitle = title; newKey = key }
-        }
-        .presentationDetents([.medium, .large])
     }
 }

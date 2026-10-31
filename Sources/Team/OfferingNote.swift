@@ -96,3 +96,47 @@ enum DedicationNote {
         }
     }
 }
+
+/// What a song of the 순서 is for — chosen in 곡 정보, written as the mark
+/// in its Notes cell.
+enum SongRole: Equatable {
+    case plain
+    case offering(prayer: String?)
+    case dedication
+
+    /// The role a song's notes (and Order cell) say it has.
+    static func of(notes: String?, orderLabel: String? = nil) -> SongRole {
+        let parsed = OfferingNote.parse(notes: notes, orderLabel: orderLabel)
+        if parsed.isOffering { return .offering(prayer: parsed.prayer) }
+        if DedicationNote.isDedication(notes: notes, orderLabel: orderLabel) { return .dedication }
+        return .plain
+    }
+
+    /// The Notes cell with this role's mark and the rest of what the notes
+    /// said — any earlier 헌금송 or 헌신찬양 mark taken out first, so a song
+    /// moved from one to the other does not carry both.
+    func notes(from current: String?) -> String? {
+        let rest = DedicationNote.without(OfferingNote.parse(notes: current).rest)
+        switch self {
+        case .plain:
+            return rest
+        case .offering(let prayer):
+            return OfferingNote.notes(isOffering: true, prayer: prayer, rest: rest)
+        case .dedication:
+            return [DedicationNote.marker, rest].compactMap { $0 }.joined(separator: " · ")
+        }
+    }
+}
+
+extension DedicationNote {
+    /// Notes less the 헌신찬양 mark; nil when that was all they held.
+    static func without(_ notes: String?) -> String? {
+        guard let notes else { return nil }
+        let rest = notes.replacingOccurrences(of: #"헌신\s*찬양"#, with: "·", options: .regularExpression)
+            .components(separatedBy: CharacterSet(charactersIn: "·\n"))
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " ,/|")) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        return rest.isEmpty ? nil : rest
+    }
+}
