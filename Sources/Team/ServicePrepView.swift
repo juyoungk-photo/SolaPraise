@@ -1121,37 +1121,8 @@ struct ServicePrepView: View {
 
             }
 
-            let songs = items.filter { $0.kind == .song && $0.videoId != nil }
-            // Under the songs' own ▶, in the same column: the whole set in
-            // order. It used to be a full-width row further down, between
-            // buttons that edit the 순서 — the one thing here that only
-            // listens.
-            if songs.count > 1 {
-                HStack(spacing: 6) {
-                    Spacer(minLength: 0)
-                    Button {
-                        host.play(
-                            queue: songs.compactMap { item in
-                                item.videoId.map { PlayableVideo(id: $0, title: item.title) }
-                            },
-                            startIndex: 0,
-                            purpose: .worship,
-                            curated: true
-                        )
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text("찬양 이어 듣기").font(.footnote.weight(.semibold))
-                            // Centred in the same width as each song's ▶,
-                            // so it stands in that column, a size larger.
-                            Image(systemName: "play.circle").font(.title2)
-                                .frame(width: Self.playColumn)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.tint)
-                    .accessibilityLabel("찬양만 이어 듣기")
-                }
-            }
+            // No 「찬양 이어 듣기」: a song's own ▶ already plays the whole set
+            // from that song on, as a playlist (play(_:in:videoId:)).
 
             servicePDFRow(service)
 
@@ -1538,7 +1509,7 @@ struct ServicePrepView: View {
         let contis = team.contis(for: service)
         let stand = standItems(service)
 
-        // Two choices, on the right under 찬양 이어 듣기 and drawn like
+        // Two choices, on the right under the songs and drawn like
         // each song's 악보: the service's 콘티 — every version, the folder,
         // the ways to add or make one — and the whole set on the stand.
         if team.plan(for: service).contains(where: { $0.kind == .song }) {
