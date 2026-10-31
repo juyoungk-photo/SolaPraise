@@ -73,6 +73,8 @@
 	<string>재생 중인 찬양을 들어 키와 코드를 찾고, 연결한 오디오 장치로 연주를 녹음합니다.</string>
 	<key>TeamSheetId</key>
 	<string>$(TEAM_SHEET_ID)</string>
+	<key>SongLibrarySheetId</key>
+	<string>$(SONG_LIBRARY_SHEET_ID)</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

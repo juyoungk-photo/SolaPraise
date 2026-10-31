@@ -224,6 +224,7 @@ struct ServicePrepView: View {
     @State private var tidyNote: String?
     @State private var repairing = false
     @State private var reordering: TeamService?
+    @State private var showsLibrary = false
 
     /// iPad has room for the chips beside the service; a phone does not, and
     /// on a phone they stay on a second line.
@@ -1072,6 +1073,13 @@ struct ServicePrepView: View {
                 }
                 .buttonStyle(.borderless)
             }
+            // Choosing the next song: the 찬양 곡 목록 by 원키.
+            Button {
+                showsLibrary = true
+            } label: {
+                Label("키별 찬양 곡 목록", systemImage: "music.note.list")
+            }
+            .buttonStyle(.borderless)
             // For the team's chat: who is on what, what is still open, who
             // has not answered, and the sheet for anyone without the app.
             Button {
@@ -2026,7 +2034,9 @@ struct ServicePrepView: View {
 
     /// 「콘티 vN 올리기」, asked before it is done.
     private func publishAlert<Content: View>(_ content: Content) -> some View {
-        content.alert(publishing.map { "콘티 v\(team.nextContiVersion(for: $0.service)) 올리기" } ?? "",
+        content
+        .sheet(isPresented: $showsLibrary) { SongLibraryView() }
+        .alert(publishing.map { "콘티 v\(team.nextContiVersion(for: $0.service)) 올리기" } ?? "",
                isPresented: Binding(get: { publishing != nil }, set: { if !$0 { publishing = nil } }),
                presenting: publishing) { target in
             Button(target.thenPDF ? "올리고 PDF 만들기" : "올리기") {

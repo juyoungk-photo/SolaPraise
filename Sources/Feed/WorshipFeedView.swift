@@ -56,6 +56,7 @@ struct WorshipFeedView: View {
     /// A saved topic's query, narrowing the feed to titles that have it.
     @State private var topicFilter: String?
     @State private var showAddPlaylist = false
+    @State private var showLibrary = false
 
     @Query(sort: [SortDescriptor(\CachedPlaylist.title)])
     private var allPlaylists: [CachedPlaylist]
@@ -109,6 +110,9 @@ struct WorshipFeedView: View {
                 .sheet(isPresented: $showSettings) { SettingsView() }
                 .sheet(isPresented: $showAddTopic) { AddTopicSheet() }
                 .sheet(isPresented: $showAddPlaylist) { AddPlaylistSheet(purpose: .worship) }
+                .sheet(isPresented: $showLibrary) {
+                    SongLibraryView(onSearch: { searchText = $0 })
+                }
                 .sheet(item: $addTarget) { AddToPlaylistSheet(video: $0) }
                 .refreshable { await refresh() }
                 .task { await refreshIfNeeded() }
@@ -121,6 +125,12 @@ struct WorshipFeedView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
+            // 찬양 곡 목록 by 원키 — "what else is in G?"
+            Button { showLibrary = true } label: {
+                Image(systemName: "music.note.list")
+            }
+            .accessibilityLabel("찬양 곡 목록")
+
             Button { showAddPlaylist = true } label: {
                 Image(systemName: "text.badge.plus")
             }

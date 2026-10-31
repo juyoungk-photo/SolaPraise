@@ -73,6 +73,16 @@ enum AppSecrets {
         return trimmed
     }
 
+    /// The team's 찬양 곡 목록, shipped with the build like the team sheet,
+    /// so every member's app finds it without pasting a link.
+    static var songLibrarySheetId: String? {
+        guard let raw = Bundle.main.object(forInfoDictionaryKey: "SongLibrarySheetId") as? String
+        else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("$(") else { return nil }
+        return trimmed
+    }
+
     /// The church's short name, for labels — 「… 예배 정보 Sheet」. From the
     /// gitignored config: the repository is public and names no church.
     static var churchName: String? {

@@ -13,7 +13,7 @@ import SwiftUI
 
 struct AddToServiceMenu<Label: View>: View {
     let title: String
-    let videoId: String
+    let videoId: String?
     /// A key the app already knows — from a chart, or published by the team.
     var key: String?
     /// The video's channel: it tells the team from the song in the title.

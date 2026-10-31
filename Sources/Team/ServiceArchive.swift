@@ -141,15 +141,18 @@ final class ServiceArchive: ObservableObject {
         }
     }
 
-    private func findOrCreate(using client: YouTubeAPIClient) async throws -> String {
-        let mine = try await client.myPlaylists()
-        let target = Self.playlistTitle.trimmingCharacters(in: .whitespaces)
-        if let found = mine.first(where: {
+    /// The list in this account, if it is there — for reading what was
+    /// sung (찬양 곡 목록 가져오기) without making it.
+    static func find(using client: YouTubeAPIClient) async throws -> String? {
+        let target = playlistTitle.trimmingCharacters(in: .whitespaces)
+        return try await client.myPlaylists().first(where: {
             $0.title.trimmingCharacters(in: .whitespaces)
                 .caseInsensitiveCompare(target) == .orderedSame
-        }) {
-            return found.id
-        }
+        })?.id
+    }
+
+    private func findOrCreate(using client: YouTubeAPIClient) async throws -> String {
+        if let found = try await Self.find(using: client) { return found }
         // Unlisted, not private: the team shares one link to it. Private
         // would mean the list exists and nobody but its creator can open it.
         let created = try await client.createPlaylist(
