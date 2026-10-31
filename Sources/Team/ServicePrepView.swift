@@ -1297,6 +1297,36 @@ struct ServicePrepView: View {
         return ScoreRecognition.keyRoot(planned) == chartRoot ? nil : chartKey
     }
 
+    /// A link in the song's title text that opens 헌금기도자 editing.
+    static let offeringScheme = "solapraise-offering"
+
+    /// 「🎁 홍길동 형제님」 (the 헌금송 and who prays) or 「헌신찬양」, to follow
+    /// the title and key.
+    private func songRole(_ item: PlanItem) -> Text {
+        guard item.kind == .song else { return Text("") }
+        let offering = item.offering
+        var out = Text("")
+        if offering.isOffering {
+            // The gift is the 헌금송; beside it, who prays.
+            var words = AttributedString(offering.prayer ?? "헌금송")
+            if !team.isReadOnly { words.link = URL(string: "\(Self.offeringScheme):edit") }
+            out = Text("\(out)   \(Image(systemName: "gift")) \(Text(words))")
+        }
+        if DedicationNote.isDedication(notes: item.notes, orderLabel: item.orderLabel) {
+            out = Text("\(out)   헌신찬양")
+        }
+        return out.font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+    }
+
+    /// The notes less the 헌금송 and 헌신찬양 marks, or nil when that is all
+    /// they held.
+    static func notesWithoutMarks(_ item: PlanItem) -> String? {
+        guard var rest = item.offering.rest else { return nil }
+        rest = rest.replacingOccurrences(of: #"헌신\s*찬양"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "·,/|-")))
+        return rest.isEmpty ? nil : rest
+    }
+
     /// Who leads the song, then which recording: one quiet line.
     private func songDetails(person: String?, details: [String]) -> Text? {
         let rest = details.joined(separator: " · ")
@@ -1359,8 +1389,17 @@ struct ServicePrepView: View {
                     let key = item.key.map {
                         Text("  \($0)").font(.subheadline.weight(.bold)).foregroundStyle(Color.accentColor)
                     } ?? Text("")
-                    Text("\(Text(parts.title).font(.subheadline.weight(.medium)))\(key)")
+                    // What the song is for — 헌금송 and who prays, 헌신찬양 —
+                    // right after the key, in the same text: a line of its
+                    // own pushed every 순서 down for two words. Who prays is
+                    // a link in the text; a tap changes it.
+                    Text("\(Text(parts.title).font(.subheadline.weight(.medium)))\(key)\(songRole(item))")
                         .fixedSize(horizontal: false, vertical: true)
+                        .environment(\.openURL, OpenURLAction { url in
+                            guard url.scheme == Self.offeringScheme else { return .systemAction }
+                            if !team.isReadOnly { offeringEdit = OfferingEdit(service: service, item: item) }
+                            return .handled
+                        })
                     if let details = songDetails(person: item.person,
                                                  details: (parts.hymn.map { ["찬송가 \($0)장"] } ?? []) + parts.meta) {
                         details.font(.caption2).lineLimit(1)
@@ -1382,26 +1421,9 @@ struct ServicePrepView: View {
                         }
                     }
                 }
-                // The offering song says so, and who prays; its notes show
-                // without the mark they carry.
-                let offering = item.offering
-                if item.kind == .song, offering.isOffering {
-                    // Not a Label: in a list row it takes the row's icon
-                    // column and spreads apart. A tap changes who prays.
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Image(systemName: "gift")
-                        Text("헌금송" + (offering.prayer.map { " · 헌금기도 \($0)" } ?? " · 헌금기도자 정하기"))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        guard !team.isReadOnly else { return }
-                        offeringEdit = OfferingEdit(service: service, item: item)
-                    }
-                }
-                if let notes = item.kind == .song ? offering.rest : item.notes {
+                // A song's notes show without the marks they carry — those
+                // are beside the title (songRole).
+                if let notes = item.kind == .song ? Self.notesWithoutMarks(item) : item.notes {
                     Text(notes).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 }
                 // The team's memo for the song, from any Sunday it was sung.
