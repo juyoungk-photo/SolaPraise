@@ -305,6 +305,33 @@ struct WatchScreen: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+        // A tap on the wrong song: back to the one before, where it was.
+        // Hung under ⏮ ⏭, over the page rather than in it: as a row under
+        // the title it pushed everything down when it came and pulled it
+        // back when it went, in the busiest part of the screen.
+        .overlay(alignment: .bottomTrailing) {
+            if let back = host.returnTo {
+                Button { host.goBack() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.uturn.backward")
+                        Text("이전 곡 · \(ISO8601Duration.format(Int(back.at)))")
+                            .monospacedDigit()
+                    }
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Capsule().fill(.regularMaterial))
+                    .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.4)))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityLabel("이전 곡으로: \(PlanSongTitle.split(back.video.title).title)")
+                .padding(.trailing, 12)
+                // Just below the row, not over ⏮ ⏭.
+                .offset(y: 34)
+                .transition(.opacity)
+            }
+        }
+        .zIndex(1)
     }
 
     static let stageAnimation = Animation.spring(response: 0.34, dampingFraction: 0.86)
@@ -463,27 +490,6 @@ struct WatchScreen: View {
                     }
                     .foregroundStyle(.secondary)
                 }
-            }
-
-            // A tap on the wrong song: back to the one before, where it was.
-            if let back = host.returnTo {
-                Button { host.goBack() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.uturn.backward.circle.fill")
-                        Text("이전 곡으로")
-                            .fontWeight(.semibold)
-                        Text("\(PlanSongTitle.split(back.video.title).title) · \(ISO8601Duration.format(Int(back.at)))")
-                            .lineLimit(1)
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.subheadline)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(Capsule().fill(Color.accentColor.opacity(0.15)))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
-                .padding(.horizontal, 16)
-                .transition(.opacity)
             }
 
             actionRow
