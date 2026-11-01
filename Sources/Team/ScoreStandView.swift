@@ -328,6 +328,9 @@ struct ScoreStandView: View {
             if let lead { if following { follow(lead) } } else { following = true }
         }
         .onChange(of: index) { _, now in
+            #if DEBUG
+            HitchLog.mark("index → \(now)")
+            #endif
             // Turned by hand while someone leads: this member is looking
             // ahead or back, and is left there until they follow again.
             if followTurned { followTurned = false } else if model.lead != nil { following = false }
@@ -799,6 +802,10 @@ struct ScoreStandView: View {
         // Same rule as the chord stand: a set runs forty minutes and
         // nobody touches the screen. It must not sleep mid-song.
         .onAppear {
+            #if DEBUG
+            HitchLog.begin()
+            HitchLog.mark("stand appears")
+            #endif
             UIApplication.shared.isIdleTimerDisabled = true
             model.team = team
             model.nearbyName = team.lastActingEmail.flatMap { team.rosterName(for: $0) } ?? UIDevice.current.name
@@ -1543,7 +1550,10 @@ struct ScoreStandView: View {
                 // two songs.
                 try? await Task.sleep(for: .milliseconds(600))
                 guard !Task.isCancelled, items.indices.contains(index + 1) else { return }
-                await model.load(items[index + 1])
+                #if DEBUG
+                HitchLog.mark("read ahead \(items[index + 1].song)")
+                #endif
+                await model.prefetch(items[index + 1])
                 if showsChartFor(items[index + 1]) { await model.loadChart(items[index + 1]) }
             }
         }
@@ -2400,6 +2410,10 @@ final class ScoreStandModel: ObservableObject {
     private static var cache: [String: State] = [:]
 
     func load(_ item: ScoreStandItem) async {
+        #if DEBUG
+        HitchLog.mark("load \(item.song) cached=\(states[item.id] != nil || Self.cache[item.id] != nil)")
+        defer { HitchLog.mark("load end \(item.song)") }
+        #endif
         let known = knownItems[item.id] != nil
         knownItems[item.id] = item
         onScreen = item
@@ -2412,11 +2426,39 @@ final class ScoreStandModel: ObservableObject {
         defer { readIfInRoom() }
         if states[item.id] != nil { return }
         if let cached = Self.cache[item.id] {
+            // Made ready ahead (prefetch), or opened before in this stand.
+            if removed[item.id] == nil { removed[item.id] = ScoreRemovedStore.load(item.id) }
             states[item.id] = cached
+            if cached.isRead { recordKey(item) }
             return
         }
         states[item.id] = State()
+        removed[item.id] = ScoreRemovedStore.load(item.id)
 
+        switch await prepared(item) {
+        case .failed(let message):
+            states[item.id]?.failure = message
+        case .ready(let state, let data, let markCorrections):
+            states[item.id] = state
+            Self.cache[item.id] = state
+            if state.isRead { recordKey(item) }
+            // After 다시 읽기, read again now: that is what was asked.
+            if rereading.contains(item.id) { await ensureRead(item) }
+            // Corrections kept before they were marked: found by reading the
+            // page again, in the background — the page is already showing.
+            if markCorrections { Task { await self.markCorrections(item, data: data) } }
+        }
+    }
+
+    private enum Prepared {
+        case ready(State, data: Data, markCorrections: Bool)
+        case failed(String)
+    }
+
+    /// A chart made ready to show — its file, its pages, its kept reading
+    /// and key — without changing the stand: `load` shows it, `prefetch`
+    /// keeps it for the swipe to it.
+    private func prepared(_ item: ScoreStandItem) async -> Prepared {
         // OPENED BEFORE, OPENS AT ONCE. The file is kept on this device
         // after the first download, and the chords after the first
         // reading — so a chart seen once opens with neither the download
@@ -2430,23 +2472,23 @@ final class ScoreStandModel: ObservableObject {
                 let (bytes, _) = try await URLSession.shared.data(from: item.attachment.url.directDownload)
                 data = bytes
             } catch {
-                states[item.id]?.failure = "악보를 내려받지 못했습니다. 연결을 확인하세요."
-                return
+                return .failed("악보를 내려받지 못했습니다. 연결을 확인하세요.")
             }
         }
         // A reading by an older recogniser is dropped unless someone fixed
         // it by hand — then their corrections win over any new reading.
         var saved = ScoreEditStore.load(item.id)
-        removed[item.id] = ScoreRemovedStore.load(item.id)
         if let old = saved, !old.edited, old.version != ScoreRecognition.version { saved = nil }
         // The pages only: what is shown at once. Chords come from a kept
         // reading, or are read when a key change, 코드표 or 편집 asks.
+        #if DEBUG
+        HitchLog.mark("pages \(item.song) from \(data.count / 1024) KB")
+        #endif
         guard var read = await ScoreTransposer.read(data: data, recognise: false, only: item.pages),
               !read.pages.isEmpty else {
             // Drive answers a file that is not shared by link with a
             // sign-in page, which is neither a PDF nor an image.
-            states[item.id]?.failure = "이 파일은 악보로 열 수 없습니다. PDF나 이미지인지, 링크 공유가 켜져 있는지 확인하세요."
-            return
+            return .failed("이 파일은 악보로 열 수 없습니다. PDF나 이미지인지, 링크 공유가 켜져 있는지 확인하세요.")
         }
 
         // Only a real chart is kept: a sign-in page Drive sent in its place
@@ -2466,16 +2508,53 @@ final class ScoreStandModel: ObservableObject {
         state.source = read.source
         applyKeys(&state, item)
         state.isReady = true
-        states[item.id] = state
-        Self.cache[item.id] = state
-        if state.isRead { recordKey(item) }
-        // After 다시 읽기, read again now: that is what was asked.
-        if rereading.contains(item.id) { await ensureRead(item) }
-        // Corrections kept before they were marked: found by reading the
-        // page again, in the background — the page is already showing.
-        if let saved, saved.edited, saved.marksCorrections != true, state.isRead {
-            Task { await markCorrections(item, data: data) }
+        return .ready(state, data: data,
+                      markCorrections: saved.map { $0.edited && $0.marksCorrections != true && state.isRead } ?? false)
+    }
+
+    /// The next song made ready while this one is on the stand — its
+    /// file, its pages and, on the dark stand, its dark pages — so the
+    /// swipe to it finds it whole.
+    ///
+    /// WHY NOT `load`: that made the next song the one on screen — told
+    /// the room so, asked it for that chart's chords — and changed the
+    /// stand four times while it worked, each a redraw of all of it: a
+    /// swipe made just after a chart opened stuttered through them, and
+    /// through the next song's dark page made only once it came into view.
+    /// Here the work is done aside and the stand changes once, at the end.
+    func prefetch(_ item: ScoreStandItem) async {
+        guard !item.isBlank else { return }
+        #if DEBUG
+        HitchLog.mark("prefetch \(item.song)")
+        defer { HitchLog.mark("prefetch end \(item.song)") }
+        #endif
+        var state = states[item.id] ?? Self.cache[item.id]
+        if state == nil, case .ready(let made, _, _) = await prepared(item) {
+            Self.cache[item.id] = made
+            state = made
         }
+        guard let state, state.isReady else { return }
+        if UserDefaults.standard.bool(forKey: DarkPages.key) {
+            let watermark = UserDefaults.standard.bool(forKey: DarkPages.watermarkKey)
+            // And the words' layer the page draws over it — 가사 외 흐리게,
+            // a word colour — which otherwise came half a second after the
+            // swipe, another large layer in the middle of it.
+            let shading = UserDefaults.standard.object(forKey: DarkPages.staffOnKey) as? Bool ?? true
+            let tinted = (UserDefaults.standard.string(forKey: DarkPages.lyricTintKey) ?? DarkTint.white.rawValue) != DarkTint.white.rawValue
+            for page in state.pages {
+                _ = await DarkPageRenderer.shared.render(page.image, watermark: watermark)
+                if shading || tinted { _ = await DarkPageRenderer.shared.detail(for: page.image) }
+            }
+        }
+        // Known, so stands elsewhere are listened to for it (followRemote)
+        // — not made the one on screen.
+        if knownItems[item.id] == nil {
+            knownItems[item.id] = item
+            followRemote()
+        }
+        if states[item.id] == nil { states[item.id] = state }
+        if lyricFixes[item.id] == nil { lyricFixes[item.id] = ScoreLyricFixStore.load(item.id) }
+        if removed[item.id] == nil { removed[item.id] = ScoreRemovedStore.load(item.id) }
     }
 
     /// Marks the chords corrected by hand in edits kept before corrections

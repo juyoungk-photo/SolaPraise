@@ -120,6 +120,10 @@ enum ScoreTransposer {
                     image.draw(in: CGRect(origin: .zero, size: size))
                 }
             }
+            // Decoded here, off the main thread: a JPEG is otherwise
+            // decoded where it is first drawn, and a 2000 × 3000 page held
+            // the stand's first frame for a fifth of a second.
+            image = image.preparingForDisplay() ?? image
             let width: CGFloat = 595
             let size = CGSize(width: width,
                               height: width * image.size.height / max(image.size.width, 1))
