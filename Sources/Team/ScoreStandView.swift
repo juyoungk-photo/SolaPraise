@@ -189,9 +189,15 @@ struct ScoreStandView: View {
     /// 코드표 is taken down for now (user, 2026-10-29: not yet good enough
     /// to use) — the 악보·코드표 switch and the ChordPro export are hidden,
     /// and a 코드표 chosen before opens as 악보. The code stays; this one
-    /// switch brings it back. Both devices alike.
+    /// switch brings it back. Both devices alike. A debug build shows it
+    /// with -uiTestChart, to try the rework before the switch goes up.
+    #if DEBUG
+    static var chartEnabled: Bool { DebugHarness.showChart }
+    private var showsChart: Bool { Self.chartEnabled }
+    #else
     static let chartEnabled = false
     private var showsChart: Bool { Self.chartEnabled && chartChosen }
+    #endif
     /// 어둡게 보기 with 가사 외 흐리게: the page's printed chords go grey
     /// with the rest, so the chords are read and drawn clean over them.
     @AppStorage(DarkPages.key) private var darkPages = false

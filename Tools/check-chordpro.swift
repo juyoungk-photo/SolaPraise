@@ -65,6 +65,47 @@ struct CheckChordPro {
         let one = ChordProSheet.song(systems: [inside], chord: { names[$0] })
         expect(ChordProSheet.text(one), "[G]사[C]랑해\n", "inside a word, one verse, no labels")
 
+        // A word a staff broke in two reads whole, and a line starts after
+        // the ending that closes a phrase — not where the staff ended.
+        let a = UUID(), b = UUID()
+        let names2 = [a: "A", b: "E"]
+        let first = ScoreChart.System(bars: [bar(cell(a, "주"), cell(nil, "님"), cell(nil, "께"), cell(nil, "드"),
+                                                 cell(nil, "리"), cell(nil, "네"), cell(nil, "사"))], verses: 1)
+        let second = ScoreChart.System(bars: [bar(cell(b, "랑"), cell(nil, "하"), cell(nil, "며"))], verses: 1)
+        let narrow = ChordProSheet.song(systems: [first, second], chord: { names2[$0] }, width: 120)
+        let narrowLines = narrow.sections.flatMap(\.lines).map(ChordProSheet.text)
+        expect(narrowLines, ["[A]주님께 드리네", "사[E]랑하며"], "phrases, not staves: 사|랑 joined, a line after 드리네")
+
+        // A chord over a note held inside a word stays in the word.
+        let held = ScoreChart.System(bars: [bar(cell(a, "말"), cell(b, ""), cell(nil, "씀"))], verses: 1)
+        expect(ChordProSheet.text(ChordProSheet.song(systems: [held], chord: { names2[$0] })), "[A]말[E]씀\n",
+               "a held note's chord inside the word")
+
+        // Two verses, then a part of three printed on the same staff: the
+        // parts go by the bars, each written out per verse.
+        let mixed = ScoreChart.System(bars: [
+            bar(cell(a, "가", "나", ""), cell(nil, "다", "라", "")),
+            bar(cell(b, "마", "바", "사"), cell(nil, "아", "자", "차"))
+        ], verses: 3)
+        let parts = ChordProSheet.song(systems: [mixed], chord: { names2[$0] })
+        expect(parts.sections.map(\.label), ["1절", "2절", "후렴 1", "후렴 2", "후렴 3"], "parts by the bars")
+        expect(parts.sections.map { $0.lines.map(ChordProSheet.text) },
+               [["[A]가다"], ["[A]나라"], ["[E]마아"], ["[E]바자"], ["[E]사차"]], "each part's verses in order")
+
+        // A chord goes to the syllable under its note: half a syllable in
+        // from its left edge, not the syllable its edge is nearest.
+        func word(_ text: String, _ x: CGFloat) -> ScoreChart.Word {
+            ScoreChart.Word(text: text, box: CGRect(x: x, y: 0.5, width: 0.02, height: 0.02))
+        }
+        let chordId = UUID()
+        let placed = ScoreChart.cells(chords: [ScoreChart.ChordMark(id: chordId, box: CGRect(x: 0.118, y: 0.4, width: 0.06, height: 0.02))],
+                                      words: [[word("가", 0.10), word("나", 0.125), word("다", 0.15)]], typical: 0.02)
+        expect(placed.first { $0.chord == chordId }?.syllables, ["나"], "a long chord over the syllable under its start")
+        // Over a held note — no syllable near — a column of its own, in its place.
+        let alone = ScoreChart.cells(chords: [ScoreChart.ChordMark(id: chordId, box: CGRect(x: 0.2, y: 0.4, width: 0.02, height: 0.02))],
+                                     words: [[word("가", 0.10), word("나", 0.125), word("다", 0.3)]], typical: 0.02)
+        expect(alone.map { $0.chord == chordId ? "*" : $0.syllables[0] }, ["가", "나", "*", "다"], "a chord over a held note")
+
         if failures == 0 {
             print("all chordpro checks passed")
         } else {

@@ -38,7 +38,9 @@ enum ScoreChart {
     /// One chord as the chart needs it: which, and where on the page.
     /// Raised whenever the reading changes what it returns, so a 코드표
     /// kept on the device from an older reading is read again.
-    static let version = 2
+    /// 3: lyrics read stacked in one pass, syllables boxed by their ink,
+    /// chords placed by where their note is, cells keep their place.
+    static let version = 3
 
     struct ChordMark {
         let id: UUID
@@ -64,6 +66,9 @@ enum ScoreChart {
         var syllables: [String]
         /// Per verse: the syllable is held — printed with a dash after it.
         var held: [Bool] = []
+        /// Where across the page it stands, normalised: a long way to the
+        /// next is a long note or a rest, where a phrase ends.
+        var at: CGFloat? = nil
 
         func isHeld(_ verse: Int) -> Bool { held.indices.contains(verse) && held[verse] }
     }
@@ -91,6 +96,9 @@ enum ScoreChart {
         guard !staves.isEmpty else { return [] }
         let words = lyricWords(in: image, staves: staves.map(\.staff), chords: chords.map(\.box))
         let height = CGFloat(image.height), width = CGFloat(image.width)
+        // A syllable's width on this page, for placing chords over them.
+        let widths = words.filter { isKorean($0.text) }.map(\.box.width).sorted()
+        let typical: CGFloat? = widths.isEmpty ? nil : widths[widths.count / 2]
 
         return staves.enumerated().map { index, staff in
             let gap = staff.staff.height / 4
@@ -144,7 +152,7 @@ enum ScoreChart {
                 bars.append(Bar(segments: segments(chords: inBar, words: barWords),
                                 repeatStart: startRepeat.contains(b),
                                 repeatEnd: endRepeat.contains(b),
-                                cells: cells(chords: inBar, words: barWords)))
+                                cells: cells(chords: inBar, words: barWords, typical: typical)))
             }
             // The stretch before the first barline that holds only the clef,
             // key and time — no chord, no word, shorter than a bar — is not
@@ -159,7 +167,7 @@ enum ScoreChart {
             }
             if bars.isEmpty {
                 bars = [Bar(segments: segments(chords: mine, words: lines),
-                            cells: cells(chords: mine, words: lines))]
+                            cells: cells(chords: mine, words: lines, typical: typical))]
             }
             return System(bars: bars, verses: lines.count)
         }
@@ -188,12 +196,20 @@ enum ScoreChart {
     /// were printed, and each chord on the syllable it starts over. A chord
     /// with no syllable near it — an intro, a held note — is a column of
     /// its own.
-    static func cells(chords: [ChordMark], words: [[Word]]) -> [Cell] {
+    /// `typical`: a syllable's width on this page; from these words when
+    /// not given.
+    static func cells(chords: [ChordMark], words: [[Word]], typical given: CGFloat? = nil) -> [Cell] {
         let verses = words.count
+        // Where each column stands is where most of its verses put it: one
+        // verse's syllable boxed wide by the reader must not drag the
+        // column, nor let the next syllable of another verse into it.
         struct Column {
-            var minX: CGFloat; var maxX: CGFloat; var syllables: [String]; var chord: UUID?
+            var mids: [CGFloat]; var syllables: [String]; var chord: UUID?
             var held: [Bool] = []
+            var mid: CGFloat { mids.sorted()[mids.count / 2] }
         }
+        let widths = words.flatMap { $0 }.map(\.box.width).sorted()
+        let typical = given ?? (widths.isEmpty ? 0.02 : widths[widths.count / 2])
         var columns: [Column] = []
         for (verse, line) in words.enumerated() {
             var lastColumn: Int?
@@ -211,42 +227,51 @@ enum ScoreChart {
                 }
                 let mid = word.box.midX
                 let held = word.held || (dashed && word.text.last.map { dashes.contains($0) } == true)
-                if let match = columns.firstIndex(where: { column in
-                    column.syllables[verse].isEmpty
-                        && abs((column.minX + column.maxX) / 2 - mid) < max(column.maxX - column.minX, word.box.width) * 0.6
-                }) {
+                let reach = max(typical, isKorean(text) ? typical : word.box.width) * 0.6
+                // Never into a column before the one the verse's last
+                // syllable took: a verse is sung in the order it was read.
+                let after = lastColumn.map { columns[$0].mid } ?? -.infinity
+                if let match = columns.indices.filter({ columns[$0].syllables[verse].isEmpty && columns[$0].mid > after
+                                                        && abs(columns[$0].mid - mid) < reach })
+                    .min(by: { abs(columns[$0].mid - mid) < abs(columns[$1].mid - mid) }) {
                     columns[match].syllables[verse] = text
                     columns[match].held[verse] = held
-                    columns[match].minX = min(columns[match].minX, word.box.minX)
-                    columns[match].maxX = max(columns[match].maxX, word.box.maxX)
+                    columns[match].mids.append(mid)
                     lastColumn = match
                 } else {
                     var syllables = [String](repeating: "", count: verses)
                     syllables[verse] = text
                     var heldFlags = [Bool](repeating: false, count: verses)
                     heldFlags[verse] = held
-                    columns.append(Column(minX: word.box.minX, maxX: word.box.maxX, syllables: syllables, held: heldFlags))
+                    columns.append(Column(mids: [max(mid, after + 0.0001)], syllables: syllables, held: heldFlags))
                     lastColumn = columns.count - 1
                 }
             }
         }
-        columns.sort { $0.minX < $1.minX }
-        let typical = columns.map { $0.maxX - $0.minX }.sorted().dropFirst(columns.count / 2).first ?? 0.02
+        columns.sort { $0.mid < $1.mid }
+        // A chord is printed starting over its note — a short one centred
+        // on it — and the syllable centred under it. So the note is about
+        // half a syllable in from the chord's left edge, and the chord goes
+        // to the syllable whose middle is nearest that; none near, it is
+        // played over a held note or a rest, a column of its own. Left to
+        // right, never back past a syllable an earlier chord took.
+        var taken = -1
         for chord in chords.sorted(by: { $0.box.minX < $1.box.minX }) {
-            let x = chord.box.minX
+            let anchor = chord.box.minX + min(chord.box.width / 2, typical * 0.5)
             let nearest = columns.indices
-                .filter { columns[$0].chord == nil && columns[$0].maxX > x - typical * 0.3 }
-                .min { abs(columns[$0].minX - x) < abs(columns[$1].minX - x) }
-            if let nearest, abs(columns[nearest].minX - x) < typical * 1.6 {
+                .filter { $0 > taken && columns[$0].chord == nil }
+                .min { abs(columns[$0].mid - anchor) < abs(columns[$1].mid - anchor) }
+            if let nearest, abs(columns[nearest].mid - anchor) < typical * 1.1 {
                 columns[nearest].chord = chord.id
+                taken = nearest
             } else {
-                let at = columns.firstIndex { $0.minX > x } ?? columns.count
-                columns.insert(Column(minX: x, maxX: chord.box.maxX,
-                                      syllables: [String](repeating: "", count: verses), chord: chord.id,
+                let at = columns.firstIndex { $0.mid > anchor } ?? columns.count
+                columns.insert(Column(mids: [anchor], syllables: [String](repeating: "", count: verses), chord: chord.id,
                                       held: [Bool](repeating: false, count: verses)), at: at)
+                taken = at
             }
         }
-        return columns.map { Cell(chord: $0.chord, syllables: $0.syllables, held: $0.held) }
+        return columns.map { Cell(chord: $0.chord, syllables: $0.syllables, held: $0.held, at: $0.mid) }
     }
 
     // MARK: - Barlines
@@ -402,117 +427,247 @@ enum ScoreChart {
     struct Word {
         let text: String
         /// Normalised, origin top-left.
-        let box: CGRect
+        var box: CGRect
         /// Printed with a dash after it — 「며—」: the syllable is held over
         /// the notes that follow.
         var held = false
+        /// Which of Vision's lines it was read in, and where in it: the
+        /// order it was read is the order it is sung, whatever its box says.
+        var source = -1
+        var order = 0
     }
 
     /// The words under each staff, one per syllable (Korean) or word
-    /// (Latin), each with its own box.
+    /// (Latin), each with its own box — every lyric line of the page cut
+    /// out, stacked into one picture, and read in ONE pass.
     ///
-    /// READ THREE TIMES AND VOTED: once over the whole page, and each strip
-    /// under a staff on its own at two sizes. Every single read got some
-    /// syllables wrong and each got different ones — the page missed
-    /// 「—신—」 standing alone, a strip read 「주의 주」 as 「주」, another
-    /// 「알파」 as 「악파」. A syllable is kept when two reads see it there,
-    /// and spelled the way most of them spell it.
+    /// WHY STACKED: the page read whole, Vision gives up on small print and
+    /// runs a lyric line into the chords below it; read strip by strip it
+    /// is right but slow — three reads and a vote took 1.4–3.7 s a page. A
+    /// line cut out on its own, enlarged to a height Vision reads well and
+    /// set apart from the next by white, reads as well or better, and all
+    /// of them in one picture take one pass: 0.2–0.4 s a page.
+    ///
+    /// BOXES FROM THE INK: Vision's box for a character runs from the end of
+    /// the one before it, the space between included, and on a crowded line
+    /// gives several syllables one box. A chord is placed over a syllable by
+    /// where the syllable is printed, so each box is cut down to its ink —
+    /// or the word's box shared out among its syllables where Vision's are
+    /// no use.
+    /// Handed the stacked picture before it is read — for the bench, to look at.
+    nonisolated(unsafe) static var stackRead: ((CGImage) -> Void)?
+
     static func lyricWords(in image: CGImage, staves: [CGRect], chords: [CGRect] = []) -> [Word] {
-        var reads: [[Word]] = [[], [], [], []]
-        reads[0] = readWords(image).filter { word in
-            staves.contains { word.box.midY > $0.maxY && word.box.midY < $0.maxY + $0.height * 4.5 }
-        }
+        guard let gray = ScoreRecognition.grayscale(image) else { return [] }
+        let w = image.width, h = image.height
+
+        // The rows of text under each staff, in pixels.
+        var rows: [Range<Int>] = []
         for (index, staff) in staves.enumerated() {
             let gap = staff.height / 4
             let top = staff.maxY + gap * 0.3
-            // Two crops of the strip under the staff. Generous: down to near
-            // the next staff — Vision reads best with room around a line, but
-            // where a lyric line and the next chord line share a height it
-            // read them as one, 「합당한주」 over 「G D G」 as 「합금당한중레」.
-            // Tight: down to just above the next staff's chords — clear of
-            // them, but trimming the syllables they nearly touch. Each fails
-            // where the other does not, which is what the vote is for.
-            let generous = index + 1 < staves.count ? staves[index + 1].minY - gap * 1.5
-                                                    : min(1, staff.maxY + staff.height * 4)
-            var tight = generous
+            var bottom = index + 1 < staves.count ? staves[index + 1].minY - gap * 1.5
+                                                  : min(1, staff.maxY + staff.height * 4)
+            // Clear of the next staff's chords.
             if index + 1 < staves.count {
                 let next = staves[index + 1]
                 let tops = chords.filter { $0.midY > staff.maxY && $0.midY < next.minY }.map(\.minY).sorted()
-                if !tops.isEmpty { tight = min(tight, tops[tops.count / 2] - gap * 0.1) }
+                if !tops.isEmpty { bottom = min(bottom, tops[tops.count / 2] - gap * 0.1) }
             }
-            // Pass 1, the strip whole; pass 2, each line of it on its own.
-            // A clean block of four verses under a hymn's second staff came
-            // back from the whole strip as 「1111」; cut at the blank rows
-            // between lines, every line read.
-            guard generous > top + gap else { continue }
-            let strip = CGRect(x: 0, y: top, width: 1, height: generous - top)
-            let pixels = CGRect(x: 0, y: strip.minY * CGFloat(image.height), width: CGFloat(image.width),
-                                height: strip.height * CGFloat(image.height)).integral
-            guard let crop = image.cropping(to: pixels) else { continue }
-            if let large = ScoreRecognition.enlarged(crop, by: 2) {
-                reads[1] += readWords(large).map { word in
-                    Word(text: word.text,
-                         box: CGRect(x: word.box.minX, y: strip.minY + word.box.minY * strip.height,
-                                     width: word.box.width, height: word.box.height * strip.height))
-                }
+            let y0 = Int(top * CGFloat(h)), y1 = Int(bottom * CGFloat(h))
+            guard y1 > y0 + 4 else { continue }
+            rows += textLines(gray: gray, width: w, rows: y0..<min(y1, h))
+        }
+        guard !rows.isEmpty else { return [] }
+
+        // Rows run together — three verses printed tight, joined by the
+        // dashes between their syllables — taken apart at the thin places.
+        rows = rows.flatMap { split($0, gray: gray, width: w) }
+
+        // Each row padded, its wide gaps closed up, enlarged to a height
+        // Vision reads well, and set under the one before with white
+        // between. A hymn spaces its syllables a note apart, and Vision,
+        // given 「하   나   님   의」 across a page, reads half of them;
+        // closed up to a word's spacing it reads them all.
+        let heights = rows.map(\.count).sorted()
+        let typical = CGFloat(heights[heights.count / 2])
+        let margin: CGFloat = 40
+        struct Placed {
+            let page: Range<Int>
+            let top: CGFloat
+            let height: CGFloat
+            /// Kept stretches of the row: where each starts in the stack
+            /// (before scaling, after the margin) and on the page, and how long.
+            let pieces: [(stack: Int, page: Int, length: Int)]
+            var width: Int { pieces.last.map { $0.stack + $0.length } ?? 0 }
+        }
+        var placed: [Placed] = []
+        var scale = min(4, max(1, 48 / typical))
+        let spacing = (typical * scale * 0.8).rounded()
+        var y = margin
+        rows.sort { $0.lowerBound < $1.lowerBound }
+        for (i, row) in rows.enumerated() {
+            // Padded, but not into the row above or below: a row cut from
+            // three verses printed tight would take in its neighbours' ink.
+            let pad = max(2, row.count / 4)
+            let floor = i > 0 ? max(rows[i - 1].upperBound, 0) : 0
+            let ceiling = i + 1 < rows.count ? min(rows[i + 1].lowerBound, h) : h
+            let page = max(floor, row.lowerBound - pad)..<min(ceiling, row.upperBound + pad)
+            guard page.count > 4 else { continue }
+            let pieces = squeezed(page, gray: gray, width: w, gap: max(4, row.count / 2))
+            placed.append(Placed(page: page, top: y, height: CGFloat(page.count) * scale, pieces: pieces))
+            y += CGFloat(page.count) * scale + spacing
+        }
+        let widest = CGFloat(placed.map(\.width).max() ?? w)
+        if widest * scale > 4096 {
+            // Too wide to enlarge so far: the same rows, smaller.
+            let fit = 4096 / widest
+            y = margin
+            placed = placed.map { row in
+                defer { y += CGFloat(row.page.count) * fit + spacing }
+                return Placed(page: row.page, top: y, height: CGFloat(row.page.count) * fit, pieces: row.pieces)
             }
-            let tightRows = Int((tight - top) * CGFloat(image.height))
-            for line in textLines(in: crop) where line.lowerBound < max(tightRows, 1) {
-                let pad = max(2, line.count / 4)
-                let y0 = max(0, line.lowerBound - pad), y1 = min(crop.height, line.upperBound + pad)
-                guard y1 - y0 > 4,
-                      let piece = crop.cropping(to: CGRect(x: 0, y: y0, width: crop.width, height: y1 - y0)),
-                      let large = ScoreRecognition.enlarged(piece, by: 2) else { continue }
-                let lineTop = strip.minY + CGFloat(y0) / CGFloat(image.height)
-                let lineHeight = CGFloat(y1 - y0) / CGFloat(image.height)
-                reads[2] += readWords(large).map { word in
-                    Word(text: word.text,
-                         box: CGRect(x: word.box.minX, y: lineTop + word.box.minY * lineHeight,
-                                     width: word.box.width, height: word.box.height * lineHeight))
-                }
-                // Pass 3, each line again in two halves that overlap. On a
-                // phone a whole verse line — 「밝히 비춰 주시니」 — came back
-                // empty from every read of the full width; a shorter piece
-                // of the same line is read where the long one is given up.
-                let width = piece.width
-                var halves: [Word] = []
-                for (start, end) in [(0, width * 55 / 100), (width * 45 / 100, width)] {
-                    guard end - start > 8,
-                          let half = piece.cropping(to: CGRect(x: start, y: 0, width: end - start, height: piece.height)),
-                          let largeHalf = ScoreRecognition.enlarged(half, by: 2) else { continue }
-                    let x0 = CGFloat(start) / CGFloat(width), share = CGFloat(end - start) / CGFloat(width)
-                    for found in readWords(largeHalf) {
-                        let word = Word(text: found.text,
-                                        box: CGRect(x: x0 + found.box.minX * share,
-                                                    y: lineTop + found.box.minY * lineHeight,
-                                                    width: found.box.width * share,
-                                                    height: found.box.height * lineHeight),
-                                        held: found.held)
-                        // Read in both halves where they overlap: once.
-                        let twice = halves.contains { other in
-                            min(other.box.maxX, word.box.maxX) - max(other.box.minX, word.box.minX)
-                                > min(other.box.width, word.box.width) * 0.4
-                        }
-                        if !twice { halves.append(word) }
+            scale = fit
+        }
+        let stackWidth = Int((widest * scale + margin * 2).rounded()), stackHeight = Int((y - spacing + margin).rounded())
+        guard let context = CGContext(data: nil, width: stackWidth, height: stackHeight, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: stackWidth, height: stackHeight))
+        context.interpolationQuality = .high
+        for row in placed {
+            // The row as kept, in grey, with any staff or ledger line in it
+            // — a row inked most of the way across — painted out: notes
+            // hanging below a staff join the lyrics under them.
+            let rw = row.width, rh = row.page.count
+            guard rw > 0 else { continue }
+            var pixels = [UInt8](repeating: 255, count: rw * rh)
+            for (k, y) in row.page.enumerated() {
+                if isRule(y, gray: gray, width: w) { continue }
+                for piece in row.pieces {
+                    for i in 0..<piece.length {
+                        pixels[k * rw + piece.stack + i] = gray[y * w + piece.page + i]
                     }
                 }
-                reads[3] += halves
             }
+            guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+                  let crop = CGImage(width: rw, height: rh, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: rw,
+                                     space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
+                                     provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+            else { continue }
+            // Core Graphics counts up from the bottom.
+            context.draw(crop, in: CGRect(x: margin, y: CGFloat(stackHeight) - row.top - row.height,
+                                          width: CGFloat(rw) * scale, height: row.height))
         }
-        // Nothing printed on a staff, and no chord symbol, is a lyric.
-        reads = reads.map { read in
-            read.filter { word in
-                !isChordSymbol(word.text)
-                    && !staves.contains { word.box.midY > $0.minY - $0.height * 0.125 && word.box.midY < $0.maxY + $0.height * 0.075 }
+        guard let stack = context.makeImage() else { return [] }
+        stackRead?(stack)
+
+        // Back from the stack to the page: the row a word was read in gives
+        // its height, the kept stretch it falls in its place across.
+        let sw = CGFloat(stackWidth), sh = CGFloat(stackHeight)
+        func pageX(_ x: CGFloat, _ row: Placed) -> CGFloat {
+            let at = (x * sw - margin) / scale
+            let piece = row.pieces.last { CGFloat($0.stack) <= at } ?? row.pieces[0]
+            return (CGFloat(piece.page) + min(max(0, at - CGFloat(piece.stack)), CGFloat(piece.length))) / CGFloat(w)
+        }
+        // A word's syllables found in the stack's own ink: Vision's box for
+        // a character is a guess, spread evenly over the word, and in a row
+        // closed up at its gaps an even guess falls across a closed gap
+        // and lands a syllable away on the page.
+        let stackGray = ScoreRecognition.grayscale(stack)
+        let glyphs: (CGRect, Int) -> [CGRect]? = { box, count in
+            guard let stackGray, count > 0 else { return nil }
+            let x0 = max(0, Int(box.minX * sw)), x1 = min(stackWidth - 1, Int(box.maxX * sw))
+            let y0 = max(0, Int((1 - box.maxY) * sh)), y1 = min(stackHeight - 1, Int((1 - box.minY) * sh))
+            let tall = y1 - y0
+            guard x1 > x0, tall > 4 else { return nil }
+            // Runs of inked columns, apart by more than a syllable's own
+            // strokes are; a dash or a dot — short — is no syllable.
+            var clusters: [(from: Int, to: Int)] = []
+            var start: Int?, blank = 0
+            let apart = 1
+            for x in x0...x1 + 1 {
+                var inkedColumn = false
+                if x <= x1 { for y in y0...y1 where stackGray[y * stackWidth + x] < 150 { inkedColumn = true; break } }
+                if inkedColumn {
+                    if start == nil { start = x }
+                    blank = 0
+                } else if let from = start {
+                    blank += 1
+                    if blank > apart || x > x1 { clusters.append((from, x - blank)); start = nil; blank = 0 }
+                }
             }
+            clusters = clusters.filter { cluster in
+                var top = y1, bottom = y0
+                for x in cluster.from...cluster.to {
+                    for y in y0...y1 where stackGray[y * stackWidth + x] < 150 { top = min(top, y); bottom = max(bottom, y) }
+                }
+                return bottom - top > tall * 35 / 100
+            }
+            // A sliver at either end is the edge of a dash or a bracket the
+            // box took in, not a syllable.
+            while let first = clusters.first, clusters.count > 1, (first.to - first.from) * 6 < tall { clusters.removeFirst() }
+            while let last = clusters.last, clusters.count > 1, (last.to - last.from) * 6 < tall { clusters.removeLast() }
+            guard let left = clusters.first?.from, let right = clusters.last?.to else { return nil }
+            if clusters.count < count {
+                // Syllables printed touching: their ink shared out evenly.
+                let share = CGFloat(right + 1 - left) / CGFloat(count)
+                return (0..<count).map { k in
+                    CGRect(x: (CGFloat(left) + share * CGFloat(k)) / sw, y: box.minY, width: share / sw, height: box.height)
+                }
+            }
+            // More runs than syllables — 랑 is ㄹ, ㅏ and ㅇ apart at a small
+            // size — so the runs are grouped, in order, into syllables about
+            // as wide as they are tall, not joined across a wide gap.
+            let m = clusters.count
+            let syllableWidth = CGFloat(tall) * 0.9
+            func cost(_ i: Int, _ j: Int) -> CGFloat {
+                let width = CGFloat(clusters[j].to + 1 - clusters[i].from)
+                var inside: CGFloat = 0
+                for k in i..<j { inside += CGFloat(clusters[k + 1].from - clusters[k].to) }
+                let off = (width - syllableWidth) / syllableWidth
+                return off * off + 2 * inside / syllableWidth
+            }
+            // best[g][j]: the first j runs as g syllables.
+            var best = [[CGFloat]](repeating: [CGFloat](repeating: .infinity, count: m + 1), count: count + 1)
+            var from = [[Int]](repeating: [Int](repeating: 0, count: m + 1), count: count + 1)
+            best[0][0] = 0
+            for g in 1...count {
+                for j in g...m {
+                    for i in (g - 1)..<j where best[g - 1][i] < .infinity {
+                        let total = best[g - 1][i] + cost(i, j - 1)
+                        if total < best[g][j] { best[g][j] = total; from[g][j] = i }
+                    }
+                }
+            }
+            var groups: [(from: Int, to: Int)] = []
+            var j = m
+            for g in stride(from: count, to: 0, by: -1) {
+                let i = from[g][j]
+                groups.append((clusters[i].from, clusters[j - 1].to))
+                j = i
+            }
+            return groups.reversed().map { CGRect(x: CGFloat($0.from) / sw, y: box.minY,
+                                                  width: CGFloat($0.to + 1 - $0.from) / sw, height: box.height) }
         }
-        // The line-by-line read is trusted on its own for a Korean syllable
-        // nothing else contradicts. On a 1600 px hymn, the page read and
-        // the strip read both missed every syllable printed under a chord
-        // letter — the first of each bar — so only this read had them, and
-        // the vote dropped 「의」지하는, 「내」 주를, 「더」욱 in all four
-        // verses.
-        let words = voted(reads, trusted: [2, 3])
+        let words = words(from: recognisedLines(in: stack), glyphs: glyphs) { box in
+            let mid = (1 - box.midY) * sh
+            guard let row = placed.first(where: { mid >= $0.top - spacing / 2 && mid < $0.top + $0.height + spacing / 2 }),
+                  !row.pieces.isEmpty
+            else { return nil }
+            let x0 = pageX(box.minX, row), x1 = pageX(box.maxX, row)
+            // Down the page from where Vision saw the line in its row: two
+            // verses left in one row are still two lines.
+            func pageY(_ y: CGFloat) -> CGFloat {
+                let at = CGFloat(row.page.lowerBound) + ((1 - y) * sh - row.top) / scale
+                return min(max(at, CGFloat(row.page.lowerBound)), CGFloat(row.page.upperBound)) / CGFloat(h)
+            }
+            let y0 = pageY(box.maxY), y1 = pageY(box.minY)
+            return CGRect(x: x0, y: y0, width: max(x1 - x0, 1 / CGFloat(w)), height: max(y1 - y0, 1 / CGFloat(h)))
+        }
+        .filter { !isChordSymbol($0.text) }
+        .map { inked($0, gray: gray, width: w, height: h) }
         // On a Korean chart a Latin word under the staff is a chord read
         // badly — 「DSUS4」, 「D9E」 — or an instruction, not a lyric.
         let hangul = words.filter { isKorean($0.text) }.count
@@ -522,63 +677,133 @@ enum ScoreChart {
         return words
     }
 
+    /// A row of text that holds more than one line, cut where the ink
+    /// thins out between them; a row of one line as it is.
+    static func split(_ row: Range<Int>, gray: [UInt8], width w: Int) -> [Range<Int>] {
+        let counts = row.map { y -> Int in
+            var dark = 0
+            for x in 0..<w where gray[y * w + x] < 160 { dark += 1 }
+            // A staff or ledger line is not a line of text.
+            return isRule(y, gray: gray, width: w) ? 0 : dark
+        }
+        guard let peak = counts.max(), peak > 0 else { return [row] }
+        // The cores of lines: rows well inked.
+        let core = counts.map { $0 > peak / 6 }
+        var cores: [Range<Int>] = []
+        var start: Int?
+        for i in 0...counts.count {
+            if i < counts.count, core[i] { if start == nil { start = i } }
+            else if let s = start { if i - s >= 3 { cores.append(s..<i) }; start = nil }
+        }
+        guard cores.count > 1 else { return [row] }
+        // A core much shorter than the tallest is a dash or a descender, not a line.
+        let tallest = cores.map(\.count).max()!
+        let lines = cores.filter { $0.count * 5 >= tallest * 3 }
+        guard lines.count > 1 else { return [row] }
+        var out: [Range<Int>] = []
+        var from = 0
+        for (a, b) in zip(lines.dropLast(), lines.dropFirst()) {
+            // Cut at the thinnest row between two cores.
+            let between = a.upperBound..<b.lowerBound
+            let cut = between.min { counts[$0] < counts[$1] } ?? a.upperBound
+            out.append(row.lowerBound + from..<row.lowerBound + cut)
+            from = cut
+        }
+        out.append(row.lowerBound + from..<row.upperBound)
+        return out.filter { $0.count >= 6 }
+    }
+
+    /// A row of pixels inked in one long stroke: a staff line, a ledger
+    /// line run on — never text. Not by how much of the row is inked: a
+    /// line of lyrics strung with dashes, 「주님-의-사랑」, inks most of
+    /// it, a glyph at a time.
+    static func isRule(_ y: Int, gray: [UInt8], width w: Int) -> Bool {
+        var run = 0, longest = 0
+        for x in 0..<w {
+            if gray[y * w + x] < 160 { run += 1; longest = max(longest, run) } else { run = 0 }
+        }
+        return longest > w / 5
+    }
+
+    /// The stretches of a row worth keeping across: everything, but blank
+    /// runs wider than `gap` closed to `gap`. (stack x, page x, length).
+    static func squeezed(_ rows: Range<Int>, gray: [UInt8], width w: Int, gap: Int) -> [(stack: Int, page: Int, length: Int)] {
+        var inked = [Bool](repeating: false, count: w)
+        for x in 0..<w {
+            for y in rows where gray[y * w + x] < 160 { inked[x] = true; break }
+        }
+        guard let first = inked.firstIndex(of: true), let last = inked.lastIndex(of: true) else { return [] }
+        var pieces: [(stack: Int, page: Int, length: Int)] = []
+        var at = 0
+        var x = max(0, first - gap)
+        var start = x
+        while x <= last {
+            if !inked[x] {
+                var end = x
+                while end <= last, !inked[end] { end += 1 }
+                if end - x > gap {
+                    // Keep half the gap each side of the cut.
+                    let keepTo = x + gap / 2
+                    pieces.append((at, start, keepTo - start))
+                    at += keepTo - start
+                    start = end - (gap - gap / 2)
+                }
+                x = end
+            } else {
+                x += 1
+            }
+        }
+        let end = min(w, last + 1 + gap)
+        pieces.append((at, start, end - start))
+        return pieces
+    }
+
+    /// A word's box cut down to the ink inside it, across: a syllable's
+    /// box from Vision starts where the one before it ended.
+    static func inked(_ word: Word, gray: [UInt8], width: Int, height: Int) -> Word {
+        let x0 = max(0, Int(word.box.minX * CGFloat(width))), x1 = min(width - 1, Int(word.box.maxX * CGFloat(width)))
+        let y0 = max(0, Int(word.box.minY * CGFloat(height))), y1 = min(height - 1, Int(word.box.maxY * CGFloat(height)))
+        guard x1 > x0, y1 > y0 else { return word }
+        func inkedColumn(_ x: Int) -> Bool {
+            var dark = 0
+            for y in y0...y1 where gray[y * width + x] < 150 { dark += 1; if dark > 1 { return true } }
+            return false
+        }
+        guard var first = (x0...x1).first(where: inkedColumn), let last = (x0...x1).reversed().first(where: inkedColumn),
+              last > first else { return word }
+        if isKorean(word.text), last - first > (y1 - y0) * 13 / 10 {
+            // One syllable, inked wider than a syllable is: the glyph is at
+            // the right of Vision's box, and what stands apart to its left —
+            // the dash before it, 「- 사」 — is not it. Its own strokes are
+            // never a third of its height apart.
+            let apart = max(2, (y1 - y0) / 3)
+            var x = last, blank = 0
+            first = last
+            while x > x0 {
+                x -= 1
+                if inkedColumn(x) { first = x; blank = 0 } else { blank += 1; if blank > apart { break } }
+            }
+        }
+        var out = word
+        out.box = CGRect(x: CGFloat(first) / CGFloat(width), y: word.box.minY,
+                         width: CGFloat(last + 1 - first) / CGFloat(width), height: word.box.height)
+        return out
+    }
+
     static func isKorean(_ text: String) -> Bool {
         text.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }
     }
 
-    /// One word per place where at least two reads put one, spelled as
-    /// most of them spell it — the first read that has it breaking a tie.
-    /// A Korean syllable only `trusted` saw is kept too.
-    static func voted(_ reads: [[Word]], trusted: Set<Int> = []) -> [Word] {
-        struct Slot { var box: CGRect; var texts: [Int: String]; var held = false }
-        var slots: [Slot] = []
-        for (pass, read) in reads.enumerated() {
-            for word in read {
-                let match = slots.firstIndex { slot in
-                    guard slot.texts[pass] == nil else { return false }
-                    let overlap = min(slot.box.maxX, word.box.maxX) - max(slot.box.minX, word.box.minX)
-                    return overlap > min(slot.box.width, word.box.width) * 0.4
-                        && abs(slot.box.midY - word.box.midY) < max(slot.box.height, word.box.height) * 0.6
-                }
-                if let match {
-                    slots[match].texts[pass] = word.text
-                    slots[match].held = slots[match].held || word.held
-                } else {
-                    slots.append(Slot(box: word.box, texts: [pass: word.text], held: word.held))
-                }
-            }
-        }
-        let agreed = slots.filter { $0.texts.count >= 2 }
-        return slots.compactMap { slot in
-            if slot.texts.count == 1, let (pass, text) = slot.texts.first, trusted.contains(pass), isKorean(text) {
-                // Not where a syllable the reads agreed on already stands:
-                // the same syllable boxed a little to one side is a
-                // duplicate, 「주만만」.
-                let taken = agreed.contains { other in
-                    let overlap = min(other.box.maxX, slot.box.maxX) - max(other.box.minX, slot.box.minX)
-                    return overlap > min(other.box.width, slot.box.width) * 0.25
-                        && abs(other.box.midY - slot.box.midY) < max(other.box.height, slot.box.height) * 0.6
-                }
-                return taken ? nil : Word(text: text, box: slot.box, held: slot.held)
-            }
-            guard slot.texts.count >= 2 else { return nil }
-            var counts: [String: Int] = [:]
-            for text in slot.texts.values { counts[text, default: 0] += 1 }
-            let best = counts.values.max() ?? 0
-            let text = slot.texts.keys.sorted().compactMap { slot.texts[$0] }.first { counts[$0] == best } ?? ""
-            return Word(text: text, box: slot.box, held: slot.held)
-        }
-    }
-
-    /// Rows of an image holding a line of text: runs of inked rows between
-    /// blank ones, at least a few pixels tall.
-    static func textLines(in image: CGImage) -> [Range<Int>] {
-        guard let gray = ScoreRecognition.grayscale(image) else { return [] }
-        let w = image.width, h = image.height
+    /// Rows of a page holding a line of text: runs of inked rows between
+    /// blank ones, at least a few pixels tall. Absolute rows.
+    static func textLines(gray: [UInt8], width w: Int, rows: Range<Int>) -> [Range<Int>] {
+        let h = rows.count
+        guard h > 0 else { return [] }
         var inked = [Bool](repeating: false, count: h)
         for y in 0..<h {
             var count = 0
-            for x in 0..<w where gray[y * w + x] < 160 { count += 1; if count > 2 { break } }
+            let base = (rows.lowerBound + y) * w
+            for x in 0..<w where gray[base + x] < 160 { count += 1; if count > 2 { break } }
             inked[y] = count > 2
         }
         var lines: [Range<Int>] = []
@@ -593,7 +818,7 @@ enum ScoreChart {
                 // A row or two of white inside a line is the gap in 「ㅡ」.
                 if blank > 2 || y == h {
                     let end = y - blank + 1
-                    if end - s >= 6 { lines.append(s..<end) }
+                    if end - s >= 6 { lines.append(rows.lowerBound + s..<rows.lowerBound + end) }
                     start = nil; blank = 0
                 }
             }
@@ -704,13 +929,17 @@ enum ScoreChart {
         }
     }
 
-    private static func readWords(_ image: CGImage) -> [Word] {
+    /// `glyphs`, given a Korean word's box and how many syllables it has,
+    /// returns each syllable's box from the ink, or nil to go by Vision's.
+    static func words(from observations: [VNRecognizedTextObservation],
+                      glyphs: ((CGRect, Int) -> [CGRect]?)? = nil,
+                      place: (CGRect) -> CGRect?) -> [Word] {
         var words: [Word] = []
-        for observation in recognisedLines(in: image) {
+        for (source, observation) in observations.enumerated() {
             guard let candidate = observation.topCandidates(1).first else { continue }
             let lineStart = words.count
             let text = candidate.string
-            guard isLyricLine(text) else { continue }
+            guard isLyricLine(text), !isStructureLabel(text) else { continue }
 
             var index = text.startIndex
             while index < text.endIndex {
@@ -723,14 +952,30 @@ enum ScoreChart {
                 // spaced syllables together, and 「거룩하」 as one box put
                 // 「하」 in the bar before its own.
                 if token.unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }) {
+                    let tokenStart = words.count
+                    let count = token.filter { $0.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) } }.count
+                    // Only a word of syllables and dashes: a verse number
+                    // before it, 「3.주」, is ink of its own.
+                    let plain = token.allSatisfy { char in
+                        Self.dashes.contains(char) || char.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }
+                    }
+                    let inked = plain ? glyphs.flatMap { find in
+                        (try? candidate.boundingBox(for: range)?.boundingBox).flatMap { find($0, count) }
+                    } : nil
+                    var syllable = 0
                     var c = range.lowerBound
                     while c < range.upperBound {
                         let next = text.index(after: c)
-                        if text[c].unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }),
-                           let box = try? candidate.boundingBox(for: c..<next)?.boundingBox {
+                        let isSyllable = text[c].unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) })
+                        let found = isSyllable
+                            ? (inked.map { $0[syllable] } ?? (try? candidate.boundingBox(for: c..<next)?.boundingBox))
+                            : nil
+                        if isSyllable { syllable += 1 }
+                        if let found, let box = place(found) {
                             // A dash straight after it, in the same token: held.
                             let held = next < range.upperBound && Self.dashes.contains(text[next])
-                            words.append(Word(text: String(text[c..<next]), box: flipped(box), held: held))
+                            words.append(Word(text: String(text[c..<next]), box: box, held: held,
+                                              source: source, order: words.count))
                         } else if Self.dashes.contains(text[c]), let last = words.indices.last,
                                   last >= lineStart, Self.isKorean(words[last].text) {
                             // A dash before a syllable — 「하 —며」 — holds the
@@ -739,6 +984,20 @@ enum ScoreChart {
                         }
                         c = next
                     }
+                    // Syllables Vision gave one box between them — 「나나나」
+                    // all at one place — share the word's box out evenly.
+                    let mine = tokenStart..<words.count
+                    if mine.count > 1, zip(mine.dropLast(), mine.dropFirst()).contains(where: { a, b in
+                        min(words[a].box.maxX, words[b].box.maxX) - max(words[a].box.minX, words[b].box.minX)
+                            > min(words[a].box.width, words[b].box.width) * 0.5
+                    }) {
+                        let left = mine.map { words[$0].box.minX }.min()!, right = mine.map { words[$0].box.maxX }.max()!
+                        let share = (right - left) / CGFloat(mine.count)
+                        for (k, i) in mine.enumerated() {
+                            words[i].box = CGRect(x: left + share * CGFloat(k), y: words[i].box.minY,
+                                                  width: share, height: words[i].box.height)
+                        }
+                    }
                 } else if token.allSatisfy({ Self.dashes.contains($0) }) {
                     // 「하 - 시네」: a dash on its own holds the syllable
                     // before it. As a word of its own it found no slot in
@@ -746,8 +1005,8 @@ enum ScoreChart {
                     if let last = words.indices.last, last >= lineStart, Self.isKorean(words[last].text) {
                         words[last].held = true
                     }
-                } else if let box = try? candidate.boundingBox(for: range)?.boundingBox {
-                    words.append(Word(text: String(token), box: flipped(box)))
+                } else if let found = try? candidate.boundingBox(for: range)?.boundingBox, let box = place(found) {
+                    words.append(Word(text: String(token), box: box, source: source, order: words.count))
                 }
                 index = end
             }
@@ -762,7 +1021,9 @@ enum ScoreChart {
     static func isLyricLine(_ text: String) -> Bool {
         let lower = text.lowercased()
         let notLyrics = ["go to", "d.s", "d.c", "coda", "fine", "ending", "intro", "outro", "ccli",
-                         "copyright", "©", "www.", "http", "repeat", "interlude", "간주", "반복"]
+                         "copyright", "©", "ⓒ", "www.", "http", "repeat", "interlude", "간주", "반복",
+                         "arrange", "words &", "words by", "music by", "scored by", "sheet music", "all rights",
+                         "permission", "adm."]
         if notLyrics.contains(where: { lower.contains($0) }) { return false }
         let letters = text.filter(\.isLetter)
         // Korean lyrics — a syllable standing alone, 「앞」, is a lyric — or
@@ -783,7 +1044,18 @@ enum ScoreChart {
                 lines.append([word])
             }
         }
-        return lines.map { $0.sorted { $0.box.minX < $1.box.minX } }
+        return lines.map { line in
+            // Across, by place; but two syllables read in one line of
+            // Vision's keep the order they were read in — boxes a little off
+            // turned 「사랑해」 into 「사해랑」.
+            var sorted = line.sorted { $0.box.minX < $1.box.minX }
+            for source in Set(sorted.map(\.source)) where source >= 0 {
+                let slots = sorted.indices.filter { sorted[$0].source == source }
+                let read = slots.map { sorted[$0] }.sorted { $0.order < $1.order }
+                for (slot, word) in zip(slots, read) { sorted[slot] = word }
+            }
+            return sorted
+        }
     }
 
     /// Syllables as one run of words: extender dashes gone, a verse number
