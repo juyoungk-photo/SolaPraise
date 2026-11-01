@@ -104,6 +104,11 @@ struct CheckContiManifest {
                "the same correction is not taken again")
         expect(ContiManifest.takesPublished(localEdited: true, localCorrectedAt: nil, publishedCorrectedAt: nil),
                "edited without a time gives way")
+        // A lyric corrected here (edited, by the stand's rule) against a
+        // chart put up with no correction time: it stays. Taken, the
+        // correction was gone each time the stand opened.
+        expect(!ContiManifest.takesPublished(localEdited: true, localCorrectedAt: at, publishedCorrectedAt: nil),
+               "a correction here stands against a chart put up uncorrected")
 
         // What changed.
         typealias W = ContiManifest.Working

@@ -175,9 +175,22 @@ struct ScoreStandView: View {
     /// When two fingers last pinched: a pinch's fingers drift, and that
     /// drift is not a swipe.
     @State private var lastPinch = Date.distantPast
-    /// The key just stepped by a swipe, shown large for a moment: mid-song
-    /// there is little else to say it took.
-    @State private var keyFlash: String?
+    /// The key, large mid-page, from the moment a swipe goes up or down —
+    /// as it is. Only a swipe carried on past `keyReach` steps it, and the
+    /// card says so before the finger lifts; let go short, nothing changes.
+    /// A semitone taken by a brushed swipe mid-song is heard before it is
+    /// seen. After a step the card stays a moment: mid-song there is little
+    /// else to say it took.
+    @State private var keyCard: KeyCard?
+    static let keyReach: CGFloat = 110
+    /// Which way the swipe under the finger went, decided once as it
+    /// starts: a sideways swipe never shows the key, an upward one never
+    /// draws the page.
+    @State private var swipeAxis: Axis?
+    /// Down while a swipe is under the finger. A swipe the system takes
+    /// back (a second gesture, an edge) never ends: when this goes up with
+    /// the swipe still open, the page is put back whole.
+    @GestureState private var swipeHeld = false
     /// 연주 모드 at the page's own size: swipes are read here, not scrolled —
     /// sideways a page on or back (and on into the next song), up or down
     /// the key a semitone. Buttons are hard to press while playing. Zoomed
@@ -359,15 +372,20 @@ struct ScoreStandView: View {
                 guard !editing, !drawing else { return }
                 withAnimation(.easeInOut(duration: 0.2)) { fullPage.toggle() }
             }
-            .simultaneousGesture(DragGesture(minimumDistance: 24).onChanged(swiping).onEnded(swiped),
+            .simultaneousGesture(DragGesture(minimumDistance: 24)
+                                    .updating($swipeHeld) { _, held, _ in held = true }
+                                    .onChanged(swiping).onEnded(swiped),
                                  including: swipeTurns ? .all : .subviews)
+            .onChange(of: swipeHeld) { _, held in
+                // Taken back without ending: nothing turned, nothing stepped.
+                guard !held, swipeAxis != nil else { return }
+                swipeAxis = nil
+                settleSwipe()
+                if keyCard?.done == false { withAnimation(.easeIn(duration: 0.2)) { keyCard = nil } }
+            }
             .overlay {
-                if let keyFlash {
-                    Text(keyFlash)
-                        .font(.system(size: 64, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 28).padding(.vertical, 12)
-                        .background(Color.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 18))
+                if let keyCard {
+                    KeyCardView(card: keyCard)
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
@@ -390,46 +408,90 @@ struct ScoreStandView: View {
         }
     }
 
-    /// A swipe in 연주 모드: the way it mostly went decides. Sideways turns,
-    /// up raises the key a semitone, down lowers it.
+    /// A swipe in 연주 모드, let go: sideways turns — or the page goes back
+    /// whole — and up or down steps the key, if carried past `keyReach`.
     private func swiped(_ value: DragGesture.Value) {
+        let axis = swipeAxis
+        swipeAxis = nil
+        // Two fingers scrolling a tall page are not a swipe (below).
         guard swipeTurns, Date().timeIntervalSince(lastPinch) > 0.4, let item,
               !(pagesScroll.scrollView.map { $0.isDragging || $0.isDecelerating } ?? false) else {
             settleSwipe()
+            dropKeyCard()
             return
         }
-        // Two fingers scrolling a tall page are not a swipe (above).
         let dx = value.translation.width, dy = value.translation.height
-        let reach = 50.0
-        if abs(dx) > abs(dy) * 1.2, abs(value.predictedEndTranslation.width) > reach {
+        switch axis {
+        case .horizontal?:
+            // A page on only when drawn a good way across, or flicked:
+            // anything less goes back, the page whole again. A nudge
+            // turned the page mid-song.
             let step = dx < 0 ? 1 : -1
-            if canTurn(step) { slide(step) } else { settleSwipe() }
-        } else if abs(dy) > abs(dx) * 1.2, abs(value.predictedEndTranslation.height) > reach {
-            settleSwipe()
+            let width = max(pagerWidth, 320), speed = value.velocity.width
+            let turns = abs(dx) > width * 0.3 || (abs(speed) > 500 && (speed < 0) == (dx < 0))
+            if turns, canTurn(step) { slide(step) } else { settleSwipe() }
+        case .vertical?:
+            let step = keyStep(dy)
+            guard step != 0 else { dropKeyCard(); return }
             Task {
-                await model.stepAsking(item, dy < 0 ? 1 : -1)
-                guard let state = model.states[item.id], let root = state.targetRoot else { return }
-                let name = ScoreStandModel.name(root, flats: state.useFlats)
-                withAnimation(.easeOut(duration: 0.12)) { keyFlash = name }
+                await model.stepAsking(item, step)
+                let card = KeyCard(name: keyCardName(item, stepped: 0), step: step, done: true)
+                withAnimation(.easeOut(duration: 0.12)) { keyCard = card }
                 try? await Task.sleep(for: .milliseconds(900))
-                if keyFlash == name { withAnimation(.easeIn(duration: 0.25)) { keyFlash = nil } }
+                if keyCard == card { withAnimation(.easeIn(duration: 0.25)) { keyCard = nil } }
             }
-        } else {
+        case nil:
             settleSwipe()
         }
     }
 
-    /// The page drawn with a sideways swipe as it goes — held back where
-    /// there is no page to turn to. Up and down, the key: it stays put.
+    /// A swipe in 연주 모드 as it goes. Its way is taken from where it
+    /// first went. Sideways, the page follows the finger — held back where
+    /// there is no page to turn to. Up or down, the key card: the key as
+    /// it is, then the key it would step to once past `keyReach`.
     private func swiping(_ value: DragGesture.Value) {
         guard swipeTurns, Date().timeIntervalSince(lastPinch) > 0.4,
-              !(pagesScroll.scrollView.map { $0.isDragging || $0.isDecelerating } ?? false) else { return }
-        let dx = value.translation.width, dy = value.translation.height
-        if abs(dx) > abs(dy) * 1.2 {
-            swipeShift = canTurn(dx < 0 ? 1 : -1) ? dx : dx * 0.25
-        } else if swipeShift != 0 {
+              !(pagesScroll.scrollView.map { $0.isDragging || $0.isDecelerating } ?? false) else {
             settleSwipe()
+            dropKeyCard()
+            return
         }
+        let dx = value.translation.width, dy = value.translation.height
+        if swipeAxis == nil { swipeAxis = abs(dx) >= abs(dy) ? .horizontal : .vertical }
+        switch swipeAxis {
+        case .horizontal?:
+            swipeShift = canTurn(dx < 0 ? 1 : -1) ? dx : dx * 0.25
+        case .vertical?:
+            guard let item else { return }
+            let step = keyStep(dy)
+            let card = KeyCard(name: keyCardName(item, stepped: step), step: step)
+            if keyCard != card { withAnimation(.easeOut(duration: 0.12)) { keyCard = card } }
+        case nil:
+            break
+        }
+    }
+
+    /// Up a semitone, down one, or none: only past `keyReach`.
+    private func keyStep(_ dy: CGFloat) -> Int {
+        dy <= -Self.keyReach ? 1 : dy >= Self.keyReach ? -1 : 0
+    }
+
+    /// The key the song is in — or would be, stepped — as the card shows
+    /// it: its name where the chart's key is known, else how far from the
+    /// print.
+    private func keyCardName(_ item: ScoreStandItem, stepped delta: Int) -> String {
+        guard var state = model.states[item.id] else { return "원키" }
+        if delta != 0 {
+            state.shift = ScoreStandModel.stepped(state.shift, delta)
+            state.showsOriginal = false
+        }
+        return ScoreStandModel.keyName(state) ?? shiftLabel(state)
+    }
+
+    /// The card gone, unless it is saying a step was taken.
+    private func dropKeyCard() {
+        guard keyCard != nil, keyCard?.done == false else { return }
+        withAnimation(.easeIn(duration: 0.2)) { keyCard = nil }
     }
 
     private func settleSwipe() {
@@ -2687,12 +2749,18 @@ final class ScoreStandModel: ObservableObject {
         step(item, delta)
     }
 
+    /// A shift a semitone or more on, kept within -5…+6: the key nearest
+    /// the print either way.
+    static func stepped(_ shift: Int, _ delta: Int) -> Int {
+        var next = shift + delta
+        if next > 6 { next -= 12 }
+        if next < -5 { next += 12 }
+        return next
+    }
+
     func step(_ item: ScoreStandItem, _ delta: Int) {
         update(item) { state in
-            var next = state.shift + delta
-            if next > 6 { next -= 12 }
-            if next < -5 { next += 12 }
-            state.shift = next
+            state.shift = Self.stepped(state.shift, delta)
             state.showsOriginal = false
         }
         if let shift = states[item.id]?.shift { Self.saveShift(shift, for: item.id) }
@@ -4210,6 +4278,37 @@ private struct ScreenPage: ViewModifier {
     }
 }
 
+/// The key card of a swipe in 연주 모드 (`keyCard`): the key, and which
+/// way it is stepping — the arrow lit once the swipe has gone far enough.
+struct KeyCard: Equatable {
+    var name: String
+    var step: Int
+    /// Taken: the finger has lifted and the key stepped.
+    var done = false
+}
+
+private struct KeyCardView: View {
+    let card: KeyCard
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Image(systemName: "chevron.up")
+                .opacity(card.step > 0 ? 1 : 0.25)
+            Text(card.name)
+                .font(.system(size: 64, weight: .bold))
+                .contentTransition(.numericText(value: Double(card.step)))
+            Image(systemName: "chevron.down")
+                .opacity(card.step < 0 ? 1 : 0.25)
+        }
+        .font(.system(size: 22, weight: .bold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 28).padding(.vertical, 12)
+        // Lighter than a dark page, so it reads as a card over it.
+        .background(Color(white: 0.2).opacity(0.92), in: RoundedRectangle(cornerRadius: 18))
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// ▲ key ▼, small in a corner in 연주 모드: a song that steps up for its
 /// last chorus is stepped up there and then, the bars left away. Faint, so
 /// it is not read as part of the page.
@@ -4425,11 +4524,14 @@ extension ScoreStandModel {
     /// The song as it goes into a 콘티 put up from this device.
     static func manifestSong(_ item: ScoreStandItem, videoId: String?) -> ContiManifest.Song {
         let saved = ScoreEditStore.load(item.id)
-        let chart = saved.map { ContiManifestChart(pages: $0.pages, lyrics: ScoreLyricFixStore.load(item.id)) }
+        let lyrics = ScoreLyricFixStore.load(item.id)
+        let chart = saved.map { ContiManifestChart(pages: $0.pages, lyrics: lyrics) }
         let text = chart.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
+        // A lyric corrected is a correction as a chord moved is.
+        let corrected = saved?.edited == true || !lyrics.isEmpty
         return .init(title: item.song, videoId: videoId, key: playedKey(item) ?? item.teamKey,
                      fileId: item.attachment.fileId, pages: item.pages, chart: text,
-                     correctedAt: saved?.edited == true ? saved?.correctedAt : nil)
+                     correctedAt: corrected ? saved?.correctedAt : nil)
     }
 
     /// Reads a chart's chords on this device and keeps them — before a 콘티
@@ -4465,9 +4567,13 @@ extension ScoreStandModel {
             guard let text = song.chart,
                   let chart = try? JSONDecoder().decode(ContiManifestChart.self, from: Data(text.utf8)) else { continue }
             let mine = ScoreEditStore.load(item.id)
-            guard ContiManifest.takesPublished(localEdited: mine?.edited ?? false, localCorrectedAt: mine?.correctedAt,
+            let myLyrics = ScoreLyricFixStore.load(item.id)
+            // A lyric corrected here is a correction too: the chart put up
+            // without it took it away each time the stand opened.
+            guard ContiManifest.takesPublished(localEdited: mine?.edited == true || !myLyrics.isEmpty,
+                                               localCorrectedAt: mine?.correctedAt,
                                                publishedCorrectedAt: song.correctedAt) else { continue }
-            if mine?.pages == chart.pages, ScoreLyricFixStore.load(item.id) == chart.lyrics { continue }
+            if mine?.pages == chart.pages, myLyrics == chart.lyrics { continue }
             ScoreEditStore.write(.init(pages: chart.pages, edited: song.correctedAt != nil, version: ScoreRecognition.version,
                                        marksCorrections: true, correctedAt: song.correctedAt), for: item.id)
             ScoreLyricFixStore.save(chart.lyrics, for: item.id)
