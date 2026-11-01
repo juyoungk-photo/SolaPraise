@@ -18,6 +18,10 @@
 //  헌신찬양; a tap on it opens 곡 정보, where that, its title and its key
 //  are set — here, with the 순서, not in the song's 📎 menu of files.
 //
+//  Choosing the songs starts here too: 재생목록에서 찬양 채우기 (run by
+//  ServicePrepView once this has closed — its picker and review are sheets
+//  of their own) and the 키별 찬양 목록, to look up what else is in a key.
+//
 //  Nothing is written until 저장. Dragging is exploratory — you try the
 //  bridge before the second chorus, then put it back — and writing every
 //  intermediate order to a sheet the whole team is reading would broadcast
@@ -32,6 +36,10 @@ struct ReorderPlanSheet: View {
 
     let service: TeamService
     let sheetId: String?
+    /// False while a fill is still being written.
+    var canFill = true
+    /// 재생목록에서 찬양 채우기: closes this, and the picker comes up.
+    var onFill: (() -> Void)?
 
     /// Identity by position at open, not by order-and-title: two rows can
     /// share both (a song sung twice, or rows a broken append numbered
@@ -51,6 +59,7 @@ struct ReorderPlanSheet: View {
     @State private var addingSong: AddPlanItemSheet.Mode?
     /// The song open in 곡 정보: title, key, 헌금송 / 헌신찬양.
     @State private var editingSong: Line?
+    @State private var showsLibrary = false
 
     var body: some View {
         NavigationStack {
@@ -114,6 +123,26 @@ struct ReorderPlanSheet: View {
                     Text("헌금 찬양·헌신 찬양: 최근 곡을 고르면 영상과 키가 함께 들어갑니다.")
                 }
 
+                Section {
+                    if let onFill {
+                        Button(action: onFill) {
+                            Label("재생목록에서 찬양 채우기", systemImage: "square.and.arrow.down")
+                        }
+                        // Closing drops a drag not yet saved.
+                        .disabled(changed || !canFill)
+                    }
+                    // Choosing the next song: the 찬양 곡 목록 by 원키.
+                    Button { showsLibrary = true } label: {
+                        Label("키별 찬양 목록", systemImage: "music.note.list")
+                    }
+                } footer: {
+                    if onFill != nil {
+                        Text(changed
+                             ? "재생목록에서 채우려면 먼저 지금 순서를 저장하세요."
+                             : "재생목록의 곡을 이 예배의 찬양으로 넣습니다 — 넣기 전에 제목과 키를 확인합니다.")
+                    }
+                }
+
                 if let errorMessage {
                     Section {
                         Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
@@ -147,6 +176,7 @@ struct ReorderPlanSheet: View {
         .sheet(isPresented: Binding(get: { addingSong != nil }, set: { if !$0 { addingSong = nil } }), onDismiss: merge) {
             AddPlanItemSheet(service: service, mode: addingSong ?? .plain).environmentObject(team)
         }
+        .sheet(isPresented: $showsLibrary) { SongLibraryView() }
         .sheet(item: $editingSong) { line in
             SongInfoSheet(item: line.item,
                           churchPrayer: team.churchNote(for: service)?.offeringPrayer,

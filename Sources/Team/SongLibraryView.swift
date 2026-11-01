@@ -45,7 +45,7 @@ struct SongLibraryView: View {
                     }
                 }
             }
-            .navigationTitle("찬양 곡 목록")
+            .navigationTitle("키별 찬양 목록")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "곡 · 아티스트 · 태그")

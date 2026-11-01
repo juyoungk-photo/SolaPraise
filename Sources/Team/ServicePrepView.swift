@@ -219,7 +219,8 @@ struct ServicePrepView: View {
     @State private var reordering: TeamService?
     /// 순서 요약 보내기's paragraph, open to edit.
     @State private var summary: ContiSummaryDraft?
-    @State private var showsLibrary = false
+    /// 재생목록에서 찬양 채우기, asked from inside 순서 추가 및 조정.
+    @State private var fillAfterReorder: TeamService?
     /// The song open in 곡 정보.
     @State private var songInfo: SongInfoTarget?
     /// 순서에 넣기 from the church sheet: which service is being written, and
@@ -431,8 +432,16 @@ struct ServicePrepView: View {
             .fullScreenCover(item: $standOpen) { standCover($0) }
             .fullScreenCover(item: $standSong) { songCover($0) }
             .sheet(item: $responding) { ResponseSheet(service: $0) }
-            .sheet(item: $reordering) { service in
-                ReorderPlanSheet(service: service, sheetId: sheetId)
+            .sheet(item: $reordering, onDismiss: {
+                // 「재생목록에서 찬양 채우기」 chosen inside it: the picker
+                // comes up once it has gone — two sheets cannot be up at once.
+                guard let service = fillAfterReorder else { return }
+                fillAfterReorder = nil
+                fillingFrom = service
+            }) { service in
+                ReorderPlanSheet(service: service, sheetId: sheetId,
+                                 canFill: !isPushing,
+                                 onFill: { fillAfterReorder = service; reordering = nil })
                     .environmentObject(team)
             }
             .sheet(item: $summary) { ContiSummarySheet(draft: $0) }
@@ -1110,7 +1119,7 @@ struct ServicePrepView: View {
             churchNoteBlock(service)
 
             if items.isEmpty {
-                Text("아직 순서가 없습니다. 아래에서 한 줄씩 더하거나, 재생목록으로 찬양을 한 번에 채울 수 있습니다.")
+                Text("아직 순서가 없습니다. 아래 「순서 추가 및 조정」에서 한 줄씩 더하거나, 재생목록으로 찬양을 한 번에 채울 수 있습니다.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
@@ -1138,7 +1147,9 @@ struct ServicePrepView: View {
             servicePDFRow(service)
 
             // Then one button for adding, moving and removing lines — a
-            // line added at the end is usually moved next.
+            // line added at the end is usually moved next. Filling from a
+            // playlist and the 키별 찬양 목록 live inside it too (user,
+            // 2026-10-31): all of choosing the songs in one place.
             if !team.isReadOnly {
                 Button {
                     // Asked here, before the sheet: a sign-in cannot come up
@@ -1149,13 +1160,14 @@ struct ServicePrepView: View {
                 }
                 .buttonStyle(.borderless)
             }
-            // Choosing the next song: the 찬양 곡 목록 by 원키.
-            Button {
-                showsLibrary = true
-            } label: {
-                Label("키별 찬양 곡 목록", systemImage: "music.note.list")
+            // The fill runs here, after 순서 추가 및 조정 has closed: what
+            // was written is said under the 순서.
+            if isPushing {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("재생목록에서 찬양을 채우는 중…").font(.caption).foregroundStyle(.secondary)
+                }
             }
-            .buttonStyle(.borderless)
             // For the team's chat: who is on what, what is still open, who
             // has not answered, and the sheet for anyone without the app.
             Button {
@@ -1174,22 +1186,6 @@ struct ServicePrepView: View {
                 }
                 .buttonStyle(.borderless)
             }
-
-            // A sheet rather than a menu. The menu could only list the
-            // playlists pinned in the 찬양 tab — two, on most devices — and
-            // the one a leader wants is usually the one they just built and
-            // never pinned. The sheet lists everything in the account, and
-            // carries the + that makes this service its own.
-            Button {
-                fillingFrom = service
-            } label: {
-                HStack {
-                    Label("재생목록에서 찬양 채우기", systemImage: "square.and.arrow.down")
-                    Spacer()
-                    if isPushing { ProgressView().controlSize(.small) }
-                }
-            }
-            .disabled(isPushing)
 
             // The other way: the 콘티 written out to a playlist, so the set
             // can be listened through in YouTube.
@@ -2151,7 +2147,6 @@ struct ServicePrepView: View {
     /// 「콘티 vN 올리기」, asked before it is done.
     private func publishAlert<Content: View>(_ content: Content) -> some View {
         content
-        .sheet(isPresented: $showsLibrary) { SongLibraryView() }
         .sheet(item: $songInfo) { target in songInfoSheet(target) }
         .alert(publishing.map { "콘티 v\(team.nextContiVersion(for: $0.service)) 올리기" } ?? "",
                isPresented: Binding(get: { publishing != nil }, set: { if !$0 { publishing = nil } }),
