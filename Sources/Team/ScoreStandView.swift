@@ -617,6 +617,11 @@ struct ScoreStandView: View {
         }
     }
 
+    /// The name of the 편집 on, at the head of its hint.
+    private static func editMode(_ symbol: String, _ name: String) -> Text {
+        Text("\(Image(systemName: symbol)) \(name)").bold().foregroundStyle(.white) + Text("  ")
+    }
+
     /// 가사 고치기, in the bar beside the size buttons — which size the
     /// lyrics while it is on: the lyrics read — now, if this chart's never
     /// were — and drawn over the page to be checked and corrected. Pressed
@@ -1228,11 +1233,16 @@ struct ScoreStandView: View {
                         // 원본 on and off must not move the page either.
                         let printed = state?.showsOriginal == true
                         let lyrics = lyricsFor == item.id
+                        // Which of the two 편집 is on, first and in white: a
+                        // tap means a chord in one and a syllable in the
+                        // other, and the page alone did not say which.
                         ZStack(alignment: .topLeading) {
-                            Text("코드를 끌어서 옮기고, 눌러서 고치거나 지우세요. 빠진 코드는 그 자리를 누르면 읽어 봅니다 — 「+ 코드」로 넣어도 됩니다. 지운 코드는 점선 상자를 누르면 되살아납니다. 「원본」으로 인쇄된 악보와 비교하세요. 페이지는 두 손가락으로 넘깁니다.")
+                            (Self.editMode("music.note", "코드 편집")
+                             + Text("코드를 끌어서 옮기고, 눌러서 고치거나 지우세요. 빠진 코드는 그 자리를 누르면 읽어 봅니다 — 「+ 코드」로 넣어도 됩니다. 가사는 「가사」로 고칩니다. 지운 코드는 점선 상자를 누르면 되살아납니다. 「원본」으로 인쇄된 악보와 비교하세요. 페이지는 두 손가락으로 넘깁니다."))
                                 .foregroundStyle(Color.accentColor)
                                 .opacity(printed || lyrics ? 0 : 1)
-                            Text("색 칸이 읽은 가사, 하늘색은 고친 곳입니다. 틀린 곳을 누르면 고쳐서 팀원에게 보냅니다. 칸 없이 남은 글자는 읽지 못한 곳 — 「원본」으로 비교하세요.")
+                            (Self.editMode("character.cursor.ibeam", "가사 편집")
+                             + Text("틀린 음절을 누르면 고쳐서 팀원에게 보냅니다. 색 칸이 읽은 가사, 하늘색은 고친 곳 — 「A」로 크기를 바꾸고, 「가사」를 다시 누르면 코드 편집으로 돌아갑니다."))
                                 .foregroundStyle(Color.accentColor)
                                 .opacity(lyrics && !printed ? 1 : 0)
                             Text("원본을 보는 중 — 편집은 멈춥니다. 「원본」을 다시 누르면 이어서 편집합니다.")
