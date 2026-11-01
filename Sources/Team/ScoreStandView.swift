@@ -2115,7 +2115,7 @@ private struct ScorePageView: View {
                             // A syllable cleared by hand — a mark read as
                             // one — is left as printed.
                             ForEach(Array(lyricFixes.filter { !$0.to.isEmpty }.enumerated()), id: \.offset) { _, fix in
-                                if let box = fix.box {
+                                if let box = fix.ink ?? fix.box {
                                     syllableView(ScoreChart.Word(text: fix.to, box: box), corrected: true,
                                                  plain: bare, size: size)
                                 }
@@ -2124,7 +2124,8 @@ private struct ScorePageView: View {
                         if let lyrics {
                             ForEach(Array(lyrics.enumerated()), id: \.offset) { index, line in
                                 ForEach(Array(line.words.enumerated()), id: \.offset) { w, word in
-                                    syllableView(word, corrected: correctedLyrics.contains(LyricSpot(line: index, word: w)),
+                                    syllableView(ScoreChart.Word(text: word.text, box: line.ink(w), held: word.held),
+                                                 corrected: correctedLyrics.contains(LyricSpot(line: index, word: w)),
                                                  scale: lyricScale, size: size)
                                 }
                                 lyricLabel(line, index: index, size: size)
@@ -2970,6 +2971,19 @@ final class ScoreStandModel: ObservableObject {
                 image.map { PageLyricStore.lines(for: $0, chords: chords) } ?? []
             }.value
             lyricPages[item.id] = pages
+            #if DEBUG
+            if DebugHarness.args.contains("-uiTestLyricBoxes"), let lines = pages[index],
+               let size = state.pages[index].image.cgImage.map({ CGSize(width: $0.width, height: $0.height) }) {
+                for line in lines.prefix(4) {
+                    for (w, word) in line.words.enumerated() {
+                        let b = word.box, k = line.ink(w)
+                        print(String(format: "[LyricBox] %@ box x%.0f-%.0f y%.0f-%.0f ink x%.0f-%.0f y%.0f-%.0f", word.text,
+                                     b.minX * size.width, b.maxX * size.width, b.minY * size.height, b.maxY * size.height,
+                                     k.minX * size.width, k.maxX * size.width, k.minY * size.height, k.maxY * size.height))
+                    }
+                }
+            }
+            #endif
         }
         lyricProgress[item.id] = nil
     }
@@ -3021,7 +3035,7 @@ final class ScoreStandModel: ObservableObject {
         guard let state = states[item.id], state.pages.indices.contains(page),
               let lines = readLyrics(item, page: page), lines.indices.contains(line),
               lines[line].words.indices.contains(word) else { return nil }
-        let mark = lines[line].words[word].box
+        let mark = lines[line].ink(word)
         let ink = lines[line].box
         let area = CGRect(x: mark.midX - 0.22, y: ink.minY - ink.height * 0.8, width: 0.44, height: ink.height * 2.6)
         return Self.cut(state.pages[page], area: area, mark: mark)

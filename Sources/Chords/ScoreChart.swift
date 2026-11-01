@@ -41,8 +41,9 @@ enum ScoreChart {
     /// 3: lyrics read stacked in one pass, syllables boxed by their ink,
     /// chords placed by where their note is, cells keep their place.
     /// 4: the lyrics as the 가사 reader read them, the hand's corrections
-    /// laid over them, when the stand has them.
-    static let version = 4
+    /// laid over them, when the stand has them. 5: a held syllable's box
+    /// on the syllable, not its dash.
+    static let version = 5
 
     struct ChordMark {
         let id: UUID
@@ -773,19 +774,33 @@ enum ScoreChart {
             for y in y0...y1 where gray[y * width + x] < 150 { dark += 1; if dark > 1 { return true } }
             return false
         }
-        guard var first = (x0...x1).first(where: inkedColumn), let last = (x0...x1).reversed().first(where: inkedColumn),
+        guard var first = (x0...x1).first(where: inkedColumn), var last = (x0...x1).reversed().first(where: inkedColumn),
               last > first else { return word }
         if isKorean(word.text), last - first > (y1 - y0) * 13 / 10 {
-            // One syllable, inked wider than a syllable is: the glyph is at
-            // the right of Vision's box, and what stands apart to its left —
-            // the dash before it, 「- 사」 — is not it. Its own strokes are
-            // never a third of its height apart.
+            // One syllable, inked wider than a syllable is: what stands
+            // apart from it is a dash — before it, 「- 사」, or after it, a
+            // held 「니 -」 — and it is the tallest of the pieces: a dash is
+            // a few rows of ink. Its own strokes are never a third of its
+            // height apart. (The rightmost piece was taken, and a held
+            // syllable's box went to its dash.)
             let apart = max(2, (y1 - y0) / 3)
-            var x = last, blank = 0
-            first = last
-            while x > x0 {
-                x -= 1
-                if inkedColumn(x) { first = x; blank = 0 } else { blank += 1; if blank > apart { break } }
+            var pieces: [ClosedRange<Int>] = []
+            var start: Int?, end = first, blank = 0
+            for x in first...last {
+                if inkedColumn(x) {
+                    if start == nil { start = x }
+                    end = x; blank = 0
+                } else if let s = start {
+                    blank += 1
+                    if blank > apart { pieces.append(s...end); start = nil }
+                }
+            }
+            if let s = start { pieces.append(s...end) }
+            func tall(_ piece: ClosedRange<Int>) -> Int {
+                (y0...y1).filter { y in piece.contains { gray[y * width + $0] < 150 } }.count
+            }
+            if let piece = pieces.max(by: { (tall($0), $0.upperBound) < (tall($1), $1.upperBound) }) {
+                first = piece.lowerBound; last = piece.upperBound
             }
         }
         var out = word

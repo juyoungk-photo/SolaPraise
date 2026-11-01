@@ -79,13 +79,16 @@ struct CheckXFDF {
 
         // A lyric corrected on the page: its page and box go and come back.
         let onPage = XFDF.Lyric(system: -1, bar: -1, cell: -1, verse: -1, from: "냐", to: "나",
-                                part: 1, box: CGRect(x: 0.25, y: 0.5, width: 0.02, height: 0.015))
+                                part: 1, box: CGRect(x: 0.25, y: 0.5, width: 0.02, height: 0.015),
+                                ink: CGRect(x: 0.251, y: 0.502, width: 0.018, height: 0.011))
         let byChord = XFDF.Lyric(system: 0, bar: 1, cell: 2, verse: 0, from: "가", to: "거", chord: "c1", step: 1)
         let lyricXML = XFDF.encode(XFDF.Document(pages: [[], []], lyrics: [onPage, byChord]), pdfPages: [0, 1], sizes: [])
         let lyricsBack = XFDF.decode(lyricXML)?.lyrics ?? []
         expect(lyricsBack.count, 2, "both lyric fixes")
         expect(lyricsBack.first?.part, 1, "the page fix's page")
         expect(lyricsBack.first?.box.map { [$0.minX, $0.minY, $0.width, $0.height] }, [0.25, 0.5, 0.02, 0.015], "and box")
+        expect(lyricsBack.first?.ink.map { [$0.minX, $0.minY, $0.width, $0.height] }, [0.251, 0.502, 0.018, 0.011],
+               "and where its ink is, to draw it on")
         expect(lyricsBack.last?.box == nil && lyricsBack.last?.part == nil && lyricsBack.last?.chord == "c1", true,
                "a 코드표 fix stays one")
 

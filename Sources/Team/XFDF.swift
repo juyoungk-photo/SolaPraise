@@ -65,6 +65,8 @@ enum XFDF {
         /// syllable's box as read, as a share of the page, origin top-left.
         var part: Int? = nil
         var box: CGRect? = nil
+        /// Where its ink is, to draw the correction on.
+        var ink: CGRect? = nil
     }
 
     /// A stroke drawn by hand — pen or highlighter — as XFDF's <ink>.
@@ -210,6 +212,7 @@ enum XFDF {
             + (lyric.step.map { " sp:step=\"\($0)\"" } ?? "")
             + (lyric.part.map { " sp:part=\"\($0)\"" } ?? "")
             + (lyric.box.map { " sp:box=\"\(numbers($0))\"" } ?? "")
+            + (lyric.ink.map { " sp:ink=\"\(numbers($0))\"" } ?? "")
             + " sp:from=\"\(escape(lyric.from))\"><contents>\(escape(lyric.to))</contents></freetext>"
     }
 
@@ -348,7 +351,8 @@ enum XFDF {
                                     cell: int(attributes["sp:cell"]), verse: int(attributes["sp:verse"]),
                                     from: attributes["sp:from"] ?? "", to: text,
                                     chord: attributes["sp:chord"], step: attributes["sp:step"].flatMap(Int.init),
-                                    part: attributes["sp:part"].flatMap(Int.init), box: rect(attributes["sp:box"])))
+                                    part: attributes["sp:part"].flatMap(Int.init), box: rect(attributes["sp:box"]),
+                                    ink: rect(attributes["sp:ink"])))
                 return
             }
             let offset = attributes["sp:offset"].map { value -> CGSize in
