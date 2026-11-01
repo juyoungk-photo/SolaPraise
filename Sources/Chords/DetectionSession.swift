@@ -16,6 +16,7 @@
 //  speaker, which is what keeps this clear of audio-extraction ToS concerns.
 //
 
+import Accelerate
 import AVFoundation
 import Combine
 import SwiftUI
@@ -58,6 +59,10 @@ final class DetectionSession: ObservableObject {
     /// detector reads in its place is the fifth above, confidently
     /// (Tools/check-bass-detector.swift, the speaker-like case).
     @Published var bassUnavailable: String?
+    /// The pitch classes heard now, each with how loud (a share of the
+    /// loudest), for the one-octave keyboard (beta): no octave, and an
+    /// overtone may faintly light a key nobody played.
+    @Published var heardNotes: [Int: Float] = [:]
     @Published var isRecording = false
     /// Between the tap and the first buffer. Activating the audio session and
     /// starting the engine both block for long enough to be felt, so the UI
@@ -101,6 +106,7 @@ final class DetectionSession: ObservableObject {
     private let bassStrengthFloor: Float = 0.70
     /// When the bass was last heard with confidence.
     private var bassHeardAt: Date?
+    private var lights = KeyboardLights()
 
     init() {
         audio.onBuffer = { [weak self] buffer in
@@ -124,9 +130,13 @@ final class DetectionSession: ObservableObject {
             let pcp = chroma.process(buffer: buffer)
             let bassResult = bass.process(buffer: buffer)
             guard let pcp else { return }
+            var level: Float = 0
+            if let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 {
+                vDSP_rmsqv(samples, 1, &level, vDSP_Length(buffer.frameLength))
+            }
 
             Task { @MainActor in
-                self.handle(chroma: pcp, bass: bassResult)
+                self.handle(chroma: pcp, bass: bassResult, level: level)
             }
         }
     }
@@ -219,6 +229,8 @@ final class DetectionSession: ObservableObject {
         isStarting = false
         keyUpdateTimer?.invalidate()
         keyUpdateTimer = nil
+        lights.reset()
+        heardNotes = [:]
         Task { await stopEngineOffMain() }
     }
 
@@ -262,6 +274,8 @@ final class DetectionSession: ObservableObject {
         currentBass = nil
         bassHeardAt = nil
         bassUnavailable = nil
+        lights.reset()
+        heardNotes = [:]
         startTime = Date()
         isRecording = true
 
@@ -273,9 +287,17 @@ final class DetectionSession: ObservableObject {
         }
     }
 
-    private func handle(chroma pcp: [Float], bass bassResult: BassDetector.Result?) {
-        guard let position = currentPosition() else { return }
+    private func handle(chroma pcp: [Float], bass bassResult: BassDetector.Result?, level: Float) {
+        guard let position = currentPosition() else {
+            // Paused: the keys go dark rather than hold the last chord.
+            if !heardNotes.isEmpty { lights.reset(); heardNotes = [:] }
+            return
+        }
         keyEstimator.add(chroma: pcp)
+        lights.update(chroma: pcp, level: level)
+        // Rounded, so a level that wavers in its third digit redraws nothing.
+        let heard = lights.level.mapValues { ($0 * 10).rounded() / 10 }
+        if heard != heardNotes { heardNotes = heard }
 
         // The device playing the video through its own speaker and hearing
         // it back: no bass reaches the mic, so none is claimed — not on
@@ -340,7 +362,7 @@ final class DetectionSession: ObservableObject {
 
     /// Pitch classes belonging to a chord, used to reject bass notes that are
     /// not part of it.
-    private static func pitchClasses(of chord: Chord) -> Set<Int> {
+    static func pitchClasses(of chord: Chord) -> Set<Int> {
         let intervals: [Int]
         switch chord.quality {
         case .major:      intervals = [0, 4, 7]

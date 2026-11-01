@@ -38,9 +38,13 @@ struct LiveDetectView: View {
                 Text("베이스").foregroundStyle(.secondary)
                 Text(detection.currentBass.map { Chord.sharpNames[$0.pitchClass] } ?? "—")
                     .font(.title2.weight(.bold))
-                    .foregroundStyle(detection.currentBass == nil ? Color.secondary : Color.accentColor)
+                    .foregroundStyle(detection.currentBass == nil ? Color.secondary : OctaveKeyboard.bassColor)
                 Text("베타").font(.caption2).foregroundStyle(.tertiary)
             }
+
+            // The notes heard, on one octave (beta): which notes, not where.
+            OctaveKeyboard(heard: detection.heardNotes, bass: detection.currentBass?.pitchClass,
+                           width: 252, height: 66)
 
             if let key = detection.detectedKey {
                 Text("Key \(key)").font(.headline).foregroundStyle(.secondary)
