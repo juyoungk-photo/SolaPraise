@@ -186,17 +186,29 @@ struct ScoreStandView: View {
     /// 코드표: the page read as bars of chords and lyrics, instead of the
     /// page itself. Remembered on this device.
     @AppStorage("score.showsChart") private var chartChosen = false
-    /// 코드표 is taken down for now (user, 2026-10-29: not yet good enough
-    /// to use) — the 악보·코드표 switch and the ChordPro export are hidden,
-    /// and a 코드표 chosen before opens as 악보. The code stays; this one
-    /// switch brings it back. Both devices alike. A debug build shows it
-    /// with -uiTestChart, to try the rework before the switch goes up.
+    /// 코드표 is a beta, off unless turned on in 설정 (user, 2026-10-31:
+    /// "베타로만" — the reading is good, the line breaking not yet sure).
+    /// Off, the 악보·코드표 switch and the ChordPro export are hidden, and a
+    /// 코드표 chosen before opens as 악보. Both devices alike. A debug build
+    /// also shows it with -uiTestChart, for the simulators.
+    static let betaKey = "score.chartBeta"
+    @AppStorage(ScoreStandView.betaKey) private var chartBeta = false
+    static var chartEnabled: Bool {
+        #if DEBUG
+        if DebugHarness.showChart { return true }
+        #endif
+        return UserDefaults.standard.bool(forKey: betaKey)
+    }
+    private var chartOn: Bool {
+        #if DEBUG
+        if DebugHarness.showChart { return true }
+        #endif
+        return chartBeta
+    }
     #if DEBUG
-    static var chartEnabled: Bool { DebugHarness.showChart }
-    private var showsChart: Bool { Self.chartEnabled }
+    private var showsChart: Bool { DebugHarness.showChart || (chartBeta && chartChosen) }
     #else
-    static let chartEnabled = false
-    private var showsChart: Bool { Self.chartEnabled && chartChosen }
+    private var showsChart: Bool { chartBeta && chartChosen }
     #endif
     /// 어둡게 보기 with 가사 외 흐리게: the page's printed chords go grey
     /// with the rest, so the chords are read and drawn clean over them.
@@ -964,7 +976,7 @@ struct ScoreStandView: View {
                 }
                 // Not while editing: 편집 works on 악보 only. Hidden, not
                 // removed, so the line keeps its height and the page its place.
-                if Self.chartEnabled {
+                if chartOn {
                 Picker("보기", selection: $chartChosen) {
                     Text("악보").tag(false)
                     Text("코드표").tag(true)
