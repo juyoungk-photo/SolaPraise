@@ -141,6 +141,19 @@ struct ScoreStandView: View {
     /// The song the pager was swiped to — as opposed to one turned to by
     /// the arrows or the leader, which the pager is brought to.
     @State private var swipedTo: Int?
+    /// Whether the pager, made anew — after 편집, 그리기 — has been brought
+    /// back to the song on the stand. Until then where it rests says
+    /// nothing: it starts on the first song, and 완료 on the third turned
+    /// the stand back to the first.
+    @State private var pagerPlaced = false
+    /// 연주 모드: how far the page has been drawn sideways by the finger —
+    /// it follows the swipe, then goes, and the next comes in. Read only on
+    /// letting go, it sat still under the finger and then jumped.
+    @State private var swipeShift: CGFloat = 0
+    @State private var pagerWidth: CGFloat = 0
+    /// A song turned to by a swipe's slide: the pager is put there at once,
+    /// under the slide, not scrolled there after it.
+    @State private var pagerJumps = false
     /// 확대: how large the pages are laid out, 1 being the screen's width
     /// (a phone) or the screen (an iPad), up to `maxZoom`. Two fingers
     /// pinch it, as in Preview on a Mac; zoomed, the page pans both ways.
@@ -335,12 +348,15 @@ struct ScoreStandView: View {
     /// pages one at a time.
     private var pagerArea: some View {
         songPager
+            .offset(x: swipeShift)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pagerWidth = $0 }
+            .onChange(of: swipeTurns) { _, on in if !on { swipeShift = 0 } }
             .contentShape(Rectangle())
             .onTapGesture {
                 guard !editing, !drawing else { return }
                 withAnimation(.easeInOut(duration: 0.2)) { fullPage.toggle() }
             }
-            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded(swiped),
+            .simultaneousGesture(DragGesture(minimumDistance: 24).onChanged(swiping).onEnded(swiped),
                                  including: swipeTurns ? .all : .subviews)
             .overlay {
                 if let keyFlash {
@@ -374,14 +390,19 @@ struct ScoreStandView: View {
     /// A swipe in 연주 모드: the way it mostly went decides. Sideways turns,
     /// up raises the key a semitone, down lowers it.
     private func swiped(_ value: DragGesture.Value) {
-        guard swipeTurns, Date().timeIntervalSince(lastPinch) > 0.4, let item else { return }
-        // Two fingers scrolling a tall page are not a swipe.
-        if let scroll = pagesScroll.scrollView, scroll.isDragging || scroll.isDecelerating { return }
+        guard swipeTurns, Date().timeIntervalSince(lastPinch) > 0.4, let item,
+              !(pagesScroll.scrollView.map { $0.isDragging || $0.isDecelerating } ?? false) else {
+            settleSwipe()
+            return
+        }
+        // Two fingers scrolling a tall page are not a swipe (above).
         let dx = value.translation.width, dy = value.translation.height
         let reach = 50.0
         if abs(dx) > abs(dy) * 1.2, abs(value.predictedEndTranslation.width) > reach {
-            turn(dx < 0 ? 1 : -1)
+            let step = dx < 0 ? 1 : -1
+            if canTurn(step) { slide(step) } else { settleSwipe() }
         } else if abs(dy) > abs(dx) * 1.2, abs(value.predictedEndTranslation.height) > reach {
+            settleSwipe()
             Task {
                 await model.stepAsking(item, dy < 0 ? 1 : -1)
                 guard let state = model.states[item.id], let root = state.targetRoot else { return }
@@ -390,18 +411,65 @@ struct ScoreStandView: View {
                 try? await Task.sleep(for: .milliseconds(900))
                 if keyFlash == name { withAnimation(.easeIn(duration: 0.25)) { keyFlash = nil } }
             }
+        } else {
+            settleSwipe()
         }
     }
 
+    /// The page drawn with a sideways swipe as it goes — held back where
+    /// there is no page to turn to. Up and down, the key: it stays put.
+    private func swiping(_ value: DragGesture.Value) {
+        guard swipeTurns, Date().timeIntervalSince(lastPinch) > 0.4,
+              !(pagesScroll.scrollView.map { $0.isDragging || $0.isDecelerating } ?? false) else { return }
+        let dx = value.translation.width, dy = value.translation.height
+        if abs(dx) > abs(dy) * 1.2 {
+            swipeShift = canTurn(dx < 0 ? 1 : -1) ? dx : dx * 0.25
+        } else if swipeShift != 0 {
+            settleSwipe()
+        }
+    }
+
+    private func settleSwipe() {
+        guard swipeShift != 0 else { return }
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.9)) { swipeShift = 0 }
+    }
+
+    /// The page slid off the way it was swiped, the next one in behind it.
+    private func slide(_ step: Int) {
+        let width = max(pagerWidth, 320)
+        withAnimation(.easeIn(duration: 0.12)) { swipeShift = step > 0 ? -width : width }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) {
+                turn(step, animated: false)
+                swipeShift = step > 0 ? width * 0.4 : -width * 0.4
+            }
+            withAnimation(.easeOut(duration: 0.18)) { swipeShift = 0 }
+        }
+    }
+
+    /// Whether there is a page — or a song — that way.
+    private func canTurn(_ step: Int) -> Bool {
+        guard let item else { return false }
+        let count = model.states[item.id]?.pages.count ?? 1
+        return (0..<count).contains((pagePositions[item.id] ?? 0) + step) || items.indices.contains(index + step)
+    }
+
     /// A page on, or back — and past a song's last page, the next song.
-    private func turn(_ step: Int) {
+    private func turn(_ step: Int, animated: Bool = true) {
         guard let item else { return }
         let count = model.states[item.id]?.pages.count ?? 1
         let page = (pagePositions[item.id] ?? 0) + step
         if (0..<count).contains(page) {
-            withAnimation(.easeOut(duration: 0.25)) { pagePositions[item.id] = page }
+            if animated {
+                withAnimation(.easeOut(duration: 0.25)) { pagePositions[item.id] = page }
+            } else {
+                pagePositions[item.id] = page
+            }
         } else {
-            go(step)
+            go(step, animated: animated)
         }
     }
 
@@ -549,26 +617,30 @@ struct ScoreStandView: View {
         }
     }
 
-    /// 가사 고치기, beside 코드 다시 읽기: the lyrics read — now, if this
-    /// chart's never were — and drawn over the page to be checked and
-    /// corrected. Pressed again, put away.
-    private func lyricsButton(_ item: ScoreStandItem) -> some View {
+    /// 가사 고치기, in the bar beside the size buttons — which size the
+    /// lyrics while it is on: the lyrics read — now, if this chart's never
+    /// were — and drawn over the page to be checked and corrected. Pressed
+    /// again, put away. At the top of the page, beside 코드 다시 읽기, it
+    /// was out of the way of the hand and went unseen.
+    ///
+    /// Its room is kept outside 편집 too, empty: the bar is laid out the
+    /// same in both modes, so 편집 and 완료 stay one button in one place.
+    private func lyricsPill(_ item: ScoreStandItem) -> some View {
         let on = lyricsFor == item.id
+        let shown = editing && !showsChart
         return Button {
             if on { lyricsFor = nil; lyricEntry = nil } else {
                 lyricsFor = item.id
                 Task { await model.readLyrics(item) }
             }
         } label: {
-            Label(on ? "가사 닫기" : "가사 고치기", systemImage: on ? "checkmark" : "character.cursor.ibeam")
-                .font(.footnote.weight(.semibold))
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(Capsule().fill(on ? Color.accentColor : Color.clear))
-                .overlay(Capsule().stroke(Color.accentColor, lineWidth: 1))
+            pill(Text("가사").font(.system(size: 16, weight: .semibold)), active: on)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(on ? Color.black : Color.accentColor)
-        .accessibilityLabel(on ? "가사 고치기 끝내기" : "읽은 가사를 악보 위에 보고 고치기")
+        .disabled(model.states[item.id]?.showsOriginal == true)
+        .opacity(shown ? 1 : 0)
+        .allowsHitTesting(shown)
+        .accessibilityHidden(!shown)
+        .accessibilityLabel(on ? "가사 고치기 끝내기" : "가사 고치기 — 읽은 가사를 악보 위에 보고 고치기")
     }
 
     /// A chord tapped in 편집: 코드 고치기 at once, 지우기 inside it — one
@@ -1171,7 +1243,6 @@ struct ScoreStandView: View {
                         .lineLimit(2, reservesSpace: true)
                         HStack(spacing: 8) {
                             rereadButton(item)
-                            lyricsButton(item)
                         }
                         .opacity(printed ? 0.3 : 1)
                         .disabled(printed)
@@ -1257,6 +1328,8 @@ struct ScoreStandView: View {
                             // meant for a syllable, not to look for a chord.
                             lyrics: editing && !drawing && lyricsFor == item.id ? model.shownLyrics(item, page: pageIndex) ?? [] : nil,
                             correctedLyrics: lyricsFor == item.id ? model.correctedLyrics(item, page: pageIndex) : [],
+                            lyricFixes: model.pageLyricFixes(item, page: pageIndex),
+                            lyricScale: model.lyricScale,
                             onTapLyric: { spot in
                                 entry = nil
                                 lyricEntry = LyricEntry(page: pageIndex, line: spot.line, word: spot.word)
@@ -1412,6 +1485,10 @@ struct ScoreStandView: View {
                             // At rest on a song, not passing through.
                             guard abs(-x - page * width) < 1 else { return }
                             let song = Int(page)
+                            guard pagerPlaced else {
+                                if song == index { pagerPlaced = true }
+                                return
+                            }
                             guard song != index, items.indices.contains(song) else { return }
                             swipedTo = song
                             index = song
@@ -1427,9 +1504,26 @@ struct ScoreStandView: View {
                 .onChange(of: index) { _, song in
                     guard song != swipedTo else { swipedTo = nil; return }
                     swipedTo = nil
-                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(song, anchor: .leading) }
+                    if pagerJumps {
+                        pagerJumps = false
+                        proxy.scrollTo(song, anchor: .leading)
+                    } else {
+                        withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(song, anchor: .leading) }
+                    }
                 }
-                .onAppear { proxy.scrollTo(index, anchor: .leading) }
+                // Gone in 편집 and 그리기: when it is made again, its first
+                // word on where it rests comes before it is put back.
+                .onDisappear { pagerPlaced = false }
+                .onAppear {
+                    pagerPlaced = false
+                    proxy.scrollTo(index, anchor: .leading)
+                    // Should the scroll not report coming to rest there, a
+                    // swipe still turns once it has had time to.
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(400))
+                        pagerPlaced = true
+                    }
+                }
             }
             .task(id: "\(index)|\(showsChart)") {
                 // The next song read ahead, so the swipe lands on it ready —
@@ -1569,6 +1663,7 @@ struct ScoreStandView: View {
                 originalButton(item).hiddenOnTitlePage(item)
                 keyGroup(item).hiddenOnTitlePage(item)
                 Spacer(minLength: 12)
+                lyricsPill(item).hiddenOnTitlePage(item)
                 Built { toolGroup(item) }.hiddenOnTitlePage(item)
                 Built { endSlot(item) }
             }
@@ -1579,6 +1674,9 @@ struct ScoreStandView: View {
                     originalButton(item).hiddenOnTitlePage(item)
                     keyGroup(item).hiddenOnTitlePage(item)
                     Spacer(minLength: 0)
+                    // A phone's row of tools is full in 편집: here, at the
+                    // end of the row above them.
+                    lyricsPill(item).hiddenOnTitlePage(item)
                 }
                 .padding(.horizontal, 16)
                 ViewThatFits(in: .horizontal) {
@@ -1724,18 +1822,26 @@ struct ScoreStandView: View {
         // Size, for what is on screen: the chords on this chart — each chart
         // its own, as each is printed at its own size; applies to the export
         // too — or the 코드표, one size for all. Remembered on this device.
-        let smaller = showsChart ? model.chartScale <= 0.61 : model.chordScale(item) <= 0.71
-        let larger = showsChart ? model.chartScale >= 2.39 : model.chordScale(item) >= 2.49
+        // 가사 고치기 on: the lyrics drawn over the page, to read them by.
+        let lyrics = editing && !showsChart && lyricsFor == item.id
+        let range = ScoreStandModel.lyricScaleRange
+        let smaller = lyrics ? model.lyricScale <= range.lowerBound + 0.01
+            : showsChart ? model.chartScale <= 0.61 : model.chordScale(item) <= 0.71
+        let larger = lyrics ? model.lyricScale >= range.upperBound - 0.01
+            : showsChart ? model.chartScale >= 2.39 : model.chordScale(item) >= 2.49
+        let what = lyrics ? "가사" : showsChart ? "코드표" : "코드"
         Button {
-            if showsChart { model.resizeChart(by: -0.05) } else { model.resize(item, by: -0.05) }
+            if lyrics { model.resizeLyrics(by: -0.1) }
+            else if showsChart { model.resizeChart(by: -0.05) } else { model.resize(item, by: -0.05) }
         } label: { pill(Text("A").font(.system(size: 13, weight: .bold))) }
             .disabled(!ready || smaller)
-            .accessibilityLabel(showsChart ? "코드표 글자 작게" : "코드 글자 작게")
+            .accessibilityLabel("\(what) 글자 작게")
         Button {
-            if showsChart { model.resizeChart(by: 0.05) } else { model.resize(item, by: 0.05) }
+            if lyrics { model.resizeLyrics(by: 0.1) }
+            else if showsChart { model.resizeChart(by: 0.05) } else { model.resize(item, by: 0.05) }
         } label: { pill(Text("A").font(.system(size: 21, weight: .bold))) }
             .disabled(!ready || larger)
-            .accessibilityLabel(showsChart ? "코드표 글자 크게" : "코드 글자 크게")
+            .accessibilityLabel("\(what) 글자 크게")
 
         // On the 코드표, where 편집 does nothing, its place is the spacing:
         // the lyrics' room, apart from their size.
@@ -1816,10 +1922,15 @@ struct ScoreStandView: View {
         standPill(content, active: active, wide: wide)
     }
 
-    private func go(_ delta: Int) {
+    private func go(_ delta: Int, animated: Bool = true) {
         let target = index + delta
         guard items.indices.contains(target) else { return }
-        withAnimation(.easeOut(duration: 0.18)) { index = target }
+        if animated {
+            withAnimation(.easeOut(duration: 0.18)) { index = target }
+        } else {
+            pagerJumps = true
+            index = target
+        }
     }
 }
 
@@ -1909,6 +2020,12 @@ private struct ScorePageView: View {
     var lyrics: [ScoreLyrics.Line]? = nil
     /// Syllables corrected by hand, in another colour.
     var correctedLyrics: Set<LyricSpot> = []
+    /// The page's corrections, drawn over their print when the lyrics are
+    /// not shown — in every mode, 연주 too: what the team plays from is
+    /// the corrected page. Nothing to read: each fix has its box.
+    var lyricFixes: [LyricFix] = []
+    /// How large 가사 고치기 draws the reading, 1 being its print.
+    var lyricScale: CGFloat = 1
     /// A syllable tapped, or the one nearest the finger.
     var onTapLyric: (LyricSpot) -> Void = { _ in }
 
@@ -1984,10 +2101,21 @@ private struct ScorePageView: View {
                         ForEach(labels) { label in
                             chordView(label, size: size)
                         }
+                        if lyrics == nil {
+                            // A syllable cleared by hand — a mark read as
+                            // one — is left as printed.
+                            ForEach(Array(lyricFixes.filter { !$0.to.isEmpty }.enumerated()), id: \.offset) { _, fix in
+                                if let box = fix.box {
+                                    syllableView(ScoreChart.Word(text: fix.to, box: box), corrected: true,
+                                                 plain: bare, size: size)
+                                }
+                            }
+                        }
                         if let lyrics {
                             ForEach(Array(lyrics.enumerated()), id: \.offset) { index, line in
                                 ForEach(Array(line.words.enumerated()), id: \.offset) { w, word in
-                                    syllableView(word, corrected: correctedLyrics.contains(LyricSpot(line: index, word: w)), size: size)
+                                    syllableView(word, corrected: correctedLyrics.contains(LyricSpot(line: index, word: w)),
+                                                 scale: lyricScale, size: size)
                                 }
                                 lyricLabel(line, index: index, size: size)
                             }
@@ -2021,20 +2149,25 @@ private struct ScorePageView: View {
     /// as print with no box. A box, not a colour of text: on the dark page
     /// the lyrics may already be coloured (색 강조), in any colour there
     /// is. A syllable cleared by hand shows as a dot, to be filled again.
-    private func syllableView(_ word: ScoreChart.Word, corrected: Bool, size: CGSize) -> some View {
+    /// `plain`, in 연주 모드: the correction as if printed, no box.
+    /// `scale`: larger or smaller than the print, about its middle.
+    private func syllableView(_ word: ScoreChart.Word, corrected: Bool, plain: Bool = false, scale: CGFloat = 1,
+                              size: CGSize) -> some View {
         let rect = CGRect(x: word.box.minX * size.width, y: word.box.minY * size.height,
                           width: word.box.width * size.width, height: word.box.height * size.height)
         return Text(word.text.isEmpty ? "·" : word.text)
             // The box is the syllable's ink, a little short of its type.
-            .font(.system(size: max(6, rect.height * 1.15), weight: .semibold))
+            .font(.system(size: max(6, rect.height * 1.15 * scale), weight: .semibold))
             .lineLimit(1)
             .minimumScaleFactor(0.4)
             .foregroundStyle(dark ? Color.white : Color.black)
-            .frame(width: max(rect.width, rect.height) + 4, height: rect.height + 4)
+            .frame(width: max(rect.width, rect.height) * scale + 4, height: rect.height * scale + 4)
             .background {
                 ZStack {
                     dark ? Color.black : Color.white
-                    RoundedRectangle(cornerRadius: 3).fill((corrected ? Color.cyan : Color.accentColor).opacity(dark ? 0.45 : 0.4))
+                    if !plain {
+                        RoundedRectangle(cornerRadius: 3).fill((corrected ? Color.cyan : Color.accentColor).opacity(dark ? 0.45 : 0.4))
+                    }
                 }
             }
             .position(x: rect.midX, y: rect.midY)
@@ -2225,6 +2358,20 @@ final class ScoreStandModel: ObservableObject {
     @Published private(set) var chartScale: CGFloat =
         (UserDefaults.standard.object(forKey: "score.chartScale") as? Double).map { CGFloat($0) } ?? 1
 
+    /// 가사 고치기's own size: the reading drawn over the page, larger
+    /// than its print to be read by, or smaller to see the print round
+    /// it. One for every chart, remembered on this device.
+    @Published private(set) var lyricScale: CGFloat =
+        (UserDefaults.standard.object(forKey: "score.lyricScale") as? Double).map { CGFloat($0) } ?? 1
+
+    static let lyricScaleRange: ClosedRange<CGFloat> = 0.7...2.0
+
+    func resizeLyrics(by step: CGFloat) {
+        let range = Self.lyricScaleRange
+        lyricScale = min(range.upperBound, max(range.lowerBound, ((lyricScale + step) * 10).rounded() / 10))
+        UserDefaults.standard.set(Double(lyricScale), forKey: "score.lyricScale")
+    }
+
     func resizeChart(by step: CGFloat) {
         setChartScale(((chartScale + step) * 20).rounded() / 20)
     }
@@ -2248,6 +2395,9 @@ final class ScoreStandModel: ObservableObject {
         // A title page: nothing to download or read.
         if item.isBlank { return }
         if !known { followRemote() }
+        // The lyrics corrected on the page, shown over their print from
+        // the start: a few boxes and words off the disk, no reading.
+        if lyricFixes[item.id] == nil { lyricFixes[item.id] = ScoreLyricFixStore.load(item.id) }
         defer { readIfInRoom() }
         if states[item.id] != nil { return }
         if let cached = Self.cache[item.id] {
@@ -2763,7 +2913,7 @@ final class ScoreStandModel: ObservableObject {
     /// same words at once.
     private func shareLyricFixes(_ item: ScoreStandItem, _ fixes: [LyricFix]) {
         ScoreLyricFixStore.save(fixes, for: item.id)
-        if lyricFixes[item.id] != nil { lyricFixes[item.id] = fixes }
+        lyricFixes[item.id] = fixes
         if var saved = ScoreEditStore.load(item.id) {
             saved.correctedAt = Date()
             ScoreEditStore.write(saved, for: item.id)
@@ -2776,7 +2926,7 @@ final class ScoreStandModel: ObservableObject {
     /// lyrics are shown.
     private func takeLyricFixes(_ item: ScoreStandItem, _ fixes: [LyricFix]) {
         ScoreLyricFixStore.save(fixes, for: item.id)
-        if lyricFixes[item.id] != nil { lyricFixes[item.id] = fixes }
+        lyricFixes[item.id] = fixes
         charts[item.id] = nil
     }
 
@@ -2787,7 +2937,8 @@ final class ScoreStandModel: ObservableObject {
     /// never in 연주 모드, and kept by the page (PageLyricStore): a page is
     /// read once, and a chart opened again is not read again.
     @Published private(set) var lyricPages: [String: [[ScoreLyrics.Line]?]] = [:]
-    /// The lyric fixes of each chart whose lyrics have been asked for.
+    /// The lyric fixes of each chart opened: drawn over the print always,
+    /// laid over the reading in 가사 고치기.
     @Published private(set) var lyricFixes: [String: [LyricFix]] = [:]
     /// A reading under way: how many pages are done, of how many.
     @Published private(set) var lyricProgress: [String: LyricProgress] = [:]
@@ -2811,6 +2962,12 @@ final class ScoreStandModel: ObservableObject {
             lyricPages[item.id] = pages
         }
         lyricProgress[item.id] = nil
+    }
+
+    /// The corrections made on a page (가사 고치기), each with its box:
+    /// drawn over the print whether or not the lyrics are shown.
+    func pageLyricFixes(_ item: ScoreStandItem, page: Int) -> [LyricFix] {
+        (lyricFixes[item.id] ?? []).filter { $0.page == page && $0.box != nil }
     }
 
     /// A page's lyrics as read, before any correction.
