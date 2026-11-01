@@ -944,7 +944,8 @@ struct ScoreStandView: View {
                 // goes on the line under it.
                 if sizeClass == .regular { DarkPagesButton() }
                 // The file itself, in Drive: to check what was uploaded.
-                if !item.attachment.fileId.hasPrefix("local-") {
+                // A title page has none.
+                if !item.attachment.fileId.hasPrefix("local-") && !item.isBlank {
                     Button { openFile(item.attachment.url) } label: {
                         Image(systemName: "link")
                             .font(.system(size: 15, weight: .semibold))
@@ -1448,31 +1449,31 @@ struct ScoreStandView: View {
     private func controls(_ item: ScoreStandItem) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                originalButton(item)
-                keyGroup(item)
+                originalButton(item).hiddenOnTitlePage(item)
+                keyGroup(item).hiddenOnTitlePage(item)
                 Spacer(minLength: 12)
-                Built { toolGroup(item) }
+                Built { toolGroup(item) }.hiddenOnTitlePage(item)
                 Built { endSlot(item) }
             }
             .padding(.horizontal, 16)
 
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    originalButton(item)
-                    keyGroup(item)
+                    originalButton(item).hiddenOnTitlePage(item)
+                    keyGroup(item).hiddenOnTitlePage(item)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 16)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         Spacer(minLength: 0)
-                        Built { toolGroup(item) }
+                        Built { toolGroup(item) }.hiddenOnTitlePage(item)
                         Built { endSlot(item) }
                     }
                     .padding(.horizontal, 16)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            Built { toolGroup(item) }
+                            Built { toolGroup(item) }.hiddenOnTitlePage(item)
                             Built { endSlot(item) }
                         }
                         .padding(.horizontal, 16)
@@ -3856,5 +3857,18 @@ extension ScoreStandModel {
             ScoreLyricFixStore.save(chart.lyrics, for: item.id)
             cache[item.id] = nil
         }
+    }
+}
+
+private extension View {
+    /// A song with no chart yet has nothing to show as printed, no key to
+    /// step and nothing to edit or draw on: 원본, the key, A/A, 편집 and
+    /// 그리기 are not shown on its title page. Hidden, not removed, so the
+    /// bar keeps its size and the page its place; 공유 and the song arrows
+    /// stay.
+    func hiddenOnTitlePage(_ item: ScoreStandItem) -> some View {
+        opacity(item.isBlank ? 0 : 1)
+            .allowsHitTesting(!item.isBlank)
+            .accessibilityHidden(item.isBlank)
     }
 }
