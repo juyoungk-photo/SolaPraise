@@ -20,7 +20,8 @@ enum ScoreRecognition {
     /// Raised whenever recognition changes what it finds. A chart read by
     /// an older version and never corrected by hand is read again, so an
     /// improvement reaches charts already opened — not only new ones.
-    static let version = 9
+    /// 10: an optional chord keeps its brackets, 「(E7)」.
+    static let version = 10
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {
@@ -193,7 +194,8 @@ enum ScoreRecognition {
                     // What a syllable is misread as is short and plain —
                     // 「A」, 「A6」 — never a slash chord or a 「sus4」.
                     guard !glyphRead.contains(item.id),
-                          item.original.count <= 3, !item.original.contains("/") else { return false }
+                          ScoreChordText.optionalMarks(item.original).bare.count <= 3,
+                          !item.original.contains("/") else { return false }
                     let probe = CGRect(x: item.box.minX, y: item.box.minY,
                                        width: item.box.width, height: item.box.height * 2)
                     let lines = inkLines(probe, in: image).filter { run in
@@ -962,6 +964,14 @@ enum ScoreRecognition {
     /// Measured on a real lead sheet: these alone were five of the missed
     /// chords on one page.
     static func repairedChordWord(_ raw: String) -> String {
+        // 「(Fim)」: an optional chord is repaired inside its brackets, and
+        // keeps them (ScoreChordText.optionalMarks).
+        let marks = ScoreChordText.optionalMarks(raw)
+        guard marks.opens || marks.closes else { return repairedBareWord(raw) }
+        return ScoreChordText.marked(repairedBareWord(marks.bare), like: raw)
+    }
+
+    private static func repairedBareWord(_ raw: String) -> String {
         var word = raw
         if let match = word.range(of: #"^(?:[|Il1]*\d*\.|[-–|])+(?=[A-G])"#, options: .regularExpression) {
             word.removeSubrange(match)
@@ -1017,11 +1027,19 @@ enum ScoreRecognition {
     private static func merge(_ incoming: [Found], into found: inout [Found]) {
         for item in incoming {
             let centre = CGPoint(x: item.box.midX, y: item.box.midY)
-            let duplicate = found.contains { existing in
+            let duplicate = found.firstIndex { existing in
                 existing.box.insetBy(dx: -0.004, dy: -0.004).contains(centre)
                     || item.box.contains(CGPoint(x: existing.box.midX, y: existing.box.midY))
             }
-            if !duplicate { found.append(item) }
+            guard let duplicate else { found.append(item); continue }
+            // The same chord, one read with its brackets: kept with them —
+            // 「(E7)」 is an optional chord, and the first read lost that.
+            let mine = ScoreChordText.optionalMarks(found[duplicate].original)
+            let theirs = ScoreChordText.optionalMarks(item.original)
+            if mine.bare == theirs.bare, !mine.opens, !mine.closes, theirs.opens || theirs.closes {
+                found[duplicate] = Found(original: item.original, box: found[duplicate].box.union(item.box),
+                                         confidence: found[duplicate].confidence)
+            }
         }
     }
 

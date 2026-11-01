@@ -187,6 +187,14 @@ final class AudioEngine: ObservableObject {
         }
     }
 
+    /// Sound going out of the device's own speaker (or earpiece) — which
+    /// has next to no response below ~200 Hz, where the bass is.
+    static var playsThroughBuiltInSpeaker: Bool {
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains {
+            $0.portType == .builtInSpeaker || $0.portType == .builtInReceiver
+        }
+    }
+
     /// Whether something other than the built-in microphone is plugged in.
     ///
     /// Readable before the engine starts, so a screen can decide whether to

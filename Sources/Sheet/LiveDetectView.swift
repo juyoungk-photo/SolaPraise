@@ -33,6 +33,19 @@ struct LiveDetectView: View {
                 .contentTransition(.numericText())
                 .animation(.easeOut(duration: 0.15), value: detection.currentChord)
 
+            // The bass on its own (beta): what a player follows first.
+            HStack(spacing: 6) {
+                Text("베이스").foregroundStyle(.secondary)
+                Text(detection.currentBass.map { Chord.sharpNames[$0.pitchClass] } ?? "—")
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(detection.currentBass == nil ? Color.secondary : OctaveKeyboard.bassColor)
+                Text("베타").font(.caption2).foregroundStyle(.tertiary)
+            }
+
+            // The notes heard, on one octave (beta): which notes, not where.
+            OctaveKeyboard(heard: detection.heardNotes, bass: detection.currentBass?.pitchClass,
+                           width: 252, height: 66)
+
             if let key = detection.detectedKey {
                 Text("Key \(key)").font(.headline).foregroundStyle(.secondary)
             }

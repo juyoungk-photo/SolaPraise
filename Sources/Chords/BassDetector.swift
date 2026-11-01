@@ -84,7 +84,11 @@ final class BassDetector {
     struct Result {
         let pitchClass: Int           // 0..11
         let strength: Float           // 0..1 confidence
-        let strongestMidi: Int        // MIDI note number of the dominant bass bin
+        /// The bass note with its octave: the LOWEST strong peak of the
+        /// winning pitch class. It was the strongest peak in the band, and
+        /// under G/B that was the chord's own B3, not the bass's B1
+        /// (Tools/check-bass-detector.swift).
+        let midi: Int
     }
 
     /// Feed PCM; returns the most likely bass pitch class (or nil if
@@ -136,8 +140,7 @@ final class BassDetector {
 
         var pcEnergy = [Float](repeating: 0, count: 12)
         var bandTotal: Float = 0
-        var bestMag: Float = 0
-        var bestMidi: Int = 48    // C3 fallback
+        var peaks: [(midi: Int, magnitude: Float)] = []
 
         // Peaks only, not every bin.
         //
@@ -170,10 +173,7 @@ final class BassDetector {
             let weight = Float(maxHz / max(f, minHz))
             pcEnergy[pc] += m * weight
             bandTotal += m * weight
-            if m > bestMag {
-                bestMag = m
-                bestMidi = midi
-            }
+            peaks.append((midi, m))
         }
         guard bandTotal > 1e-4 else { return nil }
 
@@ -199,6 +199,12 @@ final class BassDetector {
         // Require the winner to be meaningfully stronger than average.
         guard strength > 0.18 else { return nil }
 
-        return Result(pitchClass: bestPC, strength: strength, strongestMidi: bestMidi)
+        // The octave: the lowest peak of that pitch class that is a note
+        // rather than the window's skirt — a third of its strongest.
+        let ofClass = peaks.filter { (($0.midi % 12) + 12) % 12 == bestPC }
+        let loudest = ofClass.map(\.magnitude).max() ?? 0
+        let midi = ofClass.filter { $0.magnitude >= loudest / 3 }.map(\.midi).min() ?? 48
+
+        return Result(pitchClass: bestPC, strength: strength, midi: midi)
     }
 }

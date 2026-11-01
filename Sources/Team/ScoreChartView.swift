@@ -17,7 +17,8 @@
 //  repeats (𝄆 𝄇), and 가사 고치기 on a line, which corrects the staff it
 //  was read from.
 //
-//  Same on both devices; a phone wraps the line sooner.
+//  Same on both devices; each breaks the lines at phrases for the width
+//  it has (ChordProSheet.reflow) — a phone sooner, an iPad later.
 //
 
 import SwiftUI
@@ -42,6 +43,10 @@ struct ScoreChartView: View {
     private var lyricFont: Font { .system(size: 18 * scale * deviceScale) }
     private var labelFont: Font { .system(size: 13 * scale * deviceScale, weight: .semibold) }
 
+    /// The width the words have, measured: each section's lines are broken
+    /// again for it — at phrases, as wide as this screen and size allow.
+    @State private var width: CGFloat = 0
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22 * spacing) {
@@ -51,7 +56,10 @@ struct ScoreChartView: View {
                         .foregroundStyle(.white.opacity(0.5))
                 }
                 ForEach(Array(song.sections.enumerated()), id: \.offset) { _, section in
-                    sectionView(section)
+                    sectionView(width > 0
+                                ? ChordProSheet.reflow(section, width: lineLimit - (section.kind == .chorus ? 14 : 0),
+                                                       measure: lineWidth)
+                                : section)
                 }
                 Text(onEditLine == nil
                      ? "악보에서 읽은 코드와 가사입니다. 틀린 글자가 있을 수 있으니 악보와 함께 확인하세요."
@@ -60,10 +68,31 @@ struct ScoreChartView: View {
                     .foregroundStyle(.white.opacity(0.45))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .padding(.horizontal, 16)
             .padding(.top, 24)
             .padding(.bottom, 12)
         }
+    }
+
+    /// How long a line may run: the screen's width, but no more than a
+    /// phrase or two — on an iPad a line the width of the screen ran three
+    /// phrases together, and the eye lost its place coming back.
+    private var lineLimit: CGFloat { min(width, 480 * scale * deviceScale) }
+
+    /// A line of these words as drawn here: each piece as wide as its
+    /// syllables or its chord, the gaps between words, the repeat marks.
+    private func lineWidth(_ words: [ChordProSheet.Word]) -> CGFloat {
+        let instrumental = words.allSatisfy { $0.pieces.allSatisfy { $0.text.isEmpty } }
+        var total: CGFloat = 0
+        for (index, word) in words.enumerated() {
+            for (p, piece) in word.pieces.enumerated() {
+                total += pieceWidth(piece, lastInWord: p == word.pieces.count - 1, instrumental: instrumental)
+            }
+            if index < words.count - 1 { total += wordGap }
+        }
+        let marks = (words.first?.repeatStart == true ? 1 : 0) + (words.last?.repeatEnd == true ? 1 : 0)
+        return total + CGFloat(marks) * (Self.width("𝄆", UIFont.systemFont(ofSize: lyricSize)) + 4)
     }
 
     // MARK: - Sections

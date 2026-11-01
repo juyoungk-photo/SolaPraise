@@ -152,6 +152,19 @@ struct CheckScoreChords {
 
         check("Bb with flats", ScoreChordText.likelyRoot(of: ["Bb", "F", "Gm", "Eb", "F", "Bb"]) == 10)
 
+        // Optional chords: 「(E7)」 — or a run, 「(A … F#m)」 — keep their
+        // brackets in any key; a raised quality 「G(sus4)」 is not one.
+        let optional: [(String, Int, String?)] = [
+            ("(E7)", 2, "(F#7)"), ("(A", 2, "(B"), ("F#m)", 2, "G#m)"), ("(D/F#)", -2, "(C/E)"),
+            ("G(sus4)", 2, "Asus4"), ("(G(sus4))", 2, "(Asus4)"), ("(", 2, nil), (")", 2, nil), ("()", 2, nil),
+        ]
+        for (written, by, want) in optional {
+            let got = ScoreChordText.transpose(text: written, by: by)
+            check("optional 「\(written)」 +\(by)", got == want, "got \(got ?? "nil")")
+        }
+        check("optional bass alone keeps brackets", ScoreChordText.transposeBassOnly("(/B)", by: 1) == "(/C)")
+        check("optional chords count for the key", ScoreChordText.likelyRoot(of: ["G", "(C)", "D", "(Em7)", "G"]) == 7)
+
         print(failures == 0
               ? "\nall score chord checks passed"
               : "\n\(failures) failure(s)")

@@ -27,6 +27,11 @@
 //  team sheet's id (never the id itself), and only those connect. The
 //  session is encrypted. Running only while a chart is open.
 //
+//  BEYOND THE ROOM: a `remote` transport (FirebaseRelay), when the build
+//  has one, carries the same messages to the team's stands elsewhere —
+//  the corrections, not the leader's page. Each message is taken once,
+//  however many ways it came.
+//
 
 import Foundation
 import MultipeerConnectivity
@@ -128,6 +133,13 @@ final class RehearsalLink: NSObject, ObservableObject {
     private var team = ""
     private var users = 0
     private var handlers: [UUID: (Message) -> Void] = [:]
+    /// What has been taken, so a message heard nearby and from the remote
+    /// both is taken once.
+    private var recent = FirebaseWire.Recent()
+
+    /// The same messages beyond the room; nil when the build has none.
+    /// Set before `start`.
+    var remote: RemoteTransport?
 
     /// The team, as a digest of the sheet id: enough to tell teams apart,
     /// nothing to read the sheet by.
@@ -144,6 +156,7 @@ final class RehearsalLink: NSObject, ObservableObject {
         let peer = MCPeerID(displayName: String(name.prefix(30)).isEmpty ? "팀원" : String(name.prefix(30)))
         me = peer
         instance = UUID().uuidString
+        remote?.start(team: team) { [weak self] message in self?.take(message, via: "remote") }
         let session = MCSession(peer: peer, securityIdentity: nil, encryptionPreference: .required)
         session.delegate = self
         self.session = session
@@ -157,6 +170,7 @@ final class RehearsalLink: NSObject, ObservableObject {
     func stop() {
         users = max(users - 1, 0)
         guard users == 0 else { return }
+        remote?.stop()
         advertiser?.stopAdvertisingPeer()
         browser?.stopBrowsingForPeers()
         session?.disconnect()
@@ -172,11 +186,13 @@ final class RehearsalLink: NSObject, ObservableObject {
     var me_: String { instance }
 
     /// To every device connected, at once and in order.
+    /// The same goes beyond the room as well, for the kinds that do.
     func send(_ message: Message) {
-        guard let session, !session.connectedPeers.isEmpty else { return }
         var message = message
         message.sender = instance
         message.sentAt = Date()
+        if FirebaseWire.relays(message.kind.rawValue) { remote?.post(message) }
+        guard let session, !session.connectedPeers.isEmpty else { return }
         guard let data = try? Self.encoder.encode(message) else { return }
         try? session.send(data, toPeers: session.connectedPeers, with: .reliable)
         #if DEBUG
@@ -233,11 +249,25 @@ final class RehearsalLink: NSObject, ObservableObject {
         handlers[token] = nil
     }
 
+    /// The charts whose messages to hear from beyond the room: the open
+    /// stand's set. The room needs no list — it hears everything.
+    func follow(_ charts: [(fileId: String, key: String)]) {
+        remote?.follow(charts)
+    }
+
     fileprivate func received(_ data: Data) {
         guard let message = try? PropertyListDecoder().decode(Message.self, from: data) else { return }
+        take(message, via: "room \(data.count)B")
+    }
+
+    /// A message to the stands — once, and never this device's own, which
+    /// the remote hears back.
+    private func take(_ message: Message, via: String) {
+        guard message.sender != instance,
+              recent.firstTime(sender: message.sender, sentAt: message.sentAt) else { return }
         #if DEBUG
         let ms = message.sentAt.map { Int(Date().timeIntervalSince($0) * 1000) } ?? -1
-        NSLog("[Room] got \(message.kind.rawValue) \(data.count)B in \(ms)ms")
+        NSLog("[Room] got \(message.kind.rawValue) via \(via) in \(ms)ms")
         #endif
         for handler in handlers.values { handler(message) }
     }
@@ -308,4 +338,14 @@ extension RehearsalLink: MCNearbyServiceBrowserDelegate {
     nonisolated func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) {
         Task { @MainActor in self.refreshPeers() }
     }
+}
+
+/// A way to the team's stands beyond the room (FirebaseRelay): it hears
+/// the charts followed and hands what it hears to `deliver`.
+@MainActor
+protocol RemoteTransport: AnyObject {
+    func start(team: String, deliver: @escaping (RehearsalLink.Message) -> Void)
+    func follow(_ charts: [(fileId: String, key: String)])
+    func post(_ message: RehearsalLink.Message)
+    func stop()
 }

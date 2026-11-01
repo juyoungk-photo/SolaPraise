@@ -58,6 +58,20 @@ struct CheckChordParts {
         expect(ChordParts("Aadd2") == ChordParts(root: "A", quality: "add2"), "Aadd2 on the wheels")
         expect(ChordParts("A2") == ChordParts(root: "A", quality: "2"), "A2 on the wheels")
 
+        // An optional chord, as printed: its brackets kept, read and moved.
+        var optional = ChordParts(root: "E", quality: "7")
+        optional.isOptional = true
+        expect(optional.text == "(E7)", "optional writes 「\(optional.text)」")
+        expect(ChordParts("(E7)") == optional, "「(E7)」 reads back as itself")
+        expect(ScoreChordText.parse(optional.text) != nil, "the stand refuses 「(E7)」")
+        expect(ChordParts("(A")?.opens == true && ChordParts("(A")?.closes == false, "「(A」 opens a run")
+        expect(ChordParts("F#m)")?.closes == true && ChordParts("F#m)")?.opens == false, "「F#m)」 closes a run")
+        expect(ChordParts("(/B)")?.isBassOnly == true && ChordParts("(/B)")?.text == "(/B)", "bass alone, optional")
+        expect(ChordParts("G(sus4)") == nil || ChordParts("G(sus4)")?.isOptional == false, "a raised quality is no bracket")
+        var plain = optional
+        plain.isOptional = false
+        expect(plain.text == "E7", "brackets off")
+
         // Typed the way people type.
         let typed: [(String, ChordParts?)] = [
             ("G", ChordParts(root: "G")),

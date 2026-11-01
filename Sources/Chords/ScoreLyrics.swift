@@ -218,8 +218,9 @@ enum ScoreLyrics {
                                                   : min(1, staff.maxY + staff.height * 4)
             guard bottom > top + gap else { continue }
             let strip = CGRect(x: 0, y: top * height, width: width, height: (bottom - top) * height).integral
-            guard let crop = image.cropping(to: strip) else { continue }
-            let lines = ScoreChart.textLines(in: crop)
+            guard let crop = image.cropping(to: strip),
+                  let gray = ScoreRecognition.grayscale(crop) else { continue }
+            let lines = ScoreChart.textLines(gray: gray, width: crop.width, rows: 0..<crop.height)
             for (n, line) in lines.enumerated() {
                 // Padded, but never past halfway to the line above or
                 // below: three verses printed close had each cut holding
