@@ -950,7 +950,8 @@ struct ScoreStandView: View {
                 // goes on the line under it.
                 if sizeClass == .regular { DarkPagesButton() }
                 // The file itself, in Drive: to check what was uploaded.
-                if !item.attachment.fileId.hasPrefix("local-") {
+                // A title page has none.
+                if !item.attachment.fileId.hasPrefix("local-") && !item.isBlank {
                     Button { openFile(item.attachment.url) } label: {
                         Image(systemName: "link")
                             .font(.system(size: 15, weight: .semibold))
@@ -1454,31 +1455,31 @@ struct ScoreStandView: View {
     private func controls(_ item: ScoreStandItem) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                originalButton(item)
-                keyGroup(item)
+                originalButton(item).hiddenOnTitlePage(item)
+                keyGroup(item).hiddenOnTitlePage(item)
                 Spacer(minLength: 12)
-                Built { toolGroup(item) }
+                Built { toolGroup(item) }.hiddenOnTitlePage(item)
                 Built { endSlot(item) }
             }
             .padding(.horizontal, 16)
 
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    originalButton(item)
-                    keyGroup(item)
+                    originalButton(item).hiddenOnTitlePage(item)
+                    keyGroup(item).hiddenOnTitlePage(item)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 16)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         Spacer(minLength: 0)
-                        Built { toolGroup(item) }
+                        Built { toolGroup(item) }.hiddenOnTitlePage(item)
                         Built { endSlot(item) }
                     }
                     .padding(.horizontal, 16)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            Built { toolGroup(item) }
+                            Built { toolGroup(item) }.hiddenOnTitlePage(item)
                             Built { endSlot(item) }
                         }
                         .padding(.horizontal, 16)
@@ -2047,10 +2048,12 @@ final class ScoreStandModel: ObservableObject {
     private static var cache: [String: State] = [:]
 
     func load(_ item: ScoreStandItem) async {
+        let known = knownItems[item.id] != nil
         knownItems[item.id] = item
         onScreen = item
         // A title page: nothing to download or read.
         if item.isBlank { return }
+        if !known { followRemote() }
         defer { readIfInRoom() }
         if states[item.id] != nil { return }
         if let cached = Self.cache[item.id] {
@@ -2785,12 +2788,26 @@ final class ScoreStandModel: ObservableObject {
     func joinRoom(items: [ScoreStandItem], team sheetId: String?) {
         for item in items where knownItems[item.id] == nil { knownItems[item.id] = item }
         guard linkToken == nil else { return }
+        // Beyond the room too, when the build has a Firebase database.
+        RehearsalLink.shared.remote = FirebaseRelay.isConfigured ? FirebaseRelay.shared : nil
         RehearsalLink.shared.start(team: RehearsalLink.teamTag(sheetId), name: nearbyName)
         linkToken = RehearsalLink.shared.listen { [weak self] message in self?.heard(message) }
+        followRemote()
         beat()
         roomWatch = RehearsalLink.shared.$peers
             .removeDuplicates()
             .sink { [weak self] _ in Task { @MainActor in self?.readIfInRoom() } }
+        remoteWatch = FirebaseRelay.shared.$live
+            .removeDuplicates()
+            .filter { $0 }
+            .sink { [weak self] _ in Task { @MainActor in self?.readIfInRoom() } }
+    }
+
+    /// Every chart of the set, heard from beyond the room — as the room
+    /// hears a change to a song not on screen.
+    private func followRemote() {
+        RehearsalLink.shared.follow(knownItems.values.filter { !$0.isBlank }
+            .map { (fileId: $0.attachment.fileId, key: SharedEdits.key(pages: $0.pages)) })
     }
 
     func leaveRoom() {
@@ -2802,9 +2819,11 @@ final class ScoreStandModel: ObservableObject {
         RehearsalLink.shared.stop()
         self.linkToken = nil
         roomWatch = nil
+        remoteWatch = nil
     }
 
     private var roomWatch: AnyCancellable?
+    private var remoteWatch: AnyCancellable?
     private var onScreen: ScoreStandItem?
 
     /// With someone in the room — someone just come in, or a chart just
@@ -2813,6 +2832,15 @@ final class ScoreStandModel: ObservableObject {
     /// has, so two that differ settle on the one corrected last; and this
     /// member's drawing on it, for whoever has not seen it.
     private func readIfInRoom() {
+        // Only stands elsewhere: which chart this one has, if it is read —
+        // never a wait for an answer before reading, nor every drawing
+        // again, for stands that may not be open at all.
+        if RehearsalLink.shared.peers.isEmpty, FirebaseRelay.shared.live, let item = onScreen,
+           states[item.id]?.isReady == true, states[item.id]?.isReading != true,
+           let pages = states[item.id].flatMap({ $0.isRead ? $0.pages.map(\.chords) : nil }) {
+            send(.digest, item, digest: digest(item, pages), corrected: ScoreEditStore.load(item.id)?.correctedAt)
+            return
+        }
         guard !RehearsalLink.shared.peers.isEmpty, let item = onScreen,
               states[item.id]?.isReady == true, states[item.id]?.isReading != true else { return }
         if let pages = readChords(item) {
@@ -3546,6 +3574,7 @@ private struct NearbyBadge: View {
     /// whose title row the song's name already fills).
     let inRow: Bool
     @ObservedObject private var link = RehearsalLink.shared
+    @ObservedObject private var remote = FirebaseRelay.shared
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
@@ -3571,6 +3600,17 @@ private struct NearbyBadge: View {
                 // Whole, always: a long song name or leader's name gives way.
                 .fixedSize()
                 .accessibilityLabel("근처 팀원 \(link.peers.count)명과 바로 연결됨: \(link.peers.joined(separator: ", "))")
+        } else if remote.live, inRow == (width != .compact) {
+            // Nobody nearby, but fixes still reach the team's stands elsewhere.
+            Label("원격 연결", systemImage: "icloud")
+                .font(.system(size: 13, weight: .semibold))
+                .padding(.horizontal, 8)
+                .frame(height: 30)
+                .background(Color.blue.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityLabel("다른 곳의 팀원 악보와 연결됨: 고친 코드가 바로 갑니다")
         }
     }
 }
@@ -3862,5 +3902,18 @@ extension ScoreStandModel {
             ScoreLyricFixStore.save(chart.lyrics, for: item.id)
             cache[item.id] = nil
         }
+    }
+}
+
+private extension View {
+    /// A song with no chart yet has nothing to show as printed, no key to
+    /// step and nothing to edit or draw on: 원본, the key, A/A, 편집 and
+    /// 그리기 are not shown on its title page. Hidden, not removed, so the
+    /// bar keeps its size and the page its place; 공유 and the song arrows
+    /// stay.
+    func hiddenOnTitlePage(_ item: ScoreStandItem) -> some View {
+        opacity(item.isBlank ? 0 : 1)
+            .allowsHitTesting(!item.isBlank)
+            .accessibilityHidden(item.isBlank)
     }
 }

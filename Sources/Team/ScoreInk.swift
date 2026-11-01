@@ -62,26 +62,6 @@ enum InkBridge {
     }
 }
 
-/// A page as PencilKit drew it, and the size it was drawn at — so it is
-/// laid on a page of another size, on another device, at its place.
-struct RichPage: Codable, Equatable {
-    var data: Data
-    var width: CGFloat
-    var height: CGFloat
-
-    /// Which drawing this is, to tell a new one from the one shown.
-    var key: String {
-        SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// The drawing, scaled to a page `size` points across.
-    func drawing(for size: CGSize) -> PKDrawing? {
-        guard let drawing = try? PKDrawing(data: data), width > 0 else { return nil }
-        let scale = size.width / width
-        return abs(scale - 1) < 0.001 ? drawing : drawing.transformed(using: CGAffineTransform(scaleX: scale, y: scale))
-    }
-}
-
 /// Every layer of a chart kept on the device: this member's, and each
 /// other member's as last heard — by chart (the stand item's id).
 enum ScoreInkStore {

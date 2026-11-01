@@ -45,6 +45,10 @@
 	<string>$(DEV_ACCOUNTS)</string>
 	<key>ESVAPIKey</key>
 	<string>$(ESV_API_KEY)</string>
+	<key>FirebaseAPIKey</key>
+	<string>$(FIREBASE_API_KEY)</string>
+	<key>FirebaseDBHost</key>
+	<string>$(FIREBASE_DB_URL)</string>
 	<key>GIDClientID</key>
 	<string>329323117480-ghhbbnhuo5bp11cgud0q2sbt98fnpmg3.apps.googleusercontent.com</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

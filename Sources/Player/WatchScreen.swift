@@ -1376,30 +1376,34 @@ struct WatchScreen: View {
         #endif
     }
 
-    /// The bass heard now, on its own line under the chords (beta): a
-    /// player follows the bass first, and a slash chord is read from it.
-    /// The line keeps its height whether or not a bass is heard, so the
-    /// chords above do not jump.
+    /// The bass heard now, on its own line under the chords, and the notes
+    /// heard on one octave of keys beside it (both beta): a player follows
+    /// the bass first, and a slash chord is read from it. The line keeps
+    /// its height whether or not anything is heard, so the chords above do
+    /// not jump.
     private var bassLine: some View {
         HStack(spacing: 6) {
-            if let reason = detection.bassUnavailable {
-                Image(systemName: "speaker.slash")
-                Text(reason).lineLimit(2)
-            } else {
-                Text("베이스").foregroundStyle(.secondary)
-                Text(detection.currentBass.map { Chord.sharpNames[$0.pitchClass] } ?? "—")
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                    .foregroundStyle(detection.currentBass == nil ? Color.secondary : Color.accentColor)
-                    .contentTransition(.numericText())
-                    .animation(.easeOut(duration: 0.15), value: detection.currentBass?.pitchClass)
-                Text("베타").font(.caption2).foregroundStyle(.tertiary)
+            Group {
+                if let reason = detection.bassUnavailable {
+                    Image(systemName: "speaker.slash")
+                    Text(reason).lineLimit(3)
+                } else {
+                    Text("베이스").foregroundStyle(.secondary)
+                    Text(detection.currentBass.map { Chord.sharpNames[$0.pitchClass] } ?? "—")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundStyle(detection.currentBass == nil ? Color.secondary : OctaveKeyboard.bassColor)
+                        .contentTransition(.numericText())
+                        .animation(.easeOut(duration: 0.15), value: detection.currentBass?.pitchClass)
+                    Text("베타").font(.caption2).foregroundStyle(.tertiary)
+                }
             }
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
+            OctaveKeyboard(heard: detection.heardNotes, bass: detection.currentBass?.pitchClass)
         }
         .font(.caption)
         .foregroundStyle(.secondary)
-        .frame(minHeight: 26)
-        .accessibilityElement(children: .combine)
+        .frame(minHeight: 40)
     }
 
     /// The last chords heard, oldest left, the newest largest at the right.
@@ -1442,6 +1446,9 @@ struct WatchScreen: View {
                 detection.history.append(DetectedChord(chord: Chord(root: step.0, quality: step.1),
                                                        timestamp: Double(i), confidence: 0.8))
                 detection.currentBass = BassDetector.Result(pitchClass: step.0, strength: 0.8, midi: 36 + step.0)
+                detection.heardNotes = Dictionary(uniqueKeysWithValues:
+                    DetectionSession.pitchClasses(of: Chord(root: step.0, quality: step.1))
+                        .map { ($0, $0 == step.0 ? Float(1) : 0.5) })
             }
         }
         #endif
