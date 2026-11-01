@@ -1170,12 +1170,14 @@ struct ServicePrepView: View {
             }
             // For the team's chat: who is on what, what is still open, who
             // has not answered, and the sheet for anyone without the app.
-            Button {
-                SharePresenter.present(items: [rosterText(service)])
-            } label: {
-                Label("배정표 보내기", systemImage: "paperplane")
+            if Self.sendsRoster {
+                Button {
+                    SharePresenter.present(items: [rosterText(service)])
+                } label: {
+                    Label("배정표 보내기", systemImage: "paperplane")
+                }
+                .buttonStyle(.borderless)
             }
-            .buttonStyle(.borderless)
             // The 콘티 as the short paragraph the team passes around: the
             // songs with their keys, the 헌금·헌신 찬양, the rehearsal.
             if items.contains(where: { $0.kind == .song }) {
@@ -1861,6 +1863,11 @@ struct ServicePrepView: View {
             }
         }
     }
+
+    /// 배정표 보내기 is taken down for now (user, 2026-10-31: hardly used;
+    /// the team sends 순서 요약 보내기 instead). The code stays (and
+    /// RosterMessage with it); this one switch brings it back. Both devices.
+    static let sendsRoster = false
 
     /// 배정표 보내기's message for a service: the parts as the row's chips
     /// show them — who answered for a part and whom the leader put on one —
