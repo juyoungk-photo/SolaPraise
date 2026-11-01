@@ -1550,11 +1550,16 @@ struct ScoreStandView: View {
                 // two songs.
                 try? await Task.sleep(for: .milliseconds(600))
                 guard !Task.isCancelled, items.indices.contains(index + 1) else { return }
+                // Taken once: a swipe on to the last song while it was being
+                // made ready left `index + 1` past the end, and the stand
+                // crashed.
+                let next = items[index + 1]
                 #if DEBUG
-                HitchLog.mark("read ahead \(items[index + 1].song)")
+                HitchLog.mark("read ahead \(next.song)")
                 #endif
-                await model.prefetch(items[index + 1])
-                if showsChartFor(items[index + 1]) { await model.loadChart(items[index + 1]) }
+                await model.prefetch(next)
+                guard !Task.isCancelled else { return }
+                if showsChartFor(next) { await model.loadChart(next) }
             }
         }
     }
