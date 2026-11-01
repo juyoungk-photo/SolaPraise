@@ -1908,9 +1908,19 @@ struct ServicePrepView: View {
                         .filter { ContiSummary.isDevotion($0.role) }
                         .map { (part: $0.role, who: $0.who) })
             }
+        // The service's own playlist if it has one, else the team's — where
+        // 재생목록으로 내보내기 puts the 콘티.
+        let playlist: ContiSummary.Playlist? = {
+            if let own = service.playlistId, !own.isEmpty, let url = YouTubeID.playlistURL(own) {
+                return .init(title: nil, url: url)
+            }
+            let id = TeamPlaylist.id
+            guard !id.isEmpty, let url = YouTubeID.playlistURL(id) else { return nil }
+            return .init(title: TeamPlaylist.title, url: url)
+        }()
         return ContiSummary.text(day: service.date, service: service.title, songs: songs,
                                  dedication: team.churchNote(for: service)?.dedicationSong,
-                                 rehearsal: rehearsal)
+                                 rehearsal: rehearsal, playlist: playlist)
     }
 
     /// Hour and minute of a time as the sheet writes it — 「9:30 AM」 or

@@ -64,6 +64,25 @@ struct CheckContiSummary {
         —
         """, "bare")
 
+        // The playlist last, after the closing mark, its link on a line of its own.
+        let link = URL(string: "https://www.youtube.com/playlist?list=PLexample")!
+        expect(ContiSummary.text(day: day, service: "금요 Worship",
+                                 songs: [.init(title: "곡", key: nil, role: .plain)],
+                                 playlist: .init(title: "팀 콘티", url: link), calendar: calendar), """
+        10/25 금요 Worship
+
+        1. 곡
+        —
+
+        팀 콘티
+        https://www.youtube.com/playlist?list=PLexample
+        """, "playlist")
+        expect(ContiSummary.text(day: day, service: "금요 Worship",
+                                 songs: [.init(title: "곡", key: nil, role: .plain)],
+                                 playlist: .init(title: nil, url: link), calendar: calendar)
+                .hasSuffix("—\n\n찬양 재생목록\nhttps://www.youtube.com/playlist?list=PLexample"),
+               true, "untitled playlist")
+
         // The church sheet's 헌신찬양 when no song is marked; ignored when one is.
         let fromChurch = ContiSummary.text(day: day, service: "주일예배",
                                            songs: [.init(title: "곡", key: "C", role: .plain)],

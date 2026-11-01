@@ -14,11 +14,21 @@
 //      팀연습: 11시 (시편인도: 이름)
 //      —
 //
+//      CCC 찬양콘티
+//      https://www.youtube.com/playlist?list=…
+//
 //  WHY: once the 콘티 is set, a leader retyped exactly this into the chat
 //  every week, from the 순서 already on the screen. The songs are numbered
 //  as sung; the 헌금 and 헌신 찬양 stand apart, as they come at another
 //  point in the service. The text opens editable before it is sent — the
 //  rehearsal is not always on the sheet.
+//
+//  The playlist last, after the closing mark (user, 2026-10-31): once the
+//  콘티 is in it, its link is shared again with the songs. It is the
+//  service's own (Schedule tab's 재생목록 column) when it has one, else the
+//  team's (설정 › 팀 콘티 재생목록, usually CCC 찬양콘티) — the one
+//  「재생목록으로 내보내기」 writes to. Its own line, so a chat app shows
+//  the link's preview.
 //
 //  Pure, so the wording is checked (Tools/check-conti-summary.swift).
 //
@@ -44,8 +54,15 @@ enum ContiSummary {
 
     /// - dedication: the church sheet's 헌신찬양, used only when no song of
     ///   the 순서 is marked as one.
+    struct Playlist {
+        /// 「CCC 찬양콘티」; nil when not known — a service's own playlist.
+        let title: String?
+        let url: URL
+    }
+
     static func text(day: Date, service: String, songs: [Song], dedication: String? = nil,
-                     rehearsal: Rehearsal? = nil, calendar: Calendar = .current) -> String {
+                     rehearsal: Rehearsal? = nil, playlist: Playlist? = nil,
+                     calendar: Calendar = .current) -> String {
         var blocks: [[String]] = [[heading(day: day, service: service, calendar: calendar)]]
 
         let plain = songs.filter { $0.role == .plain }
@@ -69,6 +86,10 @@ enum ContiSummary {
         if !extras.isEmpty { blocks.append(extras) }
         // The closing mark under whatever came last.
         blocks[blocks.count - 1].append("—")
+        if let playlist {
+            let title = playlist.title?.trimmingCharacters(in: .whitespaces)
+            blocks.append([(title?.isEmpty == false ? title! : "찬양 재생목록"), playlist.url.absoluteString])
+        }
 
         return blocks.map { $0.joined(separator: "\n") }.joined(separator: "\n\n")
     }
