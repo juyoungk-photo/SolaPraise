@@ -965,12 +965,17 @@ enum ScoreChart {
                     let tokenStart = words.count
                     let count = token.filter { $0.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) } }.count
                     // Only a word of syllables and dashes: a verse number
-                    // before it, 「3.주」, is ink of its own.
-                    let plain = token.allSatisfy { char in
+                    // before it, 「3.주」, is ink of its own — the syllables
+                    // are found from after it.
+                    var body = range
+                    if let number = token.range(of: #"^\d+\."#, options: .regularExpression) {
+                        body = number.upperBound..<range.upperBound
+                    }
+                    let plain = !body.isEmpty && text[body].allSatisfy { char in
                         Self.dashes.contains(char) || char.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }
                     }
                     let inked = plain ? glyphs.flatMap { find in
-                        (try? candidate.boundingBox(for: range)?.boundingBox).flatMap { find($0, count) }
+                        (try? candidate.boundingBox(for: body)?.boundingBox).flatMap { find($0, count) }
                     } : nil
                     var syllable = 0
                     var c = range.lowerBound

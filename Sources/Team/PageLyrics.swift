@@ -33,11 +33,14 @@ enum PageLyricStore {
     }()
 
     /// The page's lyric lines: as kept, or read now — a third of a second
-    /// a page on a Mac — and kept. Off the main thread.
-    static func lines(for image: CGImage) -> [ScoreLyrics.Line] {
+    /// a page on a Mac — and kept. Off the main thread. `chords`, the
+    /// page's chord boxes as they are when first read: they only mark
+    /// where the next staff's chord row starts, so a chord moved later
+    /// does not call for a new reading.
+    static func lines(for image: CGImage, chords: [CGRect]) -> [ScoreLyrics.Line] {
         guard let (key, staves) = DarkPageRenderer.shared.keyAndStaves(image) else { return [] }
         if let kept = load(key) { return kept }
-        let lines = ScoreLyrics.read(image, staves: staves)
+        let lines = ScoreLyrics.read(image, staves: staves, chords: chords)
         save(lines, for: key)
         return lines
     }

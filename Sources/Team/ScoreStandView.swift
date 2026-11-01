@@ -2728,7 +2728,8 @@ final class ScoreStandModel: ObservableObject {
         let systems = await Task.detached(priority: .userInitiated) { () -> [ScoreChart.System] in
             pages.enumerated().flatMap { index, page -> [ScoreChart.System] in
                 guard let image = page.0 else { return [] }
-                let lines = LyricFixes.apply(fixes, toPage: index, lines: PageLyricStore.lines(for: image))
+                let lines = LyricFixes.apply(fixes, toPage: index,
+                                             lines: PageLyricStore.lines(for: image, chords: page.1.map(\.box)))
                 return ScoreChart.read(image, chords: page.1, words: lines.flatMap(\.words).filter { !$0.text.isEmpty })
             }
         }.value
@@ -2791,8 +2792,9 @@ final class ScoreStandModel: ObservableObject {
         for (done, index) in todo.enumerated() {
             lyricProgress[item.id] = LyricProgress(done: done, of: todo.count)
             let image = state.pages[index].image.cgImage
+            let chords = state.pages[index].chords.map(\.placed)
             pages[index] = await Task.detached(priority: .userInitiated) {
-                image.map(PageLyricStore.lines(for:)) ?? []
+                image.map { PageLyricStore.lines(for: $0, chords: chords) } ?? []
             }.value
             lyricPages[item.id] = pages
         }

@@ -3,8 +3,8 @@
 //  SolaPraise
 //
 //  Draws a score page — staves, chords over them, lyric lines under them,
-//  syllable by syllable at known places — then runs the stacked lyric
-//  reader (ScoreLyrics) on it and checks what comes back: each line's
+//  syllable by syllable at known places — then runs the lyric reader
+//  (ScoreLyrics, on the 코드표's ScoreChart.lyricWords) on it and checks what comes back: each line's
 //  words, and where each syllable was found.
 //
 //  WHY THIS EXISTS: a lyric reader fails silently. A page read with a
@@ -170,10 +170,6 @@ struct CheckScoreLyrics {
         let verses = drawn.map { $0.map(\.text).joined() }
         check("the 코드표 reads the same verses from it",
               sung == [[verses[0]], [verses[1], verses[2]], [verses[3]]], "got \(sung)")
-
-        check("「티/G#」 is a chord line misread, not a lyric", ScoreLyrics.isMisreadChord("티/G#"))
-        check("「Ffm」 with one syllable is too", ScoreLyrics.isMisreadChord("욬Ffm"))
-        check("「아멘」 and 「내게」 are lyrics", !ScoreLyrics.isMisreadChord("아 멘") && !ScoreLyrics.isMisreadChord("내게"))
 
         // Kept as it is read: a page's reading goes to disk and back.
         let page = ScoreLyrics.Page(lines: lines)
