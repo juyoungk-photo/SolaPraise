@@ -3268,12 +3268,16 @@ final class ScoreStandModel: ObservableObject {
                 mineDrawing: layers.mineDrawings[String(page)])
     }
 
-    /// The pages with their drawings laid on, for a PDF or photos.
+    /// The pages with their drawings and corrected lyrics laid on, for a
+    /// PDF or photos. The lyrics from the disk: a song in the 콘티 not opened
+    /// yet has none loaded here.
     private func inked(_ item: ScoreStandItem, _ pages: [ScoreTransposer.Page]) -> [ScoreTransposer.Page] {
         let layers = inkLayers(item)
+        let lyrics = ScoreLyricFixStore.load(item.id).filter { $0.isOnPage }
         return pages.enumerated().map { index, page in
             var page = page
-            page.ink = InkRender.image(Self.pageInk(layers, page: index), size: page.pointSize)
+            page.ink = InkRender.image(Self.pageInk(layers, page: index), lyrics: lyrics.filter { $0.page == index },
+                                       size: page.pointSize)
             return page
         }
     }
