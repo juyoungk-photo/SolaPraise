@@ -24,6 +24,8 @@ struct ExportToPlaylistSheet: View {
 
     @EnvironmentObject private var team: TeamStore
     @EnvironmentObject private var auth: GoogleAuthManager
+    @EnvironmentObject private var churchYouTube: ChurchYouTubeAuth
+    @EnvironmentObject private var planning: PlanningAuth
     @Environment(\.quotaLedger) private var quota: QuotaLedger!   // for clients only — see Unobserved
     @Environment(\.dismiss) private var dismiss
 
@@ -93,7 +95,7 @@ struct ExportToPlaylistSheet: View {
             VStack(spacing: 0) {
             controls
             List {
-                if !auth.canReadYouTube {
+                if !(auth.canReadYouTube || churchYouTube.isSignedIn) {
                     EmptyView()
                 } else if !loaded {
                     Section {
@@ -159,7 +161,7 @@ struct ExportToPlaylistSheet: View {
                             // Asked first whenever a song would come out.
                             if removals > 0 { confirmingRemoval = true } else { Task { await export() } }
                         }
-                        .disabled(done || !loaded || steps.isEmpty || !auth.isSignedIn)
+                        .disabled(done || !loaded || steps.isEmpty || !canWrite)
                     }
                 }
             }
@@ -207,11 +209,19 @@ struct ExportToPlaylistSheet: View {
                   ? "재생목록에 있던 곡은 콘티 뒤에 그대로 남습니다."
                   : "재생목록이 이 콘티만 담도록 다른 곡은 뺍니다.")
                  + " 아래 목록이 그대로 재생목록이 됩니다 — 끌어서 순서를 바꾸고, 왼쪽으로 밀어 빼세요."
-                 + (auth.isSignedIn ? "" : " 내보내려면 재생목록을 만든 계정(또는 공동 작업자)으로 로그인하세요."))
+                 + (canWrite ? TeamYouTube.email(auth: auth, church: churchYouTube).map { " \($0)으로 씁니다." } ?? ""
+                    : " 내보내려면 재생목록을 만든 계정(또는 공동 작업자)으로 연결하세요."))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
-            if !auth.isSignedIn {
+            if !canWrite {
+                // The church channel first: the team's playlist belongs
+                // there (ChurchYouTubeAuth); a leader's own account second.
+                AccountSignInButton(role: .churchYouTube) {
+                    await churchYouTube.signIn(hint: planning.email)
+                    await loadMine()
+                }
+                .padding(.horizontal, 16)
                 AccountSignInButton(role: .youtube) {
                     await auth.signIn()
                     await loadMine()
@@ -271,10 +281,11 @@ struct ExportToPlaylistSheet: View {
 
     // MARK: - Reading and writing
 
-    private var client: YouTubeAPIClient { AppServices.client(auth: auth, quota: quota) }
+    private var client: YouTubeAPIClient { TeamYouTube.client(auth: auth, quota: quota, church: churchYouTube) }
+    private var canWrite: Bool { TeamYouTube.canWrite(auth: auth, church: churchYouTube) }
 
     private func loadMine() async {
-        guard auth.isSignedIn, let playlists = try? await client.myPlaylists() else { return }
+        guard canWrite, let playlists = try? await client.myPlaylists() else { return }
         mine = playlists.map { Destination(id: $0.id, title: $0.snippet?.title ?? $0.id) }
     }
 
@@ -282,7 +293,7 @@ struct ExportToPlaylistSheet: View {
         loaded = false
         message = nil
         done = false
-        guard let destination, auth.canReadYouTube else { return }
+        guard let destination, auth.canReadYouTube || churchYouTube.isSignedIn else { return }
         do {
             current = try await client.playlistItems(playlistId: destination.id)
             rebuild()

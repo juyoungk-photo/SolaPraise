@@ -53,6 +53,8 @@ struct SolaPraiseApp: App {
     @StateObject private var planning = PlanningAuth()
     /// The account that manages the church's channel, when connected.
     @StateObject private var channelManager = ChannelManagerAuth()
+    /// The church account's YouTube, for the team's playlists, when connected.
+    @StateObject private var churchYouTube = ChurchYouTubeAuth()
     /// App level: the morning alarm opens the app on whichever tab, and
     /// the wait for the stream must outlive any one screen.
     @StateObject private var morning = MorningPlayback()
@@ -94,6 +96,7 @@ struct SolaPraiseApp: App {
                 .environmentObject(team)
                 .environmentObject(planning)
                 .environmentObject(channelManager)
+                .environmentObject(churchYouTube)
                 .environmentObject(morning)
                 .preferredColorScheme(appearance.colorScheme)
                 .onAppear { recordPlays() }

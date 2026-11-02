@@ -19,6 +19,7 @@ struct ServicePrepView: View {
     @Environment(\.playerActions) private var host: PlayerHost!
     @EnvironmentObject private var team: TeamStore
     @EnvironmentObject private var planning: PlanningAuth
+    @EnvironmentObject private var churchYouTube: ChurchYouTubeAuth
     @Environment(\.modelContext) private var modelContext
 
     @Query(sort: [SortDescriptor(\SavedSong.createdAt, order: .reverse)])
@@ -1632,8 +1633,8 @@ struct ServicePrepView: View {
             Button {
                 // The list is in a YouTube account: asked for when pressed,
                 // not a button that silently does nothing.
-                guard auth.isSignedIn else {
-                    AccountPrompter.shared.ask("예배 찬양을 YouTube 재생목록에 보관하려면", for: .youtube)
+                guard TeamYouTube.canWrite(auth: auth, church: churchYouTube) else {
+                    AccountPrompter.shared.ask("예배 찬양을 YouTube 재생목록에 보관하려면", for: .teamPlaylist)
                     return
                 }
                 Task { await archive(service, songs: songs) }
@@ -2956,7 +2957,8 @@ struct ServicePrepView: View {
         let outcome = await archiveStore.archive(
             entries,
             of: service,
-            using: AppServices.client(auth: auth, quota: quota)
+            // The church channel when its YouTube is connected (TeamYouTube).
+            using: TeamYouTube.client(auth: auth, quota: quota, church: churchYouTube)
         )
         // Pin it to 찬양 the moment its id is known.
         //

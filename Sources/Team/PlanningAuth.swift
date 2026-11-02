@@ -82,7 +82,9 @@ class PlanningAuth: NSObject, ObservableObject {
 
     // MARK: - Sign in
 
-    func signIn() async {
+    /// `hint`: the address to offer first on Google's screen — the church
+    /// account, when its YouTube is asked for (ChurchYouTubeAuth).
+    func signIn(hint: String? = nil) async {
         guard !clientId.isEmpty else {
             lastError = "GIDClientID가 Info.plist에 없습니다."
             return
@@ -103,6 +105,7 @@ class PlanningAuth: NSObject, ObservableObject {
             .init(name: "prompt", value: "consent select_account"),
             .init(name: "access_type", value: "offline")
         ]
+        if let hint, !hint.isEmpty { comps.queryItems?.append(.init(name: "login_hint", value: hint)) }
         guard let url = comps.url else { return }
 
         let callbackScheme = String(redirectURI.split(separator: ":").first ?? "")
@@ -354,5 +357,48 @@ final class ChannelManagerAuth: PlanningAuth {
 
     convenience init() {
         self.init(scopes: ChannelManagerAuth.youtubeScopes, storage: "channelManager")
+    }
+}
+
+/// The church account's YouTube, for the team's own playlists — the 보관
+/// list (ServiceArchive) and the 콘티 재생목록 (TeamPlaylist) — so they
+/// live on the church's channel rather than on whichever leader made them.
+///
+/// A grant of its own, for the reason ChannelManagerAuth gives: Google
+/// will not put youtube beside drive.file in one request, so the church
+/// account answers Google twice, once for the sheet and Drive and once
+/// for this. Only whoever keeps the playlists needs it — a member who
+/// listens opens them by link with no sign-in at all. Until it is
+/// connected the team's playlists are written with the YouTube sign-in,
+/// as before (TeamYouTube).
+@MainActor
+final class ChurchYouTubeAuth: PlanningAuth {
+    static let youtubeScopes = [
+        "https://www.googleapis.com/auth/youtube",
+        "openid", "email"
+    ]
+
+    convenience init() {
+        self.init(scopes: ChurchYouTubeAuth.youtubeScopes, storage: "churchYouTube")
+    }
+}
+
+/// Which account writes the team's playlists: the church account's
+/// YouTube when it is connected, else the YouTube sign-in.
+@MainActor
+enum TeamYouTube {
+    static func canWrite(auth: GoogleAuthManager, church: ChurchYouTubeAuth) -> Bool {
+        church.isSignedIn || auth.isSignedIn
+    }
+
+    static func client(auth: GoogleAuthManager, quota: QuotaLedger, church: ChurchYouTubeAuth) -> YouTubeAPIClient {
+        church.isSignedIn
+            ? YouTubeAPIClient(auth: auth, quota: quota, token: { try await church.token() })
+            : AppServices.client(auth: auth, quota: quota)
+    }
+
+    /// The address the team's playlists are written as, for saying so.
+    static func email(auth: GoogleAuthManager, church: ChurchYouTubeAuth) -> String? {
+        church.isSignedIn ? church.email : auth.email
     }
 }

@@ -41,6 +41,7 @@ struct SettingsView: View {
     @EnvironmentObject private var team: TeamStore
     @EnvironmentObject private var planning: PlanningAuth
     @EnvironmentObject private var channelManager: ChannelManagerAuth
+    @EnvironmentObject private var churchYouTube: ChurchYouTubeAuth
     @State private var hasChurchPassword = SharedChannelList.password != nil
     @StateObject private var feed = FeedStore()
     @StateObject private var archive = ServiceArchive()
@@ -717,12 +718,51 @@ struct SettingsView: View {
     /// The two sign-ins, each with what it is for — first in 설정, so which
     /// account does what is the first thing read here (AccountRole).
     ///
-    /// YouTube: the worship and personal playlists, and keeping the 콘티 and
-    /// the songs sung. Church: the person on the team sheet — answering,
-    /// being assigned, the name the team sees — and the charts and 콘티
-    /// PDFs on Drive. Then what needs neither.
+    /// The church account first: it is who the person is to the team — the
+    /// sheet (answering, being assigned, the name the team sees), the
+    /// charts and 콘티 PDFs on Drive, and, with its YouTube connected, the
+    /// team's playlists. Then the person's own YouTube: where they search,
+    /// play and keep their playlists — and, as a collaborator, can edit the
+    /// team's too. Then what needs neither.
     @ViewBuilder
     private var accountSection: some View {
+        Section {
+            if planning.isSignedIn {
+                accountRow(.church, email: planning.email, name: nil, avatar: nil)
+            } else {
+                AccountSignInButton(role: .church, prominent: true, explains: false) {
+                    await planning.signIn()
+                    team.configure(auth: auth, planning: planning)
+                    if let id = TeamSheetSource.current { await team.load(sheetId: id) }
+                }
+            }
+            teamNameRow
+            accountUse("팀 시트", "참석 응답 · 파트 배정 · 순서와 곡 메모",
+                       systemImage: "person.2")
+            accountUse("드라이브", "악보 · 콘티 PDF 올리기" + (planning.isSignedIn ? "" : " — 교회 계정을 연결해야 됩니다"),
+                       systemImage: "icloud.and.arrow.up")
+            teamPlaylistRow
+            if let message = planning.lastError ?? churchYouTube.lastError {
+                Text(message).font(.caption2).foregroundStyle(.orange)
+            }
+            if planning.isSignedIn || churchYouTube.isSignedIn {
+                Button("교회 계정 연결 해제") {
+                    planning.signOut()
+                    churchYouTube.signOut()
+                    team.configure(auth: auth, planning: planning)
+                }
+                .font(.caption)
+            }
+        } header: {
+            Text(AccountRole.church.name)
+        } footer: {
+            if !planning.isSignedIn, auth.isSignedIn, TeamSheetSource.current != nil, let email = auth.email {
+                Text("연결하기 전에는 팀 시트를 YouTube 계정(\(email))으로 씁니다. 교회 주소가 없으면 개인 Gmail도 됩니다 — 팀 시트 Members 탭에 적힌, 그 시트를 편집할 수 있는 주소면 됩니다.")
+            } else {
+                Text("교회 주소가 없으면 개인 Gmail도 됩니다 — 팀 시트 Members 탭에 적힌, 그 시트를 편집할 수 있는 주소면 됩니다.")
+            }
+        }
+
         Section {
             if auth.isSignedIn {
                 accountRow(.youtube, email: auth.email, name: auth.displayName, avatar: auth.avatarURL)
@@ -744,51 +784,18 @@ struct SettingsView: View {
                     }
                 }
             } else {
-                AccountSignInButton(role: .youtube, prominent: true, explains: false) { await auth.signIn() }
+                AccountSignInButton(role: .youtube, explains: false) { await auth.signIn() }
             }
-            accountUse("예배 재생목록", "콘티를 팀 콘티 재생목록으로 내보내기, 재생목록에서 찬양 채우기",
-                       systemImage: "music.note.list")
-            accountUse("내 재생목록", "보관함에서 보기·편집, 영상을 재생목록에 추가",
+            accountUse("내 재생목록", "보관함에서 보기 · 편집, 영상을 재생목록에 추가",
                        systemImage: "play.rectangle.on.rectangle")
-            accountUse("보관", "예배가 끝나면 그날 찬양을 「\(ServiceArchive.playlistTitle)」에 모아 두기",
-                       systemImage: "archivebox")
+            accountUse("팀 재생목록도", churchYouTube.isSignedIn
+                       ? "공동 작업자로 넣어 두면 이 계정으로도 고칠 수 있습니다"
+                       : "교회 계정 YouTube를 연결하기 전에는 이 계정으로 씁니다",
+                       systemImage: "person.2.wave.2")
         } header: {
             Text(AccountRole.youtube.name)
-        }
-
-        Section {
-            if planning.isSignedIn {
-                accountRow(.church, email: planning.email, name: nil, avatar: nil)
-            } else {
-                AccountSignInButton(role: .church, explains: false) {
-                    await planning.signIn()
-                    team.configure(auth: auth, planning: planning)
-                    if let id = TeamSheetSource.current { await team.load(sheetId: id) }
-                }
-            }
-            teamNameRow
-            accountUse("팀 시트", "참석 응답 · 파트 배정 · 순서와 곡 메모",
-                       systemImage: "person.2")
-            accountUse("드라이브", "악보 · 콘티 PDF 올리기" + (planning.isSignedIn ? "" : " — 교회 계정을 연결해야 됩니다"),
-                       systemImage: "icloud.and.arrow.up")
-            if let message = planning.lastError {
-                Text(message).font(.caption2).foregroundStyle(.orange)
-            }
-            if planning.isSignedIn {
-                Button("교회 계정 연결 해제") {
-                    planning.signOut()
-                    team.configure(auth: auth, planning: planning)
-                }
-                .font(.caption)
-            }
-        } header: {
-            Text(AccountRole.church.name)
         } footer: {
-            if !planning.isSignedIn, auth.isSignedIn, TeamSheetSource.current != nil, let email = auth.email {
-                Text("연결하기 전에는 팀 시트를 YouTube 계정(\(email))으로 씁니다. 교회 주소가 없으면 개인 Gmail도 됩니다 — 팀 시트 Members 탭에 적힌, 그 시트를 편집할 수 있는 주소면 됩니다.")
-            } else {
-                Text("교회 주소가 없으면 개인 Gmail도 됩니다 — 팀 시트 Members 탭에 적힌, 그 시트를 편집할 수 있는 주소면 됩니다.")
-            }
+            Text("검색과 재생을 주로 하는 개인 계정(Premium)입니다. 듣기만 하는 팀원은 없어도 됩니다.")
         }
 
         // What needs neither — most of the app.
@@ -797,7 +804,7 @@ struct SettingsView: View {
             accountUse("예배 탭 보기", "읽기 전용 — 팀 시트가 「링크가 있는 모든 사용자」 보기로 공유되어 있을 때",
                        systemImage: "eye")
             accountUse("악보 · 콘티 보기", "올라온 악보와 콘티 PDF는 링크로 열립니다", systemImage: "doc.richtext")
-            if auth.isSignedIn || planning.isSignedIn {
+            if auth.isSignedIn || planning.isSignedIn || churchYouTube.isSignedIn {
                 Button("모두 로그아웃", role: .destructive) {
                     // Both accounts. Signing out of Google while the church
                     // account's refresh token stayed in the Keychain left the
@@ -806,6 +813,7 @@ struct SettingsView: View {
                     // else's name on the answer.
                     auth.signOut()
                     planning.signOut()
+                    churchYouTube.signOut()
                     team.reset()
                     dismiss()
                 }
@@ -814,6 +822,31 @@ struct SettingsView: View {
             Text("로그인 없이")
         } footer: {
             Text("로그인은 쓰는 순간에만 묻습니다 — 응답하거나 재생목록을 고칠 때.")
+        }
+    }
+
+    /// The team's playlists — 보관 and the 콘티 재생목록 — and which account
+    /// writes them: the church account's YouTube when it is connected
+    /// (ChurchYouTubeAuth, a second Google screen for the same account),
+    /// else the YouTube sign-in.
+    @ViewBuilder
+    private var teamPlaylistRow: some View {
+        accountUse("팀 재생목록",
+                   "「\(ServiceArchive.playlistTitle)」 보관 · 콘티를 팀 콘티 재생목록으로 · 예배 재생목록 만들기 — "
+                   + (TeamYouTube.email(auth: auth, church: churchYouTube).map {
+                        churchYouTube.isSignedIn ? "\($0) (교회 계정)" : "\($0) (YouTube 계정)"
+                      } ?? "로그인 필요"),
+                   systemImage: "music.note.list")
+        // After the church account itself: the same account, asked again.
+        if !churchYouTube.isSignedIn, planning.isSignedIn {
+            AccountSignInButton(role: .churchYouTube) {
+                await churchYouTube.signIn(hint: planning.email)
+            }
+        } else if let mine = churchYouTube.email, let church = planning.email,
+                  mine.caseInsensitiveCompare(church) != .orderedSame {
+            Text("YouTube 권한을 준 계정(\(mine))이 교회 계정(\(church))과 다릅니다. 「교회 계정 연결 해제」 뒤 같은 계정으로 다시 연결하세요.")
+                .font(.caption2)
+                .foregroundStyle(.orange)
         }
     }
 
