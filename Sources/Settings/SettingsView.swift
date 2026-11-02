@@ -48,6 +48,7 @@ struct SettingsView: View {
     @AppStorage(TeamNotifications.enabledKey) private var teamNotifications = false
     @State private var refreshNote: String?
     @State private var editingName = false
+    @State private var channelEditing: EditMode = .inactive
     @State private var archiveLink = ""
     @State private var archiveLinked = ServiceArchive.linkedId
     @State private var archiveNote: String?
@@ -61,35 +62,144 @@ struct SettingsView: View {
         return Calendar.current.date(from: c) ?? Date()
     }()
 
+    /// One short page of groups, each opening its own — it had grown into
+    /// one list of nineteen sections, personal choices, the leader's
+    /// one-time setup and API keys in a single scroll (user, 2026-11-02).
+    /// Who the person is to the team first; then what is used every day;
+    /// then listening; then the team; then the app.
     var body: some View {
         NavigationStack {
             Form {
-                accountSection
-                morningSection
-                ForEach(Purpose.allCases) { purpose in
-                    channelSection(for: purpose)
+                Section {
+                    NavigationLink { page("계정") { accountSection } } label: { accountSummary }
                 }
-                appearanceSection
-                playerSection
-                feedFilterSection
-                teamPlaylistSection
-                readingSection
-                refreshSection
-                todaySection
-                studioSection
-                churchChannelSection
-                aboutSection
+
+                Section("매일") {
+                    morningRow
+                    NavigationLink { page("시편 읽기") { readingSection; extraTranslationSection } } label: {
+                        LabeledContent {
+                            Text(notificationsOn ? notifyTime.formatted(date: .omitted, time: .shortened) : "")
+                        } label: {
+                            Label("시편 읽기", systemImage: "book")
+                        }
+                    }
+                }
+
+                Section("듣기") {
+                    NavigationLink { channelsPage } label: {
+                        LabeledContent {
+                            Text("\(channels.count)개")
+                        } label: {
+                            Label("채널", systemImage: "rectangle.stack.badge.play")
+                        }
+                    }
+                    NavigationLink { page("재생") { playerSection; feedFilterSection } } label: {
+                        Label("재생", systemImage: "play.circle")
+                    }
+                    Picker(selection: $appearanceRaw) {
+                        ForEach(AppAppearance.allCases) { option in
+                            Text(option.title).tag(option.rawValue)
+                        }
+                    } label: {
+                        Label("화면", systemImage: "circle.lefthalf.filled")
+                    }
+                }
+
+                Section("찬양팀") {
+                    teamNotificationToggle
+                    NavigationLink { page("팀 재생목록") { teamPlaylistsSection; studioSection } } label: {
+                        Label("팀 재생목록", systemImage: "music.note.list")
+                    }
+                    NavigationLink { page("악보") { scoreSection; musicSheetSection } } label: {
+                        Label("악보", systemImage: "doc.richtext")
+                    }
+                    NavigationLink { page("팀 시트") { teamSheetSection } } label: {
+                        LabeledContent {
+                            Text(TeamSheetSource.current == nil ? "연결 안 됨" : "연결됨")
+                        } label: {
+                            Label("팀 시트", systemImage: "tablecells")
+                        }
+                    }
+                }
+
+                Section("정보") {
+                    NavigationLink { page("오늘 사용량") { todaySection } } label: {
+                        LabeledContent {
+                            Text("\(Int((quota.fractionUsed * 100).rounded()))%")
+                        } label: {
+                            Label("YouTube 사용량", systemImage: "gauge.with.dots.needle.33percent")
+                        }
+                    }
+                    aboutRows
+                }
             }
             .navigationTitle("설정")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { EditButton() }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("완료") { dismiss() }
                 }
             }
             .sheet(item: $addingFor) { purpose in
                 AddChannelView(defaultPurpose: purpose)
+            }
+        }
+    }
+
+    /// A page of 설정: its sections in a form of their own.
+    private func page<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        Form { content() }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Who the person is to the team — the Signup 계정's name and address —
+    /// at the top, opening the accounts.
+    private var accountSummary: some View {
+        let email = team.actingEmail(auth: auth, planning: planning)
+        let name = email.flatMap { team.rosterName(for: $0) }
+        return HStack(spacing: 12) {
+            if let avatar = auth.avatarURL, auth.isSignedIn {
+                CachedAsyncImage(url: avatar) { image in
+                    image.resizable().aspectRatio(contentMode: .fill)
+                } placeholder: {
+                    Circle().fill(.quaternary)
+                }
+                .frame(width: 40, height: 40)
+                .clipShape(Circle())
+            } else {
+                Image(systemName: "person.crop.circle.fill")
+                    .font(.system(size: 36))
+                    .foregroundStyle(.tint)
+                    .frame(width: 40, height: 40)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name ?? (email == nil ? "로그인하지 않음" : "계정"))
+                    .font(.headline)
+                Text(email.map { "Signup · \($0)" } ?? "응답하거나 재생목록을 고치려면 로그인하세요")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// The channels, how they refresh, and the church's own channel.
+    private var channelsPage: some View {
+        page("채널") {
+            ForEach(Purpose.allCases) { purpose in
+                channelSection(for: purpose)
+            }
+            refreshSection
+            churchChannelSection
+        }
+        .environment(\.editMode, $channelEditing)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(channelEditing.isEditing ? "완료" : "편집") {
+                    withAnimation { channelEditing = channelEditing.isEditing ? .inactive : .active }
+                }
             }
         }
     }
@@ -129,7 +239,7 @@ struct SettingsView: View {
             Label(purpose.title, systemImage: purpose.symbolName)
         } footer: {
             if purpose == .word && !items.isEmpty {
-                Text("핀으로 표시한 채널의 최신 영상이 말씀 탭 맨 위 큰 카드가 됩니다. 편집을 눌러 순서를 바꿀 수 있습니다.")
+                Text("핀으로 표시한 채널의 최신 영상이 말씀 탭 맨 위 큰 카드가 됩니다. 오른쪽 위 「편집」으로 순서를 바꿉니다.")
             }
         }
     }
@@ -145,39 +255,18 @@ struct SettingsView: View {
         try? modelContext.save()
     }
 
-    // MARK: - Appearance
-
-    private var appearanceSection: some View {
-        Section {
-            Picker("테마", selection: $appearanceRaw) {
-                ForEach(AppAppearance.allCases) { option in
-                    Text(option.title).tag(option.rawValue)
-                }
-            }
-            .pickerStyle(.segmented)
-        } header: {
-            Text("화면")
-        } footer: {
-            Text("시스템을 고르면 기기 설정을 따라갑니다.")
-        }
-    }
-
     // MARK: - Player
 
-    /// First: it is the one setting here people come back to change.
-    private var morningSection: some View {
-        Section {
-            NavigationLink {
-                MorningAlarmSettingsView()
+    /// The morning alarm: the one setting people come back to change.
+    private var morningRow: some View {
+        NavigationLink {
+            MorningAlarmSettingsView()
+        } label: {
+            LabeledContent {
+                Text(MorningAlarm.isEnabled ? MorningAlarmSettingsView.summary() : "꺼짐")
             } label: {
-                LabeledContent {
-                    Text(MorningAlarm.isEnabled ? MorningAlarmSettingsView.summary() : "꺼짐")
-                } label: {
-                    Label("아침 알람", systemImage: "alarm")
-                }
+                Label("아침 알람", systemImage: "alarm")
             }
-        } footer: {
-            Text("정한 시간에 알람이 울리고, 「예배 틀기」를 누르면 모닝워십 라이브나 찬양을 틉니다.")
         }
     }
 
@@ -187,7 +276,7 @@ struct SettingsView: View {
         } header: {
             Text("플레이어")
         } footer: {
-            Text("플레이어를 내리거나 다른 탭으로 가면, 재생 중인 곡은 PiP 창으로 계속됩니다. 일시정지 중이면 플레이어가 닫힙니다. PiP 창의 「돌아가기」로 플레이어가 다시 열리고, 닫기(✕)를 누르면 끝납니다. 재생 중에 홈으로 나가면 영상이 작은 창(PiP)으로 계속 재생됩니다. 끄거나 PiP 창을 닫으면 앱을 나갈 때 일시정지합니다. YouTube 약관상 영상 없이 소리만 재생할 수는 없습니다.")
+            Text("재생 중에 홈 화면으로 나가면 영상이 작은 창(PiP)으로 계속됩니다. 끄면 앱을 나갈 때 일시정지합니다 — YouTube 약관상 영상 없이 소리만 틀 수는 없습니다.")
         }
     }
 
@@ -218,7 +307,30 @@ struct SettingsView: View {
         }
     }
 
-    private var teamPlaylistSection: some View {
+    /// 배정 · 응답 알림, on the first page: the team setting most people
+    /// want, and it asks for permission the moment it is turned on.
+    private var teamNotificationToggle: some View {
+        Toggle(isOn: Binding(
+            get: { teamNotifications },
+            set: { on in
+                teamNotifications = on
+                // Asked when turned on: the moment the person wants it.
+                if on { Task { if !(await ReadingNotifications.requestAuthorization()) { teamNotifications = false } } }
+            })) {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("배정 · 응답 알림")
+                    Text("새로 배정된 파트, 이번 주 아직 응답하지 않은 예배")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: "bell.badge")
+            }
+        }
+    }
+
+    /// Where 콘티 go out to.
+    private var teamPlaylistsSection: some View {
         Section {
             NavigationLink {
                 TeamPlaylistSettingsView()
@@ -229,33 +341,39 @@ struct SettingsView: View {
                     Label("팀 콘티 재생목록", systemImage: "music.note.list")
                 }
             }
-            NavigationLink {
-                OfferingCallSettingsView()
-            } label: {
-                Label("헌금 안내 문구", systemImage: "gift")
-            }
+        } footer: {
+            Text("예배의 「재생목록으로 내보내기」가 콘티를 넣는 곳입니다. 공동 작업자로 들어가 있는 YouTube 계정으로 씁니다.")
+        }
+    }
+
+    /// How a chart looks on this device, and what is printed with it.
+    @ViewBuilder
+    private var scoreSection: some View {
+        Section {
             Toggle(isOn: $darkPages) {
                 Label("악보 어둡게 보기 (베타)", systemImage: "moon")
             }
             if darkPages {
                 DarkPagesPanel()
             }
+        } footer: {
+            Text("검은 바탕에 흰 음표 · 가사로 — 화면에서만, PDF와 인쇄는 그대로입니다.")
+        }
+        Section {
             Toggle(isOn: $chartBeta) {
                 Label("코드표 보기 (베타)", systemImage: "music.note.list")
             }
-            Toggle(isOn: Binding(
-                get: { teamNotifications },
-                set: { on in
-                    teamNotifications = on
-                    // Asked when turned on: the moment the person wants it.
-                    if on { Task { if !(await ReadingNotifications.requestAuthorization()) { teamNotifications = false } } }
-                })) {
-                Label("배정 · 응답 알림", systemImage: "bell.badge")
-            }
-        } header: {
-            Text("찬양팀")
         } footer: {
-            Text("팀 콘티 재생목록은 예배표에서 콘티를 내보낼 재생목록입니다. 헌금 안내 문구는 헌금송 악보와 콘티 PDF에 헌금기도자와 함께 들어갑니다. 악보 어둡게 보기는 악보를 검은 바탕에 흰 음표·가사로 보여 줍니다 — 화면에서만, PDF·인쇄는 그대로입니다. 코드표 보기를 켜면 악보 위에 「악보 · 코드표」 전환이 나옵니다 — 악보를 읽어 코드와 가사만 다시 그린 것으로, 줄 나누기와 띄어쓰기가 아직 틀릴 수 있습니다. 배정 · 응답 알림을 켜면, 앱이 아침에 팀 시트를 확인해 새로 배정된 파트와 이번 주 아직 응답하지 않은 예배를 알려 줍니다(iOS가 정하는 때에, 한 번씩).")
+            Text("악보 위에 「악보 · 코드표」 전환이 나옵니다. 악보를 읽어 코드와 가사만 다시 그린 것이라, 줄 나누기와 띄어쓰기가 아직 틀릴 수 있습니다.")
+        }
+        Section {
+            NavigationLink {
+                OfferingCallSettingsView()
+            } label: {
+                Label("헌금 안내 문구", systemImage: "gift")
+            }
+        } footer: {
+            Text("헌금송 악보와 콘티 PDF에 헌금기도자와 함께 들어갑니다.")
         }
     }
 
@@ -265,7 +383,7 @@ struct SettingsView: View {
     private var readingSection: some View {
         Section {
             Toggle("앱을 열면 오늘의 시편 먼저", isOn: $opensReadingOnLaunch)
-            Toggle("아침 알림", isOn: Binding(
+            Toggle("시편 읽기 알림", isOn: Binding(
                 get: { notificationsOn },
                 set: { newValue in
                     notificationsOn = newValue
@@ -316,14 +434,11 @@ struct SettingsView: View {
                  destination: URL(string: "https://api.esv.org/account/create-application/")!)
                 .font(.footnote)
         } header: {
-            Text("시편 읽기")
+            Text("읽기")
         } footer: {
             Text("한글은 개역한글(저작권 만료)이 앱에 포함되어 오프라인에서도 열립니다. 영문 ESV는 Crossway API로 불러오며 무료 키가 필요합니다. 비상업용 — 유료도 광고도 없는 앱에만 허용되며, 이 앱은 해당됩니다. 한 번에 500절, 저장도 500절까지이고, 본문을 보여주는 화면마다 저작권 표기와 esv.org 링크가 함께 나옵니다.")
         }
 
-        extraTranslationSection
-        teamSheetSection
-        musicSheetSection
     }
 
     // MARK: - Team sheet
@@ -684,8 +799,7 @@ struct SettingsView: View {
         }
     }
 
-    /// Settings for things that shipped after this screen was last written:
-    /// the archive playlist, 음원 찾기, and where 작업실 lives on each device.
+    /// The 보관 list: which one, by link, and the services already filed.
     private var studioSection: some View {
         Section {
             LabeledContent("보관 재생목록", value: ServiceArchive.playlistTitle + (archiveLinked == nil ? "" : " · 링크로 지정됨"))
@@ -719,16 +833,9 @@ struct SettingsView: View {
                 }
             }
         } header: {
-            Text("작업실과 보관")
+            Text("보관")
         } footer: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("보관 재생목록의 링크를 한 번 저장해 두면, 그 재생목록의 공동 작업자인 계정은 누구나 같은 목록에 보관합니다. 저장하지 않으면 로그인한 계정에서 이름으로 찾고, 없으면 새로 만듭니다.")
-                Text("예배가 끝나면 「예배」 탭에서 그 날의 찬양을 「\(ServiceArchive.playlistTitle)」로 보관할 수 있습니다. 최근 예배가 맨 위에 오고, 전에 부른 곡은 두 번 들어가지 않고 맨 위로 옮겨집니다. 이미 보관한 예배는 다시 보관되지 않습니다 — 기록을 지우면 다시 보관할 수 있습니다.")
-                Text("「음원 찾기」는 애플 스토어에서 실제 음원을 찾아 구매 페이지로 연결하고, 받은 파일은 작업실에서 코드 분석으로 넘어갑니다.")
-                Text(AppLayout.usesCustomTabBar
-                     ? "작업실은 아래 탭에 있습니다."
-                     : "아이폰에서는 작업실이 「보관함」 안에 있습니다. 아이패드에서는 탭으로 나옵니다.")
-            }
+            Text("예배가 끝나면 「예배」 탭의 「보관」으로 그날 찬양이 이 재생목록 맨 위에 모입니다. 링크를 저장해 두면 공동 작업자인 계정은 누구나 같은 목록에 보관합니다.")
         }
     }
 
@@ -1034,17 +1141,11 @@ struct SettingsView: View {
         }
     }
 
-    private var aboutSection: some View {
-        Section {
-            LabeledContent("버전", value: Bundle.main.shortVersion)
-            LabeledContent("앱 키", value: AppSecrets.hasYouTubeAPIKey ? "포함됨" : "없음")
-        } header: {
-            Text("정보")
-        } footer: {
-            Text(AppSecrets.hasYouTubeAPIKey
-                 ? "앱에 YouTube 키가 들어 있어 로그인 없이도 찬양·말씀 피드와 검색, 재생목록 재생이 됩니다. 로그인은 내 재생목록을 보고 고칠 때만 필요합니다."
-                 : "앱에 YouTube 키가 없습니다. 이 빌드는 모든 기능에 Google 로그인이 필요합니다.")
-        }
+    /// The version and the app's own key, at the bottom of the first page.
+    @ViewBuilder
+    private var aboutRows: some View {
+        LabeledContent("버전", value: Bundle.main.shortVersion)
+        LabeledContent("YouTube 키", value: AppSecrets.hasYouTubeAPIKey ? "앱에 포함됨" : "없음 — 모든 기능에 로그인 필요")
     }
 }
 
