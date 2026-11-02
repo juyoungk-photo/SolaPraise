@@ -4000,6 +4000,101 @@ final class TeamStore: ObservableObject {
         }
     }
 
+    /// Changes the name the team sees someone by — on the Members tab, the
+    /// 응답 tab's column of their answers, and the parts they are on in
+    /// services still to come (MemberRename says why all three). Returns a
+    /// message for the person, or nil when it is done.
+    func renameMember(email: String, to newName: String, sheetId: String) async -> String? {
+        guard ensureAccount("이름을 바꾸려면") else { return Self.accountMessage }
+        guard let member = members.first(where: { $0.email.caseInsensitiveCompare(email) == .orderedSame }) else {
+            return "명단에 없는 계정입니다."
+        }
+        let old = member.name
+        let others = members.filter { $0.id != member.id }.map(\.name)
+        if let problem = MemberRename.problem(with: newName, old: old, others: others) { return problem }
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        beginWrite()
+        defer { endWrite() }
+
+        // The parts to rename: services to come, cells holding the old name.
+        let upcoming = services.filter { !$0.isPast }
+        let parts = old.isEmpty ? [] : upcoming.flatMap { service in
+            service.assignments.compactMap { role, cell in
+                MemberRename.cell(cell, renaming: old, to: name).map { (service, role, $0) }
+            }
+        }
+
+        func applyLocally() {
+            members = members.map {
+                $0.id == member.id
+                    ? Member(email: $0.email, name: name, isActive: $0.isActive, row: $0.row, isLeader: $0.isLeader)
+                    : $0
+            }
+            if var header = rawGrid?.first, let layout = AvailabilityGrid.Layout(header: header),
+               let column = layout.column(for: old), layout.column(for: name) == nil {
+                header[column] = name
+                rawGrid?[0] = header
+            }
+            for (service, role, cell) in parts { applyAssignmentLocally(role: role, value: cell, service: service) }
+            if usesGrid, let rawGrid { signups = gridSignups(rawGrid) }
+        }
+
+        #if DEBUG
+        if isSample { applyLocally(); return nil }
+        #endif
+        guard let client else { return "시트에 연결되어 있지 않습니다." }
+        do {
+            // Members first, on a row that is still this person's.
+            let table = try await client.readTable(sheetId: sheetId, tab: TeamSheet.membersTab)
+            guard let header = table.first,
+                  let column = TeamSheet.column(header, ["name", "이름"]) else {
+                return "Members 탭에 이름 열이 없습니다."
+            }
+            guard member.row >= 2, table.indices.contains(member.row - 1),
+                  TeamSheet.row(table[member.row - 1], holds: [member.email]) else {
+                await load(sheetId: sheetId)
+                return Self.sheetMovedMessage
+            }
+            try await client.write(
+                sheetId: sheetId,
+                range: "\(TeamSheet.membersTab)!\(TeamSheet.columnLetter(column))\(member.row)",
+                row: [name]
+            )
+            // Their column of answers, read fresh: the header may have moved.
+            if usesGrid, !old.isEmpty,
+               let grid = try? await client.readTable(sheetId: sheetId, tab: AvailabilityGrid.tab),
+               let gridHeader = grid.first, let layout = AvailabilityGrid.Layout(header: gridHeader),
+               let at = layout.column(for: old), layout.column(for: name) == nil {
+                let cell = "\(TeamSheet.columnLetter(at))1"
+                try await client.write(sheetId: sheetId, range: "\(AvailabilityGrid.tab)!\(cell):\(cell)", row: [name])
+            }
+            // Their parts to come, each on a row that is still that service.
+            var skipped = 0
+            for (service, role, cell) in parts {
+                guard let row = service.row, row >= 2, let column = roleColumns[role],
+                      await confirm(TeamSheet.scheduleTab, row: row, holds: [dateText(service)],
+                                    sheetId: sheetId, client: client) else {
+                    skipped += 1
+                    continue
+                }
+                try await client.write(
+                    sheetId: sheetId,
+                    range: "\(TeamSheet.scheduleTab)!\(TeamSheet.columnLetter(column))\(row)",
+                    row: [cell]
+                )
+            }
+            await load(sheetId: sheetId)
+            return skipped == 0 ? nil
+                : "이름은 바꿨지만 배정 \(skipped)곳은 시트가 그 사이에 바뀌어 예전 이름 그대로입니다. 리더에게 알려 주세요."
+        } catch SheetsClient.SheetsError.http(403, _) {
+            isReadOnly = true
+            return "이 시트에 편집 권한이 없어 이름을 바꾸지 못했습니다."
+        } catch {
+            await load(sheetId: sheetId)
+            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
     /// Deactivates rather than deletes.
     ///
     /// Removing the row would also remove the record that this person was

@@ -603,7 +603,7 @@ struct ServicePrepView: View {
                     // Which of the two accounts the sheet is written as —
                     // the one every answer and assignment here goes in under.
                     if let email = team.actingEmail(auth: auth, planning: planning) {
-                        Text(planning.isSignedIn ? "교회 계정: " : "개인 계정: ").foregroundStyle(.secondary)
+                        Text(planning.isSignedIn ? "교회 계정: " : "YouTube 계정: ").foregroundStyle(.secondary)
                             + Text(email)
                     } else {
                         Text("로그인 없이 보는 중 · 읽기 전용").foregroundStyle(.secondary)

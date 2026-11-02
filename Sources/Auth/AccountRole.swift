@@ -36,9 +36,9 @@ enum AccountRole {
     var purpose: String {
         switch self {
         case .youtube:
-            return "내 재생목록 보기·편집, 콘티를 재생목록으로 내보내기, 예배 찬양 보관"
+            return "예배·개인 재생목록 관리, 콘티와 예배 찬양을 재생목록에 보관"
         case .church:
-            return "팀 시트에 응답·배정·순서·곡 메모 쓰기, 악보·콘티 PDF를 드라이브에 올리기"
+            return "팀 시트에 참석 응답·배정, 팀에서 보이는 이름, 악보·콘티 PDF를 드라이브에 올리기"
         case .channelManager:
             return "관리하는 교제 채널의 일부 공개 예배를 멤버에게 공유 (읽기만)"
         }
@@ -50,7 +50,7 @@ enum AccountRole {
         case .youtube:
             return "재생목록이 있는 내 개인 계정을 고르세요."
         case .church:
-            return "팀 시트를 편집할 수 있는 계정을 고르세요. YouTube 계정은 그대로 둡니다."
+            return "팀 시트 Members 탭에 적힌 계정(교회 주소, 없으면 개인 Gmail)을 고르세요. YouTube 계정은 그대로 둡니다."
         case .channelManager:
             return "그 채널을 관리하는 계정(브랜드 채널이면 그 채널)을 고르세요."
         }
@@ -78,6 +78,9 @@ enum AccountRole {
 struct AccountSignInButton: View {
     let role: AccountRole
     var prominent = false
+    /// Says what the account is for under the button — off where the uses
+    /// are listed beside it (설정), leaving only which account to pick.
+    var explains = true
     let action: () async -> Void
 
     @State private var working = false
@@ -92,9 +95,11 @@ struct AccountSignInButton: View {
                 }
             }
             .disabled(working)
-            Text(role.purpose)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            if explains {
+                Text(role.purpose)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
             Text(role.pick)
                 .font(.caption2)
                 .foregroundStyle(.tertiary)

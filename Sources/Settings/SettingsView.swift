@@ -46,6 +46,10 @@ struct SettingsView: View {
     @StateObject private var archive = ServiceArchive()
     @AppStorage(TeamNotifications.enabledKey) private var teamNotifications = false
     @State private var refreshNote: String?
+    @State private var editingName = false
+    @State private var nameDraft = ""
+    @State private var nameNote: String?
+    @State private var nameBusy = false
     @State private var notifyTime: Date = {
         var c = DateComponents()
         c.hour = ReadingSettings.notifyHour
@@ -384,7 +388,7 @@ struct SettingsView: View {
                 .font(.caption)
             }
 
-            if TeamSheetSource.current != nil, auth.isSignedIn {
+            if TeamSheetSource.current != nil, auth.isSignedIn || planning.isSignedIn {
                 NavigationLink {
                     MembersView()
                 } label: {
@@ -429,34 +433,9 @@ struct SettingsView: View {
             if TeamSheetSource.current == nil {
                 Text("「예배」 탭: 팀 시트를 연결하면 나타납니다.")
                     .font(.caption).foregroundStyle(.secondary)
-            } else if !auth.isSignedIn {
-                Text("「예배」 탭: YouTube 계정으로 로그인하거나 교회 계정을 연결하면 나타납니다.")
+            } else if !auth.isSignedIn, !planning.isSignedIn {
+                Text("「예배」 탭: 로그인 없이 읽기 전용으로 보입니다. 응답하려면 맨 위 「교회 계정」을 연결하세요.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
-
-            // A second account, for the sheet alone.
-            if planning.isSignedIn, let address = planning.email {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(address).font(.caption)
-                        Text("교회 계정 — 팀 시트와 악보에 씀").font(.caption2).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("연결 해제") {
-                        planning.signOut()
-                        team.configure(auth: auth, planning: planning)
-                    }
-                    .font(.caption)
-                }
-            } else {
-                AccountSignInButton(role: .church) {
-                    await planning.signIn()
-                    team.configure(auth: auth, planning: planning)
-                    if let id = TeamSheetSource.current { await team.load(sheetId: id) }
-                }
-            }
-            if let message = planning.lastError {
-                Text(message).font(.caption2).foregroundStyle(.orange)
             }
 
             if let message = team.errorMessage {
@@ -480,10 +459,10 @@ struct SettingsView: View {
                      + Text(planning.isSignedIn ? " (교회 계정)" : " (YouTube 계정)").foregroundStyle(.secondary))
                         .font(.caption)
                 } else {
-                    Text("로그인하지 않아 시트를 열 수 없습니다.").font(.caption)
+                    Text("로그인하지 않아 읽기만 합니다.").font(.caption)
                 }
-                Text("시트가 교회 계정 소유라도 상관없습니다. 위 주소가 그 시트를 편집할 수 있으면 됩니다. 교회 계정으로 기록을 남기고 싶으면 「교회 계정 연결」을 쓰세요 — YouTube 계정은 그대로 둔 채 시트와 악보만 그 계정으로 씁니다.")
-                Text("Schedule · Roles · Songs · Signups 탭이 필요하고, Members 탭에는 앱에 로그인하는 주소를 적습니다. Members 탭이 없으면 시트를 열 수 있는 사람 모두에게 「예배」 탭이 보입니다 — 실제로 지키는 것은 이 목록이 아니라 구글 시트의 공유 설정입니다.")
+                Text("시트가 교회 계정 소유라도 상관없습니다. 위 주소가 그 시트를 편집할 수 있으면 됩니다. 계정은 맨 위 「계정」에서 정합니다 — 교회 계정을 연결하면 YouTube 계정은 그대로 둔 채 시트와 악보만 그 계정으로 씁니다.")
+                Text("Schedule · Roles · Songs · 응답 탭을 읽고, Members 탭에는 앱에 로그인하는 주소를 적습니다. Members 탭이 없으면 시트를 열 수 있는 사람 모두에게 「예배」 탭이 보입니다 — 실제로 지키는 것은 이 목록이 아니라 구글 시트의 공유 설정입니다.")
             }
         }
     }
@@ -735,9 +714,13 @@ struct SettingsView: View {
 
     // MARK: - Account
 
-    /// Each sign-in, the address it is, and what it is for — first in
-    /// 설정, so which account does what is the first thing read here, not
-    /// the last (AccountRole).
+    /// The two sign-ins, each with what it is for — first in 설정, so which
+    /// account does what is the first thing read here (AccountRole).
+    ///
+    /// YouTube: the worship and personal playlists, and keeping the 콘티 and
+    /// the songs sung. Church: the person on the team sheet — answering,
+    /// being assigned, the name the team sees — and the charts and 콘티
+    /// PDFs on Drive. Then what needs neither.
     @ViewBuilder
     private var accountSection: some View {
         Section {
@@ -761,32 +744,59 @@ struct SettingsView: View {
                     }
                 }
             } else {
-                // Browsing without an account is a starting point, not a
-                // one-way door: the playlist half of the app is still here
-                // and signing in is what turns it on.
-                AccountSignInButton(role: .youtube, prominent: true) { await auth.signIn() }
+                AccountSignInButton(role: .youtube, prominent: true, explains: false) { await auth.signIn() }
             }
+            accountUse("예배 재생목록", "콘티를 팀 콘티 재생목록으로 내보내기, 재생목록에서 찬양 채우기",
+                       systemImage: "music.note.list")
+            accountUse("내 재생목록", "보관함에서 보기·편집, 영상을 재생목록에 추가",
+                       systemImage: "play.rectangle.on.rectangle")
+            accountUse("보관", "예배가 끝나면 그날 찬양을 「\(ServiceArchive.playlistTitle)」에 모아 두기",
+                       systemImage: "archivebox")
+        } header: {
+            Text(AccountRole.youtube.name)
+        }
 
+        Section {
             if planning.isSignedIn {
                 accountRow(.church, email: planning.email, name: nil, avatar: nil)
+            } else {
+                AccountSignInButton(role: .church, explains: false) {
+                    await planning.signIn()
+                    team.configure(auth: auth, planning: planning)
+                    if let id = TeamSheetSource.current { await team.load(sheetId: id) }
+                }
+            }
+            teamNameRow
+            accountUse("팀 시트", "참석 응답 · 파트 배정 · 순서와 곡 메모",
+                       systemImage: "person.2")
+            accountUse("드라이브", "악보 · 콘티 PDF 올리기" + (planning.isSignedIn ? "" : " — 교회 계정을 연결해야 됩니다"),
+                       systemImage: "icloud.and.arrow.up")
+            if let message = planning.lastError {
+                Text(message).font(.caption2).foregroundStyle(.orange)
+            }
+            if planning.isSignedIn {
                 Button("교회 계정 연결 해제") {
                     planning.signOut()
                     team.configure(auth: auth, planning: planning)
                 }
                 .font(.caption)
-            } else {
-                AccountSignInButton(role: .church) {
-                    await planning.signIn()
-                    team.configure(auth: auth, planning: planning)
-                    if let id = TeamSheetSource.current { await team.load(sheetId: id) }
-                }
-                if auth.isSignedIn, TeamSheetSource.current != nil, let email = auth.email {
-                    Text("연결하기 전에는 팀 시트를 YouTube 계정(\(email))으로 씁니다.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
             }
+        } header: {
+            Text(AccountRole.church.name)
+        } footer: {
+            if !planning.isSignedIn, auth.isSignedIn, TeamSheetSource.current != nil, let email = auth.email {
+                Text("연결하기 전에는 팀 시트를 YouTube 계정(\(email))으로 씁니다. 교회 주소가 없으면 개인 Gmail도 됩니다 — 팀 시트 Members 탭에 적힌, 그 시트를 편집할 수 있는 주소면 됩니다.")
+            } else {
+                Text("교회 주소가 없으면 개인 Gmail도 됩니다 — 팀 시트 Members 탭에 적힌, 그 시트를 편집할 수 있는 주소면 됩니다.")
+            }
+        }
 
+        // What needs neither — most of the app.
+        Section {
+            accountUse("말씀 · 찬양 · 홈", "보기 · 재생 · 검색 · 성경 읽기", systemImage: "play.circle")
+            accountUse("예배 탭 보기", "읽기 전용 — 팀 시트가 「링크가 있는 모든 사용자」 보기로 공유되어 있을 때",
+                       systemImage: "eye")
+            accountUse("악보 · 콘티 보기", "올라온 악보와 콘티 PDF는 링크로 열립니다", systemImage: "doc.richtext")
             if auth.isSignedIn || planning.isSignedIn {
                 Button("모두 로그아웃", role: .destructive) {
                     // Both accounts. Signing out of Google while the church
@@ -801,26 +811,80 @@ struct SettingsView: View {
                 }
             }
         } header: {
-            Text("계정")
+            Text("로그인 없이")
         } footer: {
-            Text("피드·검색·재생·성경 읽기는 로그인 없이 됩니다. 계정은 아래 표의 일에만 쓰입니다.")
+            Text("로그인은 쓰는 순간에만 묻습니다 — 응답하거나 재생목록을 고칠 때.")
         }
+    }
 
-        // Which account each part of the app acts as — most need none.
-        Section {
-            accountUse("말씀 · 찬양 · 홈, 재생, 검색", "로그인 필요 없음", systemImage: "play.circle")
-            accountUse("콘티 폴더, 첨부된 악보 보기", "로그인 필요 없음 — 링크로 열림", systemImage: "doc.richtext")
-            accountUse("보관함 재생목록, 재생목록에 추가", auth.email.map { "\($0) (YouTube 계정)" } ?? "YouTube 계정으로 로그인 필요", systemImage: "play.rectangle")
-            accountUse("예배 준비 — 시트 읽기·쓰기",
-                       team.actingEmail(auth: auth, planning: planning)
-                           .map { planning.isSignedIn ? "\($0) (교회 계정)" : "\($0) (YouTube 계정)" }
-                           ?? "교회 계정 연결 — 또는 YouTube 계정으로 로그인",
-                       systemImage: "person.2")
-            accountUse("악보 올리기 (드라이브)",
-                       planning.isSignedIn ? (planning.email ?? "교회 계정") : "교회 계정 연결 필요",
-                       systemImage: "icloud.and.arrow.up")
-        } header: {
-            Text("어디에 어떤 계정을 쓰나")
+    /// The name the team sees this person by — the Members tab's, for the
+    /// address that acts on the sheet — and the way to change it, or to put
+    /// that address on the roster when it is not there.
+    @ViewBuilder
+    private var teamNameRow: some View {
+        if let sheetId = TeamSheetSource.current, !team.members.isEmpty,
+           let email = team.actingEmail(auth: auth, planning: planning) {
+            let member = team.members.first { $0.email.caseInsensitiveCompare(email) == .orderedSame }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("팀에서 보이는 이름").font(.caption).foregroundStyle(.secondary)
+                        if let member {
+                            Text(member.name.isEmpty ? "이름 없음" : member.name)
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(member.name.isEmpty ? .secondary : .primary)
+                        } else {
+                            Text("명단에 없음").font(.body.weight(.semibold)).foregroundStyle(.orange)
+                        }
+                    }
+                    Spacer()
+                    if nameBusy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button(member == nil ? "명단에 올리기" : "바꾸기") {
+                            nameDraft = member?.name ?? ""
+                            nameNote = nil
+                            editingName = true
+                        }
+                        .buttonStyle(.bordered)
+                        .font(.caption)
+                    }
+                }
+                Text(member == nil
+                     ? "\(email)은 팀 시트 Members 탭에 없어 응답이 「미응답」으로 보입니다."
+                     : "\(email)으로 응답 · 배정됩니다.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                if let nameNote {
+                    Text(nameNote).font(.caption2).foregroundStyle(.orange)
+                }
+            }
+            .alert(member == nil ? "명단에 올리기" : "팀에서 보이는 이름", isPresented: $editingName) {
+                TextField("이름", text: $nameDraft)
+                Button("취소", role: .cancel) {}
+                Button(member == nil ? "올리기" : "바꾸기") {
+                    Task { await saveName(member: member, email: email, sheetId: sheetId) }
+                }
+            } message: {
+                Text(member == nil
+                     ? "팀 시트 Members 탭에 이 주소와 이름이 들어가고, 응답 탭에 내 열이 생깁니다."
+                     : "Members 탭의 이름, 응답 탭의 내 열 제목, 앞으로의 예배에 배정된 자리의 이름이 함께 바뀝니다.")
+            }
+        }
+    }
+
+    private func saveName(member: TeamStore.Member?, email: String, sheetId: String) async {
+        nameBusy = true
+        defer { nameBusy = false }
+        if member != nil {
+            nameNote = await team.renameMember(email: email, to: nameDraft, sheetId: sheetId)
+        } else {
+            let name = nameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { nameNote = "이름을 적어 주세요."; return }
+            await team.addMember(email: email, name: name, sheetId: sheetId)
+            nameNote = team.errorMessage
+            if nameNote == nil { await team.load(sheetId: sheetId) }
         }
     }
 
@@ -878,7 +942,6 @@ struct SettingsView: View {
                     Text(email).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
-                Text(role.purpose).font(.caption2).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 2)
@@ -890,7 +953,6 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(feature).font(.subheadline)
                 Text(account).font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle)
             }
         }
     }
