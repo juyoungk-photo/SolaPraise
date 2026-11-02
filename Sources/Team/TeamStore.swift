@@ -397,14 +397,17 @@ final class TeamStore: ObservableObject {
     /// tab, which is every sheet until someone attaches something.
     @Published private(set) var attachments: [Date: [Attachment]] = [:]
 
-    /// Which account reaches the sheet.
-    ///
-    /// The planning account when one is connected, otherwise whichever
-    /// account is signed in for YouTube. Rebuilt whenever that changes, so
-    /// connecting a church account mid-session takes effect without a
-    /// relaunch.
+    /// What reaches the sheet: an account — the Signup 계정, decided
+    /// each time a request goes (ActingAccount) — the app's key, or
+    /// nothing. Rebuilt when sign-ins change, so connecting one mid-session
+    /// takes effect without a relaunch.
     private var reach: Reach = .none
-    enum Reach: Equatable { case planning, main, guest, none }
+    enum Reach: Equatable { case account, guest, none }
+
+    /// The two sign-ins, kept from the last configure so the Signup 계정
+    /// can be decided again when the roster is read.
+    private weak var mainAuth: GoogleAuthManager?
+    private weak var archiveAuth: PlanningAuth?
 
     /// Read with the app's key, no account: the 예배 tab shows, and
     /// anything that writes asks for an account first (ensureAccount).
@@ -522,8 +525,24 @@ final class TeamStore: ObservableObject {
 #endif
 
     func configure(auth: GoogleAuthManager, planning: PlanningAuth) {
-        let wanted: Reach = planning.isSignedIn ? .planning
-            : auth.isSignedIn ? .main
+        mainAuth = auth
+        archiveAuth = planning
+        // Drive ONLY through the Archive grant (PlanningAuth).
+        //
+        // Google refuses youtube and drive.file in one authorization
+        // request, so the main sign-in cannot carry Drive at all. This
+        // grant has no YouTube scope and can. `canAttach` is what the UI
+        // asks before offering to upload. Set every time: connecting it
+        // beside the main sign-in leaves the sheet's reach as it was.
+        drive = planning.isSignedIn
+            ? DriveClient { try await planning.token() }
+            : nil
+        archiveClient = planning.isSignedIn ? SheetsClient { try await planning.token() } : nil
+        driveAccount = planning.email
+        TeamStore.current = self
+        lastActingEmail = actingEmail(auth: auth, planning: planning)
+
+        let wanted: Reach = planning.isSignedIn || auth.isSignedIn ? .account
             : AppSecrets.youtubeAPIKey != nil ? .guest : .none
         guard client == nil || wanted != reach else { return }
         reach = wanted
@@ -531,25 +550,17 @@ final class TeamStore: ObservableObject {
         if wanted == .guest, let key = AppSecrets.youtubeAPIKey {
             client = SheetsClient(apiKey: key)
         } else {
-            client = SheetsClient {
-                wanted == .planning
-                    ? try await planning.token()
-                    : try await auth.accessToken()
+            // As the Signup 계정 at the moment of the request: the roster
+            // read since may have settled which one that is.
+            client = SheetsClient { [weak self, auth, planning] in
+                let kind = await self?.actingKind(auth: auth, planning: planning) ?? .main
+                return kind == .archive ? try await planning.token() : try await auth.accessToken()
             }
         }
-        // Drive ONLY through the planning grant.
-        //
-        // Google refuses youtube and drive.file in one authorization
-        // request, so the main sign-in cannot carry Drive at all. This
-        // grant has no YouTube scope and can. `canAttach` is what the UI
-        // asks before offering to upload.
-        drive = planning.isSignedIn
-            ? DriveClient { try await planning.token() }
-            : nil
-        driveAccount = planning.email
-        TeamStore.current = self
-        lastActingEmail = actingEmail(auth: auth, planning: planning)
     }
+
+    /// The Archive sign-in's own reach to sheets, for the church's sheet.
+    private var archiveClient: SheetsClient?
 
     /// Whose Drive `drive` writes to: whose corrections files are whose.
     private var driveAccount: String?
@@ -581,12 +592,40 @@ final class TeamStore: ObservableObject {
         TeamSheet.dateFormatter.string(from: service.date)
     }
 
-    /// The address writes will be attributed to.
+    /// The Signup 계정 — the sign-in whose address is on the Members tab
+    /// (ActingAccount) — or nil when neither is signed in.
+    func actingKind(auth: GoogleAuthManager, planning: PlanningAuth) -> ActingAccount? {
+        // The main sign-in only when it carries the sheet scope: without it
+        // it cannot write as anybody.
+        let main = auth.isSignedIn && (auth.canUseSheets || !planning.isSignedIn) ? auth.email : nil
+        return ActingAccount.choose(main: main, archive: planning.isSignedIn ? planning.email : nil,
+                                    roster: memberEmails, remembered: ActingAccount.remembered)
+    }
+
+    /// The address writes will be attributed to: the Signup 계정's.
     func actingEmail(auth: GoogleAuthManager, planning: PlanningAuth) -> String? {
         #if DEBUG
         if let sampleActingEmail { return sampleActingEmail }
         #endif
-        return planning.isSignedIn ? planning.email : auth.email
+        switch actingKind(auth: auth, planning: planning) {
+        case .archive: return planning.email
+        case .main: return auth.email
+        case nil: return nil
+        }
+    }
+
+    /// Both sign-ins' addresses are on the roster, so which one answers is
+    /// the person's to choose (설정 › Signup 계정).
+    func bothOnRoster(auth: GoogleAuthManager, planning: PlanningAuth) -> Bool {
+        guard auth.isSignedIn, planning.isSignedIn, let a = auth.email, let b = planning.email,
+              a.caseInsensitiveCompare(b) != .orderedSame else { return false }
+        return memberEmails.contains(a.lowercased()) && memberEmails.contains(b.lowercased())
+    }
+
+    func chooseActing(_ kind: ActingAccount, auth: GoogleAuthManager, planning: PlanningAuth) {
+        ActingAccount.remembered = kind
+        objectWillChange.send()
+        lastActingEmail = actingEmail(auth: auth, planning: planning)
     }
 
     /// The next service that has not happened yet, which is what anyone
@@ -990,7 +1029,10 @@ final class TeamStore: ObservableObject {
             async let memoRows     = try? client.read(sheetId: sheetId, range: SongMemos.quotedTab)
             async let titles       = try? client.tabTitles(sheetId: sheetId)
             async let attachmentRows = try? client.readTable(sheetId: sheetId, tab: TeamSheet.attachmentsTab)
-            async let church       = fetchChurchNotes(client: client)
+            // The church's own sheet with the Archive sign-in when there is
+            // one: it is usually the church address that sheet is shared
+            // with, whoever the Signup 계정 is.
+            async let church       = fetchChurchNotes(client: archiveClient ?? client)
 
             let (schedule, roleData, songData, signupData) =
                 try await (scheduleRows, roleRows, songRows, signupRows)
@@ -1106,6 +1148,13 @@ final class TeamStore: ObservableObject {
         signups = Self.parseSignups(t.signups)
         signupLayout = SignupLayout(header: t.signups.first ?? [])
         memberEmails = applyMembers(t.members)
+        // The roster read: the Signup 계정 is now the one on it, and is
+        // remembered for the next launch's first read.
+        if let auth = mainAuth, let planning = archiveAuth, !memberEmails.isEmpty,
+           let kind = actingKind(auth: auth, planning: planning) {
+            ActingAccount.remembered = kind
+            lastActingEmail = actingEmail(auth: auth, planning: planning)
+        }
         // After the roster: a grid column is a member by name.
         applyGrid(t.grid ?? [])
         rawSongMemos = t.memos ?? []
@@ -1161,7 +1210,7 @@ final class TeamStore: ObservableObject {
             // and the usual cause — reading with an account the church
             // sheet is not shared with — has a one-tap fix.
             if case SheetsClient.SheetsError.http(let code, _) = error, code == 403 || code == 404 {
-                return ([:], "교회 정보 시트를 이 계정으로 열 수 없습니다. 위의 「계정 변경」에서 교회 계정을 연결하세요.")
+                return ([:], "교회 정보 시트를 이 계정으로 열 수 없습니다. 설정 › 계정에서 그 시트가 공유된 교회 주소로 「찬양팀 Archive 올리기 (Drive)」를 연결하세요.")
             }
             return ([:], "교회 정보 시트를 불러오지 못했습니다.")
         }

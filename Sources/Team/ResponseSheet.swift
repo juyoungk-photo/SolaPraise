@@ -24,8 +24,8 @@ struct ResponseSheet: View {
     @State private var isSaving = false
 
     private var email: String { team.actingEmail(auth: auth, planning: planning) ?? "" }
-    private var name: String { planning.isSignedIn ? (planning.email ?? email)
-                                                   : (auth.displayName ?? email) }
+    private var name: String { team.actingKind(auth: auth, planning: planning) == .archive
+                                   ? (planning.email ?? email) : (auth.displayName ?? email) }
 
     /// The part already answered for, then the one usually played, then
     /// whatever is first.

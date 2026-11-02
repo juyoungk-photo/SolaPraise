@@ -57,10 +57,18 @@ enum SheetAudit {
         var churchEmail: String?
         var churchSheetConfigured = false
         var churchSheetProblem: String?
+        /// The Signup 계정 last chosen or found (ActingAccount.remembered).
+        var remembered: ActingAccount?
 
-        /// Whoever writes answers and attachments: the church account when
-        /// connected, otherwise the main sign-in. TeamStore.actingEmail.
-        var acting: String? { churchEmail ?? mainEmail }
+        /// Whoever writes answers and attachments: the sign-in whose address
+        /// is on the roster (ActingAccount). TeamStore.actingEmail.
+        func acting(roster: Set<String>) -> String? {
+            switch ActingAccount.choose(main: mainEmail, archive: churchEmail, roster: roster, remembered: remembered) {
+            case .archive: return churchEmail
+            case .main: return mainEmail
+            case nil: return nil
+            }
+        }
     }
 
     struct Contis: Equatable {
@@ -139,11 +147,11 @@ enum SheetAudit {
                              fix: .signInMain))
         }
 
-        guard let acting = a.acting?.lowercased() else {
+        guard let acting = a.acting(roster: roster)?.lowercased() else {
             out.append(.init(id: "account.noActing", severity: .problem, area: area,
                              title: "응답할 계정이 없습니다",
-                             detail: "로그인하거나 교회 계정을 연결해야 응답·첨부를 할 수 있습니다.",
-                             fix: .connectChurchAccount))
+                             detail: "Members 탭에 적힌 계정으로 로그인해야 응답·첨부를 할 수 있습니다.",
+                             fix: .signInMain))
             return out
         }
 
@@ -156,12 +164,12 @@ enum SheetAudit {
                              detail: "\(acting) 로 응답·첨부가 기록됩니다."))
         } else if a.churchEmail == nil,
                   let main = a.mainEmail?.lowercased(), !roster.contains(main) {
-            // The exact mismatch this app has shipped before: the YouTube
-            // address is not the one on the roster, and the church account
-            // that IS on it was never connected.
+            // The exact mismatch this app has shipped before: the sign-in's
+            // address is not the one on the roster, and the account that IS
+            // on it was never connected.
             out.append(.init(id: "account.connectChurch", severity: .problem, area: area,
-                             title: "명단에 없는 YouTube 계정으로 응답하고 있습니다",
-                             detail: "\(main) 은 Members 탭에 없습니다. 명단에 있는 교회 계정을 연결하면 그 주소로 응답이 기록됩니다.",
+                             title: "명단에 없는 계정으로 응답하고 있습니다",
+                             detail: "\(main) 은 Members 탭에 없습니다. 명단에 적힌 계정을 연결하거나, 설정 › Signup 계정에서 이 주소를 명단에 올리세요.",
                              fix: .connectChurchAccount))
         } else {
             out.append(.init(id: "account.actingNotListed", severity: .problem, area: area,

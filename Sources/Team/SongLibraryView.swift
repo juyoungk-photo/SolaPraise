@@ -271,7 +271,7 @@ struct SongLibraryView: View {
                 .disabled(library.isWriting || !(auth.isSignedIn || planning.isSignedIn))
             } footer: {
                 Text(planning.isSignedIn
-                     ? "교회 계정의 Drive에 만들어집니다. 만든 뒤 시트를 열어 팀과 공유하세요."
+                     ? "찬양팀 Archive로 연결한 계정(\(planning.email ?? ""))의 Drive에 만들어집니다. 만든 뒤 시트를 열어 팀과 공유하세요."
                      : auth.isSignedIn ? "로그인한 계정의 Drive에 만들어집니다. 만든 뒤 시트를 열어 팀과 공유하세요."
                                        : "로그인하면 시트를 만들 수 있습니다.")
             }

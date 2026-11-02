@@ -16,9 +16,9 @@
 //  sheet and its Drive, YouTube kept as it is) or as the person's own
 //  Google account (the main sign-in — the sheet and their YouTube). Some
 //  teammates have a church address and some only a Gmail; both are
-//  offered. The team's playlists — 보관 and the 콘티 재생목록 — ask for
-//  the church account's YouTube first (ChurchYouTubeAuth), the YouTube
-//  sign-in second; a person's own playlists ask for the main sign-in alone.
+//  offered, and whichever has its address on the Members tab answers
+//  (ActingAccount). Playlists — the person's and, as a collaborator, the
+//  team's — ask for the main sign-in alone.
 //
 
 import SwiftUI
@@ -27,7 +27,7 @@ import SwiftUI
 final class AccountPrompter: ObservableObject {
     static let shared = AccountPrompter()
 
-    enum Kind { case team, teamPlaylist, youtube }
+    enum Kind { case team, youtube }
 
     struct Request: Identifiable {
         let id = UUID()
@@ -48,14 +48,13 @@ struct AccountPrompt: View {
 
     @EnvironmentObject private var auth: GoogleAuthManager
     @EnvironmentObject private var planning: PlanningAuth
-    @EnvironmentObject private var churchYouTube: ChurchYouTubeAuth
     @EnvironmentObject private var team: TeamStore
     @Environment(\.dismiss) private var dismiss
     @State private var working = false
     @State private var note: String?
 
     private var churchLabel: String {
-        AppSecrets.churchAccountDomain.map { "교회 주소(@\($0))로 로그인" } ?? "교회 계정으로 로그인"
+        AppSecrets.churchAccountDomain.map { "교회 주소(@\($0))로 로그인" } ?? "교회 주소로 로그인"
     }
 
     var body: some View {
@@ -67,38 +66,27 @@ struct AccountPrompt: View {
                 }
                 switch request.kind {
                 case .team:
+                    // The Signup 계정 is whichever of these has its address
+                    // on the Members tab (ActingAccount): most of a team
+                    // signs up with the account they already use for
+                    // YouTube, so that comes first.
                     Section {
+                        choice("Google 계정으로 로그인", symbol: AccountRole.youtube.symbol,
+                               detail: "Members 탭에 적힌 개인 계정이면 이쪽입니다. YouTube 재생목록도 이 계정으로 씁니다.") {
+                            await auth.signIn()
+                            return auth.isSignedIn
+                        }
                         choice(churchLabel, symbol: AccountRole.church.symbol,
-                               detail: "팀 시트와 악보 업로드에 씁니다. 내 YouTube는 그대로 둡니다.") {
+                               detail: "Members 탭에 교회 주소가 적혀 있으면 이쪽입니다. 악보 올리기(Drive)도 함께 됩니다.") {
                             await planning.signIn()
                             if let email = planning.email, let domain = AppSecrets.churchAccountDomain,
                                !email.lowercased().hasSuffix("@" + domain.lowercased()) {
-                                note = "\(email)은 교회 주소가 아니지만, 팀 시트가 이 계정과 공유되어 있으면 그대로 씁니다."
+                                note = "\(email)은 교회 주소가 아니지만, Members 탭에 적혀 있으면 그대로 응답합니다."
                             }
                             return planning.isSignedIn
                         }
-                        choice("개인 Google 계정으로 로그인", symbol: AccountRole.youtube.symbol,
-                               detail: "팀 시트와 내 YouTube 재생목록을 이 계정 하나로 씁니다.") {
-                            await auth.signIn()
-                            return auth.isSignedIn
-                        }
                     } footer: {
-                        Text("교회 주소가 없으면 개인 계정으로 로그인하세요. 팀 시트에는 고른 계정의 이름으로 응답과 순서가 기록됩니다.")
-                    }
-                case .teamPlaylist:
-                    Section {
-                        choice("교회 계정으로 YouTube 연결", symbol: AccountRole.church.symbol,
-                               detail: "보관 재생목록과 팀 콘티 재생목록을 교회 채널에 둡니다.") {
-                            await churchYouTube.signIn(hint: planning.email)
-                            return churchYouTube.isSignedIn
-                        }
-                        choice(AccountRole.youtube.signInLabel, symbol: AccountRole.youtube.symbol,
-                               detail: "그 재생목록을 만든 개인 계정이면 이쪽입니다.") {
-                            await auth.signIn()
-                            return auth.isSignedIn
-                        }
-                    } footer: {
-                        Text("듣는 팀원은 로그인하지 않아도 재생목록을 열 수 있습니다. 재생목록을 고치는 사람만 연결하면 됩니다.")
+                        Text("Members 탭에 적힌 주소가 Signup 계정이 됩니다. 명단에 없으면 설정 › 계정에서 이름을 적어 올릴 수 있습니다.")
                     }
                 case .youtube:
                     Section {
@@ -114,7 +102,7 @@ struct AccountPrompt: View {
                 if let note {
                     Section { Text(note).font(.footnote).foregroundStyle(.secondary) }
                 }
-                if let error = planning.lastError ?? churchYouTube.lastError ?? auth.lastError {
+                if let error = planning.lastError ?? auth.lastError {
                     Section { Text(error).font(.footnote).foregroundStyle(.orange) }
                 }
             }

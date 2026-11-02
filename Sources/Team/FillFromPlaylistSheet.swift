@@ -84,7 +84,7 @@ struct FillFromPlaylistSheet: View {
                     Text("내 재생목록")
                 }
 
-                if churchYouTube.isSignedIn, let playlists = church.value, !playlists.isEmpty {
+                if TeamYouTube.usesChurch(churchYouTube), let playlists = church.value, !playlists.isEmpty {
                     Section("교회 계정 재생목록") {
                         ForEach(playlists.filter { list in !pinned.contains { $0.playlistId == list.id } }) { playlist in
                             row(title: playlist.title,
@@ -114,7 +114,7 @@ struct FillFromPlaylistSheet: View {
             .disabled(isCreating)
             .overlay { if isCreating { ProgressView().controlSize(.large) } }
             .task {
-                if churchYouTube.isSignedIn, church.value == nil {
+                if TeamYouTube.usesChurch(churchYouTube), church.value == nil {
                     let client = TeamYouTube.client(auth: auth, quota: quota, church: churchYouTube)
                     await church.run { try await client.myPlaylists() }
                 }
@@ -154,7 +154,7 @@ struct FillFromPlaylistSheet: View {
                 // the link rather than to the world's search results.
                 Text("\(email)에 공개(링크 공유) 재생목록으로 만들고, 시트에 기록해 팀 전체의 홈·찬양 탭에 올립니다. 만든 뒤 유튜브나 「콘티에 추가」로 곡을 넣고, 다시 여기서 채우면 됩니다.")
             } else {
-                Text("재생목록을 만들려면 설정 › 계정에서 교회 계정 YouTube를 연결하거나 YouTube 계정으로 로그인하세요.")
+                Text("재생목록을 만들려면 YouTube 계정으로 로그인하세요.")
             }
         }
     }

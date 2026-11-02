@@ -88,7 +88,7 @@ struct TeamPlaylistSettingsView: View {
             }
 
             if !mine.isEmpty {
-                Section(churchYouTube.isSignedIn ? "교회 계정 재생목록에서" : "내 재생목록에서") {
+                Section(TeamYouTube.usesChurch(churchYouTube) ? "교회 계정 재생목록에서" : "내 재생목록에서") {
                     ForEach(mine) { playlist in
                         Button {
                             choose(id: playlist.id, title: playlist.snippet?.title ?? playlist.id)

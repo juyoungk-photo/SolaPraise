@@ -373,6 +373,14 @@ final class ChannelManagerAuth: PlanningAuth {
 /// as before (TeamYouTube).
 @MainActor
 final class ChurchYouTubeAuth: PlanningAuth {
+    /// Not offered for now (user, 2026-11-02): a YouTube collaborator can
+    /// write a playlist through the API — tested on the team's 콘티
+    /// 재생목록 — so the team's playlists are written with the main
+    /// sign-in of whoever is a collaborator, and a third sign-in only
+    /// confused. Kept, and ignored while this is false, even where an
+    /// earlier build connected it.
+    static let offered = false
+
     static let youtubeScopes = [
         "https://www.googleapis.com/auth/youtube",
         "openid", "email"
@@ -387,18 +395,23 @@ final class ChurchYouTubeAuth: PlanningAuth {
 /// YouTube when it is connected, else the YouTube sign-in.
 @MainActor
 enum TeamYouTube {
+    /// The church grant is in use: offered, and connected.
+    static func usesChurch(_ church: ChurchYouTubeAuth) -> Bool {
+        ChurchYouTubeAuth.offered && church.isSignedIn
+    }
+
     static func canWrite(auth: GoogleAuthManager, church: ChurchYouTubeAuth) -> Bool {
-        church.isSignedIn || auth.isSignedIn
+        usesChurch(church) || auth.isSignedIn
     }
 
     static func client(auth: GoogleAuthManager, quota: QuotaLedger, church: ChurchYouTubeAuth) -> YouTubeAPIClient {
-        church.isSignedIn
+        usesChurch(church)
             ? YouTubeAPIClient(auth: auth, quota: quota, token: { try await church.token() })
             : AppServices.client(auth: auth, quota: quota)
     }
 
     /// The address the team's playlists are written as, for saying so.
     static func email(auth: GoogleAuthManager, church: ChurchYouTubeAuth) -> String? {
-        church.isSignedIn ? church.email : auth.email
+        usesChurch(church) ? church.email : auth.email
     }
 }

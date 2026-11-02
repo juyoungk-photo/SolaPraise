@@ -296,7 +296,7 @@ struct AttachmentMenu<Content: View>: View {
                     }
                 } footer: {
                     if !team.canAttach {
-                        Text("악보는 교회 계정으로 팀 드라이브에 올립니다. YouTube 계정과 같은 계정이어도 한 번 더 연결해야 합니다 — 구글이 YouTube 권한과 드라이브 권한을 한 번에 주지 않습니다.")
+                        Text("악보는 「찬양팀 Archive 올리기 (Drive)」로 연결한 계정으로 팀 드라이브에 올립니다. YouTube 계정과 같은 계정이어도 한 번 더 연결해야 합니다 — 구글이 YouTube 권한과 드라이브 권한을 한 번에 주지 않습니다. 응답하는 계정(Signup)은 바뀌지 않습니다.")
                     } else if !existing.isEmpty {
                         Text("누르면 연주 모드로 열립니다. 왼쪽으로 밀면 지웁니다.")
                     }

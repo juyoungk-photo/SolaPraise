@@ -61,7 +61,7 @@ struct ServicePrepView: View {
         TeamAccess.evaluate(
             sheetId: sheetId,
             email: team.actingEmail(auth: auth, planning: planning),
-            displayName: planning.isSignedIn ? planning.email : auth.displayName,
+            displayName: team.actingKind(auth: auth, planning: planning) == .archive ? planning.email : auth.displayName,
             roster: team.memberEmails
         )
     }
@@ -473,7 +473,7 @@ struct ServicePrepView: View {
             if missingScope {
                 Text("로그인할 때는 없던 권한입니다. 아래에서 허용하면 바로 열립니다.")
             } else {
-                Text("권한은 있는데 Google이 이 시트에 대해 이 계정을 거절했습니다. 시트가 아래 주소와 공유되어 있는지, 아니면 교회 계정으로 바꿔야 하는지 확인하세요.")
+                Text("권한은 있는데 Google이 이 시트에 대해 이 계정을 거절했습니다. 시트가 아래 주소와 공유되어 있는지, 아니면 시트가 공유된 다른 계정을 연결해야 하는지 확인하세요.")
             }
         } actions: {
             VStack(spacing: 10) {
@@ -493,7 +493,7 @@ struct ServicePrepView: View {
                     }
                     .buttonStyle(.borderedProminent)
 
-                    Button("교회 계정 연결 — 팀 시트·악보") {
+                    Button("시트가 공유된 계정 연결") {
                         Task {
                             await planning.signIn()
                             team.configure(auth: auth, planning: planning)
@@ -518,7 +518,7 @@ struct ServicePrepView: View {
 
                 VStack(spacing: 2) {
                     if let email = team.actingEmail(auth: auth, planning: planning) {
-                        Text("시트에 쓰는 계정: \(email) (\(planning.isSignedIn ? "교회 계정" : "YouTube 계정"))")
+                        Text("Signup 계정: \(email)")
                     }
                     Text("spreadsheets 권한: \(auth.canUseSheets ? "있음" : "없음")")
                     if let sheetId {
@@ -601,10 +601,12 @@ struct ServicePrepView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Group {
-                    // Which of the two accounts the sheet is written as —
-                    // the one every answer and assignment here goes in under.
+                    // The Signup 계정 — the one every answer and assignment
+                    // here goes in under (ActingAccount) — by the name the
+                    // team knows, and the address.
                     if let email = team.actingEmail(auth: auth, planning: planning) {
-                        Text(planning.isSignedIn ? "교회 계정: " : "YouTube 계정: ").foregroundStyle(.secondary)
+                        Text("Signup: ").foregroundStyle(.secondary)
+                            + Text(team.rosterName(for: email).map { "\($0) · " } ?? "")
                             + Text(email)
                     } else {
                         Text("로그인 없이 보는 중 · 읽기 전용").foregroundStyle(.secondary)
@@ -625,13 +627,28 @@ struct ServicePrepView: View {
                     .buttonStyle(.plain)
                 } else {
                 Menu {
+                    // Both addresses on the roster: which one answers is
+                    // the person's to say.
+                    if team.bothOnRoster(auth: auth, planning: planning) {
+                        let current = team.actingKind(auth: auth, planning: planning)
+                        Section("Signup 계정") {
+                            ForEach([ActingAccount.main, .archive], id: \.self) { kind in
+                                Button {
+                                    team.chooseActing(kind, auth: auth, planning: planning)
+                                } label: {
+                                    let address = (kind == .archive ? planning.email : auth.email) ?? ""
+                                    if current == kind { Label(address, systemImage: "checkmark") } else { Text(address) }
+                                }
+                            }
+                        }
+                    }
                     if planning.isSignedIn {
-                        Button("교회 계정 연결 해제") {
+                        Button("찬양팀 Archive 연결 해제") {
                             planning.signOut()
                             team.configure(auth: auth, planning: planning)
                         }
                     } else {
-                        Button("교회 계정 연결 — 팀 시트·악보") {
+                        Button("찬양팀 Archive 올리기 (Drive) 연결") {
                             Task {
                                 await planning.signIn()
                                 team.configure(auth: auth, planning: planning)
@@ -1634,7 +1651,7 @@ struct ServicePrepView: View {
                 // The list is in a YouTube account: asked for when pressed,
                 // not a button that silently does nothing.
                 guard TeamYouTube.canWrite(auth: auth, church: churchYouTube) else {
-                    AccountPrompter.shared.ask("예배 찬양을 YouTube 재생목록에 보관하려면", for: .teamPlaylist)
+                    AccountPrompter.shared.ask("예배 찬양을 YouTube 재생목록에 보관하려면", for: .youtube)
                     return
                 }
                 Task { await archive(service, songs: songs) }

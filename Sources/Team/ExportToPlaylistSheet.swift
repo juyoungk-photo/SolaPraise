@@ -95,7 +95,7 @@ struct ExportToPlaylistSheet: View {
             VStack(spacing: 0) {
             controls
             List {
-                if !(auth.canReadYouTube || churchYouTube.isSignedIn) {
+                if !(auth.canReadYouTube || TeamYouTube.usesChurch(churchYouTube)) {
                     EmptyView()
                 } else if !loaded {
                     Section {
@@ -210,18 +210,18 @@ struct ExportToPlaylistSheet: View {
                   : "재생목록이 이 콘티만 담도록 다른 곡은 뺍니다.")
                  + " 아래 목록이 그대로 재생목록이 됩니다 — 끌어서 순서를 바꾸고, 왼쪽으로 밀어 빼세요."
                  + (canWrite ? TeamYouTube.email(auth: auth, church: churchYouTube).map { " \($0)으로 씁니다." } ?? ""
-                    : " 내보내려면 재생목록을 만든 계정(또는 공동 작업자)으로 연결하세요."))
+                    : " 내보내려면 재생목록을 만든 계정이나 공동 작업자 계정으로 로그인하세요."))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
             if !canWrite {
-                // The church channel first: the team's playlist belongs
-                // there (ChurchYouTubeAuth); a leader's own account second.
-                AccountSignInButton(role: .churchYouTube) {
-                    await churchYouTube.signIn(hint: planning.email)
-                    await loadMine()
+                if ChurchYouTubeAuth.offered {
+                    AccountSignInButton(role: .churchYouTube) {
+                        await churchYouTube.signIn(hint: planning.email)
+                        await loadMine()
+                    }
+                    .padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
                 AccountSignInButton(role: .youtube) {
                     await auth.signIn()
                     await loadMine()
@@ -293,7 +293,7 @@ struct ExportToPlaylistSheet: View {
         loaded = false
         message = nil
         done = false
-        guard let destination, auth.canReadYouTube || churchYouTube.isSignedIn else { return }
+        guard let destination, auth.canReadYouTube || TeamYouTube.usesChurch(churchYouTube) else { return }
         do {
             current = try await client.playlistItems(playlistId: destination.id)
             rebuild()
