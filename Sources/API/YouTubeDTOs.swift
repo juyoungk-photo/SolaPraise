@@ -151,8 +151,12 @@ struct YTVideo: Decodable, Identifiable {
     let contentDetails: ContentDetails?
     let status: Status?
     let statistics: Statistics?
+    /// A stream's: when it actually went up — where a recording's six
+    /// o'clock is (MorningWorshipPick.start).
+    let liveStreamingDetails: LiveStreamingDetails?
 
     struct Statistics: Decodable { let viewCount: String? }
+    struct LiveStreamingDetails: Decodable { let actualStartTime: Date? }
 
     /// `embeddable` is the rights holder's switch. A great many worship and
     /// CCM uploads have it off, and when it is off the IFrame player cannot

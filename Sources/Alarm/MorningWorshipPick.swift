@@ -66,6 +66,38 @@ enum MorningWorshipPick {
         return recent(in: candidates, now: now).map(Decision.recent) ?? .nothing
     }
 
+    /// The service begins at six, whenever the stream itself went up — it
+    /// often opens a few minutes early on a countdown.
+    static let serviceHour = 6
+
+    /// Where to start, in seconds into the video, so the service is heard
+    /// from its beginning; nil to start as YouTube would.
+    ///
+    /// WHY (user, 2026-11-02): an alarm set after six joined the stream at
+    /// the live edge, part-way through. Now it goes back to six — from the
+    /// live edge by how long ago six was, since that is the player's own
+    /// timeline (`duration` is where live is); a recording, from the
+    /// stream's start, skipping the countdown. Before six, live is the
+    /// beginning, and the edge is right.
+    static func start(isLive: Bool, actualStart: Date?, duration: Double, now: Date = Date(),
+                      calendar: Calendar = .current) -> Double? {
+        guard let six = calendar.date(bySettingHour: serviceHour, minute: 0, second: 0,
+                                      of: actualStart ?? now) else { return nil }
+        if isLive {
+            // A minute's grace: at 6:00:30 the edge is the beginning.
+            let back = now.timeIntervalSince(six)
+            guard back > 60, duration > 0 else { return nil }
+            // A DVR window shorter than the wait: as far back as it goes.
+            return max(0, duration - back)
+        }
+        guard let actualStart, six > actualStart else { return nil }
+        let into = six.timeIntervalSince(actualStart)
+        // Not a stream that went up the evening before, or one shorter
+        // than the point.
+        guard into < 3600, duration == 0 || into < duration else { return nil }
+        return into
+    }
+
     /// The latest finished 모닝워십, by the day in its title; failing that,
     /// the latest finished video. Never one that has not happened yet.
     static func recent(in candidates: [Candidate], now: Date = Date()) -> String? {
