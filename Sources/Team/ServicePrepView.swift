@@ -26,6 +26,9 @@ struct ServicePrepView: View {
     private var sheets: [SavedSong]
 
     @State private var showSettings = false
+    /// 「이 계정을 명단에 추가」: the name, asked before the row is written.
+    @State private var askingJoinName = false
+    @State private var joinName = ""
 
     @Query(sort: [SortDescriptor(\CachedPlaylist.title)])
     private var allPlaylists: [CachedPlaylist]
@@ -270,18 +273,30 @@ struct ServicePrepView: View {
                         Text("\(email) 은 팀 시트의 Members 탭에 없습니다. 앱에 로그인한 주소와 명단에 적힌 주소가 다른 경우가 대부분입니다.")
                     } actions: {
                         VStack(spacing: 10) {
+                            // The name asked first: the Google profile's —
+                            // 「Juyoung Kim」 — is not what the team calls
+                            // anyone, and it is the name every answer and
+                            // part is shown under (rosterName).
                             Button("이 계정을 명단에 추가") {
-                                Task {
-                                    guard let sheetId else { return }
-                                    await team.addMember(
-                                        email: email,
-                                        name: auth.displayName ?? "",
-                                        sheetId: sheetId
-                                    )
-                                    await team.load(sheetId: sheetId)
-                                }
+                                joinName = ""
+                                askingJoinName = true
                             }
                             .buttonStyle(.borderedProminent)
+                            .alert("명단에 올리기", isPresented: $askingJoinName) {
+                                TextField("팀에서 부르는 이름", text: $joinName)
+                                Button("취소", role: .cancel) {}
+                                Button("올리기") {
+                                    let name = joinName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    guard !name.isEmpty, let sheetId else { return }
+                                    Task {
+                                        await team.addMember(email: email, name: name, sheetId: sheetId)
+                                        await team.load(sheetId: sheetId)
+                                    }
+                                }
+                                .disabled(joinName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            } message: {
+                                Text("\(email)과 이 이름이 팀 시트 Members 탭에 들어가고, 응답 탭에 내 열이 생깁니다. 응답과 배정은 이 이름으로 보입니다.")
+                            }
 
                             NavigationLink("팀원 명단 보기") { MembersView() }
                                 .buttonStyle(.bordered)

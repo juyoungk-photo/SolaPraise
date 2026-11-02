@@ -475,7 +475,9 @@ final class TeamStore: ObservableObject {
                        attachments: [Date: [Attachment]] = [:]) {
         isSample = true
         usesGrid = DebugHarness.sampleGrid
-        sampleActingEmail = members.sorted().first
+        // -uiTestStranger: signed in as an address not on the roster, for
+        // 「명단에 없는 계정입니다」 and its 명단에 올리기.
+        sampleActingEmail = DebugHarness.args.contains("-uiTestStranger") ? "stranger@example.com" : members.sorted().first
         self.services = services
         self.roles = roles
         self.signups = signups
@@ -4010,6 +4012,14 @@ final class TeamStore: ObservableObject {
 
     func addMember(email: String, name: String, sheetId: String) async {
         guard ensureAccount("명단에 추가하려면") else { errorMessage = Self.accountMessage; return }
+        #if DEBUG
+        if isSample {
+            let address = email.lowercased()
+            members.append(Member(email: address, name: name, isActive: true, row: members.count + 2))
+            if !address.isEmpty { memberEmails.insert(address) }
+            return
+        }
+        #endif
         guard let client else { return }
         let address = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard address.isEmpty || address.contains("@") else {

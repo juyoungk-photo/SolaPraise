@@ -910,12 +910,13 @@ struct SettingsView: View {
                 }
             }
             .alert(member == nil ? "명단에 올리기" : "팀에서 보이는 이름", isPresented: $editingName) {
-                TextField("이름", text: $nameDraft)
+                TextField("팀에서 부르는 이름", text: $nameDraft)
                 Button("취소", role: .cancel) {}
                 Button(member == nil ? "올리기" : "바꾸기") {
                     guard let sheetId else { return }
                     Task { await saveName(member: member, email: email, sheetId: sheetId) }
                 }
+                .disabled(nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } message: {
                 Text(member == nil
                      ? "팀 시트 Members 탭에 이 주소와 이름이 들어가고, 응답 탭에 내 열이 생깁니다."
