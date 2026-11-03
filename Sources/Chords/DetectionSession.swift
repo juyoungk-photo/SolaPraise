@@ -107,6 +107,9 @@ final class DetectionSession: ObservableObject {
     /// When the bass was last heard with confidence.
     private var bassHeardAt: Date?
     private var lights = KeyboardLights()
+    private var steady = SteadyChord()
+    /// The key as heard so far, refreshed with `detectedKey`.
+    private var liveKey: (root: Int, isMajor: Bool)?
 
     init() {
         audio.onBuffer = { [weak self] buffer in
@@ -276,6 +279,8 @@ final class DetectionSession: ObservableObject {
         bassUnavailable = nil
         lights.reset()
         heardNotes = [:]
+        steady.reset()
+        liveKey = nil
         startTime = Date()
         isRecording = true
 
@@ -283,6 +288,7 @@ final class DetectionSession: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.detectedKey = self.keyEstimator.displayString()
+                self.liveKey = ChordFileAnalysis.key(of: self.keyEstimator)
             }
         }
     }
@@ -317,9 +323,12 @@ final class DetectionSession: ObservableObject {
             }
         }
 
-        let similarities = detector.similarities(from: pcp)
-        guard !similarities.isEmpty else { return }
-        confidence = similarities.max() ?? 0
+        let raw = detector.similarities(from: pcp)
+        guard !raw.isEmpty else { return }
+        confidence = raw.max() ?? 0
+        // Weighed as the file analysis weighs them (colour, key), so what
+        // 코드 듣기 shows and what a saved chart says agree.
+        let similarities = SteadyChord.weighed(raw, space: detector.chordSpace, key: liveKey)
 
         // Viterbi over a rolling window, rather than the arg-max of a single
         // frame — this is what stops the readout flickering between
@@ -340,6 +349,10 @@ final class DetectionSession: ObservableObject {
             }
         }
 
+        // Held until a new chord has lasted long enough to be one: the
+        // frame-by-frame guess changed 90–170 times a minute on real
+        // recordings (Tools/bench-chord-audio.swift).
+        chord = steady.step(chord, at: position)
         currentChord = chord
 
         if chord != lastReported {
@@ -362,28 +375,7 @@ final class DetectionSession: ObservableObject {
 
     /// Pitch classes belonging to a chord, used to reject bass notes that are
     /// not part of it.
-    static func pitchClasses(of chord: Chord) -> Set<Int> {
-        let intervals: [Int]
-        switch chord.quality {
-        case .major:      intervals = [0, 4, 7]
-        case .minor:      intervals = [0, 3, 7]
-        case .dominant7:  intervals = [0, 4, 7, 10]
-        case .major7:     intervals = [0, 4, 7, 11]
-        case .minor7:     intervals = [0, 3, 7, 10]
-        case .sus2:       intervals = [0, 2, 7]
-        case .sus4:       intervals = [0, 5, 7]
-        case .add9:       intervals = [0, 2, 4, 7]
-        case .major9:     intervals = [0, 2, 4, 7, 11]
-        case .minor9:     intervals = [0, 2, 3, 7, 10]
-        case .dominant9:  intervals = [0, 2, 4, 7, 10]
-        case .dominant7sus4: intervals = [0, 5, 7, 10]
-        case .sixth:      intervals = [0, 4, 7, 9]
-        case .minor6:     intervals = [0, 3, 7, 9]
-        case .diminished: intervals = [0, 3, 6]
-        case .augmented:  intervals = [0, 4, 8]
-        }
-        return Set(intervals.map { ($0 + chord.root) % 12 })
-    }
+    static func pitchClasses(of chord: Chord) -> Set<Int> { chord.tones }
 
     // MARK: - Export
 

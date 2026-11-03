@@ -34,6 +34,29 @@ enum ChordQuality: String, Codable, CaseIterable, Identifiable {
     case augmented    = "aug"
 
     var id: String { rawValue }
+
+    /// Semitones above the root: the one list the detector's templates, the
+    /// slash-bass check and the keyboard all read.
+    var intervals: [Int] {
+        switch self {
+        case .major:         return [0, 4, 7]
+        case .minor:         return [0, 3, 7]
+        case .dominant7:     return [0, 4, 7, 10]
+        case .major7:        return [0, 4, 7, 11]
+        case .minor7:        return [0, 3, 7, 10]
+        case .sus2:          return [0, 2, 7]
+        case .sus4:          return [0, 5, 7]
+        case .add9:          return [0, 2, 4, 7]
+        case .major9:        return [0, 2, 4, 7, 11]
+        case .minor9:        return [0, 2, 3, 7, 10]
+        case .dominant9:     return [0, 2, 4, 7, 10]
+        case .dominant7sus4: return [0, 5, 7, 10]
+        case .sixth:         return [0, 4, 7, 9]
+        case .minor6:        return [0, 3, 7, 9]
+        case .diminished:    return [0, 3, 6]
+        case .augmented:     return [0, 4, 8]
+        }
+    }
 }
 
 // MARK: - Chord
@@ -49,6 +72,9 @@ struct Chord: Codable, Equatable, Identifiable, Hashable {
     var bass: Int? = nil
 
     var id: String { "\(root)-\(quality.rawValue)-\(bass.map(String.init) ?? "r")" }
+
+    /// The chord's pitch classes.
+    var tones: Set<Int> { Set(quality.intervals.map { ($0 + root) % 12 }) }
 
     // MARK: - Display
 
