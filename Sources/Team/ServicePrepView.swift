@@ -1065,10 +1065,11 @@ struct ServicePrepView: View {
                 ? { after { makingConti = false; openStand(service, startSong: item.title) } }
                 : made.map { chart in { after { openChart = chart } } },
             onPlay: item.videoId.map { id in { songInfo = nil; play(item, in: service, videoId: id) } },
-            onSave: { title, key, role in
+            onSave: { title, key, role, form in
                 guard let sheetId else { return "팀 시트가 연결되어 있지 않습니다." }
                 let failure = await team.editPlanSong(item, in: service, title: title,
-                                                      key: key.isEmpty ? nil : key, role: role, sheetId: sheetId)
+                                                      key: key.isEmpty ? nil : key, role: role,
+                                                      form: .some(form), sheetId: sheetId)
                 if failure == nil { songInfo = nil }
                 return failure
             },
@@ -1358,10 +1359,10 @@ struct ServicePrepView: View {
         return Text("   지난주").font(.caption.weight(.semibold)).foregroundStyle(.orange)
     }
 
-    /// The notes less the 헌금송 and 헌신찬양 marks, or nil when that is all
-    /// they held.
+    /// The notes less the 헌금송 and 헌신찬양 marks and the 진행 (shown on
+    /// the 악보, not on the 순서 line), or nil when that is all they held.
     static func notesWithoutMarks(_ item: PlanItem) -> String? {
-        guard var rest = item.offering.rest else { return nil }
+        guard var rest = SongForm.read(notes: item.offering.rest).rest else { return nil }
         rest = rest.replacingOccurrences(of: #"헌신\s*찬양"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "·,/|-")))
         return rest.isEmpty ? nil : rest
@@ -2050,8 +2051,10 @@ struct ServicePrepView: View {
     }
 
     /// What each song's chart carries besides, by song as written: as the
-    /// 헌금송, who prays and the call before the offering; and the team's
-    /// 곡 메모. The first line heads the card.
+    /// 헌금송, who prays and the call before the offering; the team's
+    /// 곡 메모; and the 진행 planned for it, last, on a line of its own
+    /// (「진행: V1 C V2 C B C」 — the stand draws it as the parts). The
+    /// first line heads the card.
     private func offeringNotices(_ service: TeamService) -> [String: String] {
         var out: [String: String] = [:]
         for item in team.plan(for: service) where item.kind == .song {
@@ -2062,6 +2065,7 @@ struct ServicePrepView: View {
             if let memo = team.memo(for: item.title) {
                 lines += lines.isEmpty ? ["팀 메모", memo.text] : ["메모: " + memo.text]
             }
+            if let form = item.form { lines.append("\(SongForm.label): \(form.text)") }
             if !lines.isEmpty { out[item.title] = lines.joined(separator: "\n") }
         }
         return out

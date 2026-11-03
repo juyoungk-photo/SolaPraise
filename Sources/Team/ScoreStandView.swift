@@ -940,7 +940,13 @@ struct ScoreStandView: View {
     /// the name in a headline were too small to read at a music stand's
     /// distance. Who prays stands out on a line of its own.
     private func noticeCard(_ notice: String) -> some View {
-        let lines = notice.components(separatedBy: "\n")
+        // The 진행, last when there is one, is drawn as its parts: a band
+        // reads 「V1 C V2 C B C」 at a glance, not a sentence.
+        var lines = notice.components(separatedBy: "\n")
+        let form = lines.last.flatMap { last in
+            last.hasPrefix(SongForm.label + ":") ? SongForm.read(notes: last).form : nil
+        }
+        if form != nil { lines.removeLast() }
         let first = lines.first ?? ""
         let isOffering = first.hasPrefix("헌금")
         // 「헌금 찬양 · 헌금기도: 홍길동 형제님」 → the heading and the name.
@@ -949,9 +955,11 @@ struct ScoreStandView: View {
         let prayer = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : nil
         let wide = sizeClass == .regular
         return VStack(alignment: .leading, spacing: wide ? 12 : 8) {
-            Label(heading, systemImage: isOffering ? "gift" : "note.text")
-                .font(.system(size: wide ? 24 : 20, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
+            if !heading.isEmpty {
+                Label(heading, systemImage: isOffering ? "gift" : "note.text")
+                    .font(.system(size: wide ? 24 : 20, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
             if let prayer, !prayer.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("헌금기도")
@@ -962,6 +970,9 @@ struct ScoreStandView: View {
                         .foregroundStyle(.white)
                 }
             }
+            // Before the call: the band reads the road map, the leader the
+            // words — and a long call pushed it under the player bar.
+            if let form { formRow(form, wide: wide) }
             if lines.count > 1 {
                 Text(lines.dropFirst().joined(separator: "\n"))
                     .font(.system(size: wide ? 24 : 20))
@@ -973,6 +984,27 @@ struct ScoreStandView: View {
         .padding(wide ? 22 : 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.1)))
+    }
+
+    /// 「진행」 and the parts in order, each a tile large enough to read
+    /// from the stand.
+    private func formRow(_ form: SongForm, wide: Bool) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text(SongForm.label)
+                .font(.system(size: wide ? 20 : 17, weight: .medium))
+                .foregroundStyle(.white.opacity(0.7))
+            ChipFlow(spacing: wide ? 8 : 6, lineSpacing: 6) {
+                ForEach(Array(form.parts.enumerated()), id: \.offset) { _, part in
+                    Text(part)
+                        .font(.system(size: wide ? 26 : 21, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, wide ? 10 : 8).padding(.vertical, wide ? 4 : 3)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.35)))
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("진행 " + form.parts.map(SongForm.name(of:)).joined(separator: ", "))
     }
 
     /// The key the page is showing: the printed one under 원본, else the
@@ -1650,7 +1682,9 @@ struct ScoreStandView: View {
         }
     }
 
-    /// A song with no chart yet: its title, and its key, on an empty page.
+    /// A song with no chart yet: its title, and its key, on an empty page —
+    /// and its notice (the 헌금송's prayer, the 진행), which the band needs
+    /// whether there is a chart or not.
     private func blankPage(_ song: ScoreStandItem) -> some View {
         VStack(spacing: 14) {
             Text(PlanSongTitle.split(song.song).title)
@@ -1664,6 +1698,11 @@ struct ScoreStandView: View {
             Text("아직 악보가 없습니다")
                 .font(.callout)
                 .foregroundStyle(.white.opacity(0.5))
+            if let notice = notices[song.song] {
+                noticeCard(notice)
+                    .frame(maxWidth: 560)
+                    .padding(.top, 12)
+            }
         }
         .foregroundStyle(.white)
         .padding(32)

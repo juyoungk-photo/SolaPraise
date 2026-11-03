@@ -158,6 +158,8 @@ struct PlanItem: Identifiable, Hashable {
     var videoId: String? { url.flatMap { YouTubeID.parse($0.absoluteString) } }
     /// The offering song, and who prays, as its notes or Order cell say.
     var offering: OfferingNote.Parsed { OfferingNote.parse(notes: notes, orderLabel: orderLabel) }
+    /// The 진행 the leader planned, as its notes say.
+    var form: SongForm? { SongForm.read(notes: notes).form }
 }
 
 /// What a member said about one service.
@@ -661,15 +663,17 @@ final class TeamStore: ObservableObject {
     /// The role is the mark in the Notes cell (SongRole); the rest of the
     /// notes are kept. A song unmarked as 헌금찬양 in its Order cell gets its
     /// place back there. `role` nil leaves the notes as they are.
+    /// - form: the 진행 to write — `.some(nil)` clears it, `nil` leaves it.
     func editPlanSong(_ item: PlanItem, in service: TeamService, title: String, key: String?,
-                      role: SongRole? = nil, sheetId: String) async -> String? {
+                      role: SongRole? = nil, form: SongForm?? = nil, sheetId: String) async -> String? {
         guard ensureAccount("곡을 고치려면") else { return Self.accountMessage }
         let title = title.trimmingCharacters(in: .whitespaces)
         let key = key?.trimmingCharacters(in: .whitespaces)
         guard !title.isEmpty else { return "제목이 비어 있습니다." }
         beginWrite()
         defer { endWrite() }
-        let notes = role.map { $0.notes(from: item.notes) } ?? item.notes
+        var notes = role.map { $0.notes(from: item.notes) } ?? item.notes
+        if let form { notes = SongForm.notes(form, in: notes) }
         // Was 헌금찬양 by its Order cell, and is no longer the offering song.
         var unlabel = false
         if item.orderLabel != nil, let role {
@@ -699,8 +703,8 @@ final class TeamStore: ObservableObject {
                 return "\(tab) 탭에서 제목 열을 찾지 못했습니다."
             }
             let notesColumn = TeamSheet.column(header, ["notes", "note", "비고", "메모"])
-            if role != nil, notes != item.notes, notesColumn == nil {
-                return "\(tab) 탭에 Notes(비고) 열이 없어 헌금송·헌신찬양을 적지 못했습니다."
+            if notes != item.notes, notesColumn == nil {
+                return "\(tab) 탭에 Notes(비고) 열이 없어 헌금송·헌신찬양·진행을 적지 못했습니다."
             }
             guard await confirm(tab, row: row, holds: [item.title], sheetId: sheetId, client: client) else {
                 await load(sheetId: sheetId)
