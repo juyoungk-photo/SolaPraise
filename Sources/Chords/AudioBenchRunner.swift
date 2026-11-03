@@ -31,6 +31,8 @@ enum AudioBenchRunner {
         var bars: [Double] = []
         var key: String?
         var chords: [Chord] = []
+        var sections: [[Double]] = []
+        var vocals: [[Double]] = []
         var seconds: Double = 0
         var error: String?
     }
@@ -87,6 +89,8 @@ enum AudioBenchRunner {
             return out
         }
         out.seconds = Date().timeIntervalSince(started)
+        out.sections = given.sections.map { [$0.lowerBound, $0.upperBound] }
+        out.vocals = given.vocals.map { [$0.lowerBound, $0.upperBound] }
         if let rhythm = analysis.rhythm {
             out.bpm = rhythm.bpm
             out.beatsPerBar = rhythm.beatsPerBar

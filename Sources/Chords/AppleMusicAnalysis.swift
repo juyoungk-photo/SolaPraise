@@ -30,9 +30,11 @@ enum AppleMusicAnalysis {
     /// Rhythm and key for `url`, as ChordFileAnalysis takes them.
     static func given(for url: URL) async throws -> ChordFileAnalysis.Given {
         let session = try await MusicUnderstandingSession(asset: AVURLAsset(url: url))
-        let result = try await session.analyze(for: [.rhythm, .key])
+        let result = try await session.analyze(for: [.rhythm, .key, .structure, .instrumentActivity])
         return ChordFileAnalysis.Given(rhythm: result.rhythm.flatMap(rhythm(from:)),
-                                       key: result.key.flatMap(key(from:)))
+                                       key: result.key.flatMap(key(from:)),
+                                       sections: result.structure.map { $0.sections.compactMap(seconds) } ?? [],
+                                       vocals: result.instrumentActivity.map { ($0.ranges[.vocal] ?? []).compactMap(seconds) } ?? [])
     }
 
     static func rhythm(from result: RhythmResult) -> Rhythm? {
@@ -71,6 +73,12 @@ enum AppleMusicAnalysis {
         }
         guard let longest = held.max(by: { $0.value < $1.value })?.key else { return nil }
         return (pitchClass(of: longest.tonic), longest.mode == .major)
+    }
+
+    static func seconds(_ range: CMTimeRange) -> ClosedRange<TimeInterval>? {
+        let start = range.start.seconds, end = range.end.seconds
+        guard start.isFinite, end.isFinite, end > start else { return nil }
+        return start...end
     }
 
     static func pitchClass(of tonic: KeyResult.Tonic) -> Int {

@@ -52,6 +52,12 @@ enum ChordFileAnalysis {
     struct Given {
         var rhythm: Rhythm?
         var key: (root: Int, isMajor: Bool)?
+        /// Where the song's parts begin and end, as Music Understanding
+        /// hears them — the boundaries the 진행 is suggested within.
+        var sections: [ClosedRange<TimeInterval>] = []
+        /// When someone is singing: a part with no voice is an intro, an
+        /// interlude or an outro, whatever its chords.
+        var vocals: [ClosedRange<TimeInterval>] = []
     }
 
     /// Runs on the calling thread; call it off the main actor.

@@ -35,6 +35,7 @@
 //        Sources/Chords/BeatTracker.swift Sources/Chords/KeyEstimator.swift \
 //        Sources/Chords/ScoreChordText.swift Sources/Chords/BeatChords.swift \
 //        Sources/Chords/SteadyChord.swift Sources/Chords/ChordFileAnalysis.swift \
+//        Sources/Chords/FormSuggestion.swift Sources/Team/SongForm.swift \
 //        Tools/bench-chord-audio.swift -o /tmp/bench-chord-audio
 //      /tmp/bench-chord-audio <audio-bench dir> <gt-chordpro dir> [-v] [--tune] [--apple]
 //
@@ -253,6 +254,7 @@ struct BenchChordAudio {
 
             kept.append((analysis.beats, analysis.key, chart, shift, analysis.duration, bar))
             if args.contains("--apple") { compareWithApple(file, name: name, ours: analysis, chart: chart, shift: shift) }
+            if args.contains("--form") { suggestForm(file, ours: analysis) }
 
             if verbose {
                 let chartSet = Set(chart.map { $0.family.shifted(shift) })
@@ -363,4 +365,34 @@ struct BenchChordAudio {
     }
 
     nonisolated(unsafe) static var appleSums: [String: [Double]] = [:]
+
+    /// The 진행 suggested for the recording: on Music Understanding's
+    /// sections and voice (from `<name>.ios.json`), and on this app's own
+    /// bars alone, every part with its time.
+    static func suggestForm(_ file: URL, ours: ChordFileAnalysis.Analysis) {
+        func line(_ s: FormSuggestion.Suggestion?) -> String {
+            guard let s else { return "—" }
+            return s.parts.map { p in
+                let m = Int(p.range.lowerBound) / 60, sec = Int(p.range.lowerBound) % 60
+                return "\(p.name)@\(m):\(String(format: "%02d", sec))"
+            }.joined(separator: " ")
+        }
+        let own = FormSuggestion.suggest(chords: ours.session.chords, bars: ours.rhythm?.downbeats ?? [],
+                                         duration: ours.duration, sections: [], vocals: [])
+        print("  진행(우리)  \(own?.form.text ?? "—")")
+        let json = file.deletingPathExtension().appendingPathExtension("ios.json")
+        struct Output: Decodable {
+            struct Chord: Decodable { let time: Double; let root: Int; let quality: String; let bass: Int? }
+            let bars: [Double]; let chords: [Chord]; let sections: [[Double]]?; let vocals: [[Double]]?
+        }
+        guard let data = try? Data(contentsOf: json), let out = try? JSONDecoder().decode(Output.self, from: data) else { return }
+        let chords = out.chords.compactMap { c in
+            ChordQuality(rawValue: c.quality).map { SessionChord(chord: Chord(root: c.root, quality: $0, bass: c.bass), timestamp: c.time) }
+        }
+        let apple = FormSuggestion.suggest(chords: chords, bars: out.bars, duration: ours.duration,
+                                           sections: (out.sections ?? []).map { $0[0]...$0[1] },
+                                           vocals: (out.vocals ?? []).map { $0[0]...$0[1] })
+        print("  진행(Apple) \(apple?.form.text ?? "—")")
+        print("              \(line(apple))")
+    }
 }
