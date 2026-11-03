@@ -16,8 +16,7 @@
 //
 //  Only built with an SDK that has the framework (Xcode 27), and only
 //  asked on iOS 27; anything older, or a failure, falls back to the app's
-//  own tracker. Written against the documentation before an SDK with it
-//  was installed here — the first build with Xcode 27 is its first check.
+//  own tracker.
 //
 
 #if canImport(MusicUnderstanding)
@@ -33,7 +32,7 @@ enum AppleMusicAnalysis {
         let session = try await MusicUnderstandingSession(asset: AVURLAsset(url: url))
         let result = try await session.analyze(for: [.rhythm, .key])
         return ChordFileAnalysis.Given(rhythm: result.rhythm.flatMap(rhythm(from:)),
-                                       key: result.key.map(key(from:)))
+                                       key: result.key.flatMap(key(from:)))
     }
 
     static func rhythm(from result: RhythmResult) -> Rhythm? {
@@ -61,8 +60,17 @@ enum AppleMusicAnalysis {
                       beatsPerBar: perBar, confidence: 1)
     }
 
-    static func key(from result: KeyResult) -> (root: Int, isMajor: Bool) {
-        (pitchClass(of: result.tonic), result.mode == .major)
+    /// The key the song is in most of the time. KeyResult is a run of
+    /// ranges, one key each — a song that steps up has two — and the chord
+    /// prior wants the one key a chart is written in.
+    static func key(from result: KeyResult) -> (root: Int, isMajor: Bool)? {
+        var held: [KeyResult.KeySignature: Double] = [:]
+        for ranged in result.ranges {
+            let seconds = ranged.range.duration.seconds
+            held[ranged.value, default: 0] += seconds.isFinite ? seconds : 0
+        }
+        guard let longest = held.max(by: { $0.value < $1.value })?.key else { return nil }
+        return (pitchClass(of: longest.tonic), longest.mode == .major)
     }
 
     static func pitchClass(of tonic: KeyResult.Tonic) -> Int {

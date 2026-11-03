@@ -71,6 +71,7 @@ struct SolaPraiseApp: App {
         UNUserNotificationCenter.current().delegate = AppNotificationDelegate.shared
         #if DEBUG
         if DebugHarness.morningStart { MorningAlarm.requestStart() }
+        AudioBenchRunner.runIfAsked()
         if DebugHarness.drainQuota {
             MainActor.assumeIsolated { QuotaLedger().debugDrain() }
         }

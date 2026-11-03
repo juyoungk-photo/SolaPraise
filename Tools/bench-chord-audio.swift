@@ -35,13 +35,12 @@
 //        Sources/Chords/BeatTracker.swift Sources/Chords/KeyEstimator.swift \
 //        Sources/Chords/ScoreChordText.swift Sources/Chords/BeatChords.swift \
 //        Sources/Chords/SteadyChord.swift Sources/Chords/ChordFileAnalysis.swift \
-//        Sources/Chords/AppleMusicAnalysis.swift \
 //        Tools/bench-chord-audio.swift -o /tmp/bench-chord-audio
 //      /tmp/bench-chord-audio <audio-bench dir> <gt-chordpro dir> [-v] [--tune] [--apple]
 //
-//  --apple (Xcode 27, macOS 27) decides every song again on Music Understanding's
-//  beats, bars and key, beside BeatTracker's — Apple's rhythm as the
-//  reference ours is judged against.
+//  --apple scores what the app found in the iOS 27 simulator on Music
+//  Understanding's beats, bars and key (`<name>.ios.json`, written by
+//  AudioBenchRunner with -uiTestAudioBench <this folder>), beside ours.
 //
 
 import AVFoundation
@@ -272,6 +271,14 @@ struct BenchChordAudio {
             tune(kept)
         }
 
+        if !appleSums.isEmpty {
+            print("\nApple 박자·키로 (\(appleSums["in"]!.count)곡)")
+            for k in ["in", "exact", "moves", "slash"] {
+                let v = appleSums[k]!
+                print("  apple.\(k.padding(toLength: 7, withPad: " ", startingAt: 0)) \(pct(v.reduce(0, +) / Double(v.count)))")
+            }
+        }
+
         if !sums.isEmpty {
             print("\n평균 (\(sums["key"]!.count)곡)")
             for k in sums.keys.sorted() {
@@ -321,34 +328,39 @@ struct BenchChordAudio {
         print("  (default: sharp \(base.sharpness) one \(base.changeOnOne) sus \(base.susCost) key \(base.offKeyCost))")
     }
 
-    /// The same song with Music Understanding's beats, bars and key in
-    /// place of BeatTracker's and KeyEstimator's (macOS 27 and an SDK
-    /// that has the framework).
+    /// What the app found for the same song in the iOS 27 simulator
+    /// (AudioBenchRunner, `<name>.ios.json` beside the recording) — on
+    /// Music Understanding's beats, bars and key — scored the same way.
     static func compareWithApple(_ file: URL, name: String, ours: ChordFileAnalysis.Analysis,
                                  chart: [ChartChord], shift: Int) {
-        #if canImport(MusicUnderstanding)
-        guard #available(macOS 27.0, *) else { print("  Apple   macOS 27 필요"); return }
-        let done = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var given: ChordFileAnalysis.Given?
-        nonisolated(unsafe) var failure: String?
-        Task {
-            do { given = try await AppleMusicAnalysis.given(for: file) } catch { failure = "\(error)" }
-            done.signal()
+        let json = file.deletingPathExtension().appendingPathExtension("ios.json")
+        struct Output: Decodable {
+            struct Chord: Decodable { let time: Double; let root: Int; let quality: String; let bass: Int? }
+            let source: String; let bpm: Double?; let beatsPerBar: Int?; let bars: [Double]
+            let key: String?; let chords: [Chord]; let seconds: Double; let error: String?
         }
-        done.wait()
-        guard let given else { print("  Apple   실패: \(failure ?? "?")"); return }
-        let outcome = ChordFileAnalysis.run(url: file, title: name, given: given)
-        guard case .success(let apple) = outcome else { print("  Apple   코드 분석 실패"); return }
-        let bar = apple.rhythm?.secondsPerBar ?? 2
-        let s = score(apple.session.chords, end: apple.duration, chart: chart, shift: shift, bar: bar)
-        let key = given.key.map { "\(names[$0.root]) \($0.isMajor ? "major" : "minor")" } ?? "—"
-        print(String(format: "  Apple   %.1f BPM (우리 %.1f)  %d/마디  마디 %d (우리 %d)  키 %@ (우리 %@)",
-                     apple.rhythm?.bpm ?? 0, ours.rhythm?.bpm ?? 0, apple.rhythm?.beatsPerBar ?? 0,
-                     apple.rhythm?.downbeats.count ?? 0, ours.rhythm?.downbeats.count ?? 0,
-                     key, ours.session.detectedKey ?? "—"))
+        guard let data = try? Data(contentsOf: json),
+              let out = try? JSONDecoder().decode(Output.self, from: data) else {
+            print("  ios     \(json.lastPathComponent) 없음 — 시뮬레이터에서 -uiTestAudioBench로 먼저 돌리세요")
+            return
+        }
+        let chords = out.chords.compactMap { c in
+            ChordQuality(rawValue: c.quality).map { SessionChord(chord: Chord(root: c.root, quality: $0, bass: c.bass), timestamp: c.time) }
+        }
+        let bar = (out.bpm.map { 60 / $0 } ?? 0.5) * Double(out.beatsPerBar ?? 4)
+        let s = score(chords, end: ours.duration, chart: chart, shift: shift, bar: bar)
+        print(String(format: "  %@ %.1f BPM (우리 %.1f)  %d/마디  마디 %d (우리 %d)  키 %@ (우리 %@)%@",
+                     out.source == "apple" ? "Apple " : "ios   ",
+                     out.bpm ?? 0, ours.rhythm?.bpm ?? 0, out.beatsPerBar ?? 0,
+                     out.bars.count, ours.rhythm?.downbeats.count ?? 0,
+                     out.key ?? "—", ours.session.detectedKey ?? "—",
+                     out.error.map { "  ⚠︎ \($0)" } ?? ""))
         print("  apple  in chart \(pct(s.inChart))  exact \(pct(s.exact))  found \(pct(s.found))  moves \(pct(s.moves))  slash \(s.slash.map(pct) ?? "  —")  변화 \(Int(s.changesPerMinute))/분")
-        #else
-        print("  Apple   이 SDK에는 MusicUnderstanding이 없습니다 (Xcode 27)")
-        #endif
+        appleSums["in", default: []].append(s.inChart)
+        appleSums["exact", default: []].append(s.exact)
+        appleSums["moves", default: []].append(s.moves)
+        appleSums["slash", default: []].append(s.slash ?? 0)
     }
+
+    nonisolated(unsafe) static var appleSums: [String: [Double]] = [:]
 }
