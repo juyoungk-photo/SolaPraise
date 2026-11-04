@@ -117,8 +117,9 @@ func readChart(_ url: URL) -> [ChartChord] {
     return out
 }
 
-/// The chart's own sections — its 「# 1절」, 「# Chorus」 headers — with their
-/// chords in order, as FormSuggestion takes them.
+/// The chart's own sections — its 「# 1절」, 「# Chorus」 headers — each its
+/// phrases (a line, or a part of one between 「|」) with their words and
+/// chords, as FormSuggestion takes them.
 func readChartSections(_ url: URL) -> [FormSuggestion.ChartSection] {
     guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
     let regex = try! NSRegularExpression(pattern: "\\[([^\\]]+)\\]")
@@ -126,18 +127,33 @@ func readChartSections(_ url: URL) -> [FormSuggestion.ChartSection] {
     for line in text.split(separator: "\n") {
         let s = String(line)
         if s.hasPrefix("#") {
-            out.append(.init(label: s.dropFirst().trimmingCharacters(in: .whitespaces), chords: []))
+            out.append(.init(label: s.dropFirst().trimmingCharacters(in: .whitespaces), phrases: []))
             continue
         }
         guard !out.isEmpty else { continue }
-        for m in regex.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
-            let token = (s as NSString).substring(with: m.range(at: 1)).trimmingCharacters(in: CharacterSet(charactersIn: "() "))
-            guard let p = ScoreChordText.parse(token) else { continue }
-            let f = family(root: p.root, suffix: p.suffix)
-            out[out.count - 1].chords.append(Chord(root: p.root, quality: quality(of: p.suffix) ?? (f.minor ? .minor : .major)))
+        for piece in s.split(separator: "|").map(String.init) {
+            var chords: [Chord] = []
+            for m in regex.matches(in: piece, range: NSRange(piece.startIndex..., in: piece)) {
+                let token = (piece as NSString).substring(with: m.range(at: 1)).trimmingCharacters(in: CharacterSet(charactersIn: "() "))
+                guard let p = ScoreChordText.parse(token) else { continue }
+                let f = family(root: p.root, suffix: p.suffix)
+                chords.append(Chord(root: p.root, quality: quality(of: p.suffix) ?? (f.minor ? .minor : .major)))
+            }
+            let words = regex.stringByReplacingMatches(in: piece, range: NSRange(piece.startIndex..., in: piece), withTemplate: "")
+            out[out.count - 1].phrases.append(.init(words: words, chords: chords))
         }
     }
     return out
+}
+
+/// What SpeechTranscriber heard, `<name>.lyrics.tsv`: 「start\tend\twords」.
+func readWords(_ url: URL) -> [FormSuggestion.SungWord] {
+    guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+    return text.split(separator: "\n").compactMap { line in
+        let f = line.split(separator: "\t", omittingEmptySubsequences: false)
+        guard f.count == 3, let a = Double(f[0]), let b = Double(f[1]), b >= a else { return nil }
+        return .init(text: String(f[2]), range: a...b)
+    }
 }
 
 struct Score {
@@ -313,7 +329,7 @@ struct BenchChordAudio {
 
         if !formSums.isEmpty {
             print("\n진행, 부른 것과 일치 (정답 있는 곡)")
-            for k in ["반복", "악보", "합침"] {
+            for k in ["반복", "악보", "합침", "가사", "가사만"] {
                 guard let v = formSums[k] else { continue }
                 print("  \(k)  \(pct(v.reduce(0, +) / Double(v.count)))  (\(v.count)곡: \(v.map(pct).joined(separator: " ")))")
             }
@@ -438,8 +454,17 @@ struct BenchChordAudio {
                                          sections: (out.sections ?? []).map { $0[0]...$0[1] },
                                          vocals: vocals, chart: chart)
         print("  진행(합침)  \(both?.form.text ?? "—")")
+        let words = readWords(file.deletingPathExtension().appendingPathExtension("lyrics.tsv"))
+        let sung = words.isEmpty ? nil : FormSuggestion.follow(beats: ours.beats, duration: ours.duration,
+                                                               vocals: vocals, words: words, chart: chart)
+        if !words.isEmpty { print("  진행(가사)  \(sung?.form.text ?? "—")") }
+        // The words alone saying where someone sang, as on a phone without
+        // Music Understanding — the app's way (best on the bench).
+        let sungAlone = words.isEmpty ? nil : FormSuggestion.follow(beats: ours.beats, duration: ours.duration,
+                                                                    vocals: [], words: words, chart: chart)
         print("              \(line(both))")
         print("              \(line(guided))")
+        if sung != nil { print("              \(line(sung))") }
 
         // Against the form actually sung, where one is known (<name>.form.txt,
         // from the lyrics): the share of the song each suggestion names with
@@ -447,7 +472,7 @@ struct BenchChordAudio {
         guard let truth = readForm(file.deletingPathExtension().appendingPathExtension("form.txt"),
                                    duration: ours.duration) else { return }
         print("  정답       \(truth.map(\.name).joined(separator: " "))")
-        for (label, s) in [("반복", apple), ("악보", guided), ("합침", both)] {
+        for (label, s) in [("반복", apple), ("악보", guided), ("합침", both), ("가사", sung), ("가사만", sungAlone)] {
             guard let s else { continue }
             let got = s.parts.map { ($0.name, $0.range) }
             let share = agreement(got, truth, duration: ours.duration)

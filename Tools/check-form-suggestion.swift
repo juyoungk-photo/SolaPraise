@@ -111,6 +111,57 @@ struct CheckFormSuggestion {
                                      chart: [.init(label: "그냥 메모", chords: verse)])?.form.text ?? "none",
                "none", "a chart with no marks: no suggestion")
 
+        // With the words heard. A recording made of parts, each its chords
+        // (a bar each, four beats) and the words sung over it.
+        func recording(_ parts: [([Chord], [String])]) -> (beats: [BeatChords.Beat], words: [FormSuggestion.SungWord], end: Double) {
+            var beats: [BeatChords.Beat] = [], words: [FormSuggestion.SungWord] = []
+            var t = 0.0
+            for (chords, sung) in parts {
+                let start = t
+                for chord in chords {
+                    let template = BeatChords.template(for: chord).map(Float.init)
+                    for beat in 0..<4 {
+                        beats.append(BeatChords.Beat(time: t + Double(beat) * bar / 4, chroma: template,
+                                                     bass: [Float](repeating: 0, count: 12), position: beat))
+                    }
+                    t += bar
+                }
+                let each = (t - start) / Double(max(sung.count, 1))
+                for (i, phrase) in sung.enumerated() {
+                    words.append(.init(text: phrase, range: (start + Double(i) * each)...(start + Double(i + 1) * each - 0.2)))
+                }
+            }
+            return (beats, words, t)
+        }
+        typealias Phrase = FormSuggestion.ChartSection.Phrase
+
+        // A hymn sung 1절, 후렴, 3절, 후렴 — 2절 left out, as a leader often
+        // does. Its verses share every chord; only the words say which.
+        let hymnVerses = [["어려운 일 당할 때", "나의 믿음 적으나"], ["성령께서 내 마음", "밝히 비춰 주시니"],
+                          ["밝을 때에 노래와", "어둘 때에 기도로"]]
+        let refrain = ["세월 지나갈수록", "의지할 것 뿐일세"]
+        func sung(_ chords: [Chord], _ lines: [String]) -> [Phrase] {
+            let half = chords.count / 2
+            return [Phrase(words: lines[0], chords: Array(chords[..<half])), Phrase(words: lines[1], chords: Array(chords[half...]))]
+        }
+        let hymnChart = hymnVerses.enumerated().map { FormSuggestion.ChartSection(label: "\($0.offset + 1)절", phrases: sung(verse, $0.element)) }
+            + [FormSuggestion.ChartSection(label: "후렴", phrases: sung(chorus, refrain))]
+        let skipped = recording([(intro, []), (verse, hymnVerses[0]), (chorus, refrain), (verse, hymnVerses[2]), (chorus, refrain)])
+        expect(FormSuggestion.follow(beats: skipped.beats, duration: skipped.end, vocals: [], words: skipped.words,
+                                     chart: hymnChart)?.form.text,
+               "I V1 C V3 C", "the words say which verse: 1절 then 3절, 2절 left out")
+
+        // The same words in two parts (user, 2026-11-03): sung over the
+        // verse's chords they are the verse, over the chorus's the chorus.
+        let shared = "주님의 사랑 넘치네"
+        let twoWays = [FormSuggestion.ChartSection(label: "Verse", phrases: sung(verse, ["저 바다보다 더 넓고", shared])),
+                       FormSuggestion.ChartSection(label: "Chorus", phrases: sung(chorus, [shared, shared]))]
+        let both = recording([(verse, ["저 바다보다 더 넓고", shared]), (chorus, [shared, shared]),
+                              (verse, ["저 바다보다 더 넓고", shared]), (chorus, [shared, shared])])
+        expect(FormSuggestion.follow(beats: both.beats, duration: both.end, vocals: [], words: both.words,
+                                     chart: twoWays)?.form.text,
+               "V1 C V2 C", "the same words as verse and as chorus: told apart by their chords")
+
         print(failures == 0 ? "\nALL PASSED" : "\n\(failures) FAILED")
         exit(failures == 0 ? 0 : 1)
     }

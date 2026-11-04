@@ -54,6 +54,10 @@ enum FormSuggestion {
         var minimumBars = 2.0
         /// Bars a part spans when there are no sections to go by.
         var barsPerPart = 8
+        /// How much the words count against the chords on a beat sung,
+        /// when following the chart: 1 — a phrase of other words costs
+        /// what a beat of other chords does.
+        var lyricWeight = 1.0
     }
 
     /// - Parameters:
@@ -136,11 +140,34 @@ enum FormSuggestion {
 
     // MARK: - Guided by the chart
 
-    /// A part of the song as its chart prints it: its mark and its chords
-    /// in order — 「Verse」 D G D A …, 「후렴」 Bm Em A D ….
+    /// A part of the song as its chart prints it: its mark, and its
+    /// phrases in order — each the words a singer breathes between and the
+    /// chords played over them: 「1절」 「어려운 일 당할 때」 E B7 E ….
     struct ChartSection: Equatable {
+        struct Phrase: Equatable {
+            var words: String
+            var chords: [Chord]
+        }
         var label: String
-        var chords: [Chord]
+        var phrases: [Phrase]
+
+        init(label: String, phrases: [Phrase]) {
+            self.label = label
+            self.phrases = phrases
+        }
+
+        /// Chords alone, no words.
+        init(label: String, chords: [Chord]) {
+            self.init(label: label, phrases: [Phrase(words: "", chords: chords)])
+        }
+
+        var chords: [Chord] { phrases.flatMap(\.chords) }
+    }
+
+    /// A word as the recording's singer was heard (SpeechTranscriber).
+    struct SungWord: Equatable {
+        var text: String
+        var range: ClosedRange<TimeInterval>
     }
 
     /// The 진행 letter for a chart's mark: 「1절」 V1, 「Verse 2」 V2,
@@ -176,6 +203,16 @@ enum FormSuggestion {
     /// verses share their chords. Nil when the chart has no marked
     /// sections, or the recording does not follow it.
     ///
+    /// With `words` — the lyrics as SpeechTranscriber heard them — each
+    /// beat sung is also weighed by how its words read against the
+    /// chart's phrases. The two settle what neither can alone: the words
+    /// say which of a hymn's verses it is, on the same chords throughout;
+    /// the chords say whether a line printed in both the verse and the
+    /// chorus is being sung as one or the other (user, 2026-11-03). On
+    /// four recorded songs: 80% of each named rightly on chords, 95% with
+    /// the words (Tools/bench-chord-audio.swift --form). Verses keep the
+    /// chart's numbers then, and the words show where someone sang.
+    ///
     /// With `sections` (Music Understanding's), the parts are those
     /// sections — their edges are surer than where the path changed — each
     /// named by the chart section most of its beats were followed in; two
@@ -185,21 +222,37 @@ enum FormSuggestion {
                        duration: TimeInterval,
                        sections: [ClosedRange<TimeInterval>] = [],
                        vocals: [ClosedRange<TimeInterval>],
+                       words: [SungWord] = [],
                        chart: [ChartSection],
                        tuning: Tuning = Tuning()) -> Suggestion? {
-        struct Printed { let letter: String; let chords: [Chord] }
+        // Each printed chord, and the phrases its section's words are sung
+        // in while it holds: a phrase with no chord of its own is the
+        // chord's before it.
+        struct Printed { let letter: String; let chords: [Chord]; let covers: [ClosedRange<Int>]; let phrases: [String] }
         let printed = chart.compactMap { section -> Printed? in
             guard let letter = part(forLabel: section.label) else { return nil }
-            var chords: [Chord] = []
-            for chord in section.chords where chords.last.map(family) != family(chord) { chords.append(chord) }
-            return chords.isEmpty ? nil : Printed(letter: letter, chords: chords)
+            var chords: [Chord] = [], covers: [ClosedRange<Int>] = []
+            for (p, phrase) in section.phrases.enumerated() {
+                if phrase.chords.isEmpty, let last = covers.last { covers[covers.count - 1] = last.lowerBound...p }
+                for chord in phrase.chords {
+                    if let last = chords.last, family(last) == family(chord) {
+                        covers[covers.count - 1] = covers[covers.count - 1].lowerBound...p
+                    } else {
+                        chords.append(chord)
+                        covers.append(p...p)
+                    }
+                }
+            }
+            if let first = covers.first, first.lowerBound > 0 { covers[0] = 0...first.upperBound }
+            return chords.isEmpty ? nil : Printed(letter: letter, chords: chords, covers: covers,
+                                                  phrases: section.phrases.map { letters($0.words) })
         }
         let heard = beats.filter { $0.chroma.contains { $0 > 0 } }
         guard !printed.isEmpty, heard.count >= 8 else { return nil }
-        var states: [(section: Int, position: Int, last: Bool, chord: Chord)] = []
+        var states: [(section: Int, position: Int, last: Bool, chord: Chord, covers: ClosedRange<Int>)] = []
         for (s, section) in printed.enumerated() {
             for (p, chord) in section.chords.enumerated() {
-                states.append((s, p, p == section.chords.count - 1, chord))
+                states.append((s, p, p == section.chords.count - 1, chord, section.covers[p]))
             }
         }
         let normalised = heard.map { beat -> [Double] in
@@ -207,19 +260,37 @@ enum FormSuggestion {
             return beat.chroma.map { Double($0) / max(norm, 1e-9) }
         }
 
+        // The words, where they were heard and the chart has them: on each
+        // beat sung, how unlike each printed chord's phrases they are. The
+        // words tell a hymn's verses apart, which share every chord; the
+        // chords tell apart a line sung once as verse and once as chorus.
+        let runs = words.isEmpty ? [] : lyricRuns(words, phrases: printed.map(\.phrases))
+        var lyricCost: [[Double]] = Array(repeating: [], count: heard.count)
+        var r = 0
+        for k in heard.indices where !runs.isEmpty {
+            while r < runs.count, runs[r].range.upperBound < heard[k].time { r += 1 }
+            guard r < runs.count, runs[r].range.contains(heard[k].time) else { continue }
+            let scores = runs[r].scores
+            lyricCost[k] = states.map { state in
+                1 - state.covers.map { scores[state.section][$0] }.max()!
+            }
+        }
+        let usedWords = !runs.isEmpty
+        let vocals = vocals.isEmpty && usedWords ? sungRanges(words) : vocals
+
         // Costs per beat, in units of template fit (0 perfect, 1 nothing
         // alike): moving on is nearly free, skipping a printed chord costs
         // half a beat heard wrong, leaving a section anywhere but its end
         // a beat and a half.
         let advance = 0.05, skip = 0.5, nextSection = 0.1, breakOff = 1.5
 
-        func align(shift: Int) -> (cost: Double, path: [Int]) {
+        func align(shift: Int) -> (cost: Double, path: [Int], shift: Int) {
             let templates = states.map { BeatChords.template(for: $0.chord.transposed(by: shift)) }
             let n = heard.count, m = states.count
             func emit(_ k: Int, _ j: Int) -> Double {
                 var dot = 0.0
                 for i in 0..<12 { dot += normalised[k][i] * templates[j][i] }
-                return 1 - dot
+                return 1 - dot + (lyricCost[k].isEmpty ? 0 : tuning.lyricWeight * lyricCost[k][j])
             }
             var cost = (0..<m).map { emit(0, $0) + (states[$0].position == 0 ? 0 : skip) }
             var back: [[Int32]] = []
@@ -258,11 +329,16 @@ enum FormSuggestion {
                 path[k] = j
                 if k > 0 { j = Int(back[k][j]) }
             }
-            return (total, path)
+            return (total, path, shift)
         }
-        let (cost, path) = (0..<12).map { align(shift: $0) }.min { $0.cost < $1.cost }!
-        // Followed at all: the beats fit the page better than chance.
-        guard cost / Double(heard.count) < 0.5 else { return nil }
+        let (_, path, shift) = (0..<12).map { align(shift: $0) }.min { $0.cost < $1.cost }!
+        // Followed at all: the beats fit the page's chords better than
+        // chance, the words aside.
+        let fit = heard.indices.reduce(0.0) { sum, k in
+            let template = BeatChords.template(for: states[path[k]].chord.transposed(by: shift))
+            return sum + 1 - (0..<12).reduce(0.0) { $0 + normalised[k][$1] * template[$1] }
+        }
+        guard fit / Double(heard.count) < 0.5 else { return nil }
 
         // Instances: a new one wherever the path enters a section afresh.
         var instances: [(section: Int, range: ClosedRange<TimeInterval>)] = []
@@ -377,13 +453,78 @@ enum FormSuggestion {
             } else {
                 name = printed[instance.section].letter
                 if name.hasPrefix("V") {
+                    // Numbered as they come — unless the words said which
+                    // verse it was, and the chart numbers its verses.
                     verse += 1
-                    name = "V\(min(verse, 9))"
+                    if !(usedWords && name.count > 1) { name = "V\(min(verse, 9))" }
                 }
             }
             parts.append(Part(name: name, range: instance.range, group: sung[i] ? instance.section : -1))
         }
         return parts.isEmpty ? nil : Suggestion(parts: parts)
+    }
+
+    /// The words cut into runs, each about a printed phrase long, with how
+    /// alike it is to every phrase (`phrases[section][phrase]`). A run is
+    /// kept only where it reads as some phrase of the chart: a leader's
+    /// 「다시 한번」 is not a lyric.
+    static func lyricRuns(_ words: [SungWord], phrases: [[String]])
+        -> [(range: ClosedRange<TimeInterval>, scores: [[Double]])] {
+        let heard = words.map { letters($0.text) }
+        var runs: [(range: ClosedRange<TimeInterval>, scores: [[Double]])] = []
+        var i = 0
+        while i < words.count {
+            var best = 0.0, bestEnd = i + 1
+            var scores = phrases.map { $0.map { _ in 0.0 } }
+            for (s, list) in phrases.enumerated() {
+                for (p, text) in list.enumerated() where !text.isEmpty {
+                    var j = i, sung = ""
+                    while j < words.count, sung.count < text.count { sung += heard[j]; j += 1 }
+                    let d = dice(sung, text)
+                    scores[s][p] = d
+                    if d > best { best = d; bestEnd = j }
+                }
+            }
+            if best >= 0.45 {
+                runs.append((words[i].range.lowerBound...words[bestEnd - 1].range.upperBound, scores))
+                i = bestEnd
+            } else {
+                i += 1
+            }
+        }
+        return runs
+    }
+
+    /// Letters only, the way words are compared: 「물 가운데,」 → 「물가운데」.
+    static func letters(_ text: String) -> String {
+        String(text.lowercased().filter(\.isLetter))
+    }
+
+    /// How alike two runs of letters are: shared letters and letter pairs
+    /// (Dice), so a word half-heard still counts for half.
+    static func dice(_ a: String, _ b: String) -> Double {
+        func grams(_ t: String) -> Set<String> {
+            let c = Array(t)
+            var out = Set(c.map(String.init))
+            if c.count > 1 { for i in 0..<c.count - 1 { out.insert(String(c[i...i + 1])) } }
+            return out
+        }
+        let x = grams(a), y = grams(b)
+        guard !x.isEmpty, !y.isEmpty else { return 0 }
+        return 2 * Double(x.intersection(y).count) / Double(x.count + y.count)
+    }
+
+    /// Where someone sang, from the words: words a breath apart are one run.
+    static func sungRanges(_ words: [SungWord]) -> [ClosedRange<TimeInterval>] {
+        var runs: [ClosedRange<TimeInterval>] = []
+        for word in words.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) {
+            if let last = runs.last, word.range.lowerBound - last.upperBound < 3 {
+                runs[runs.count - 1] = last.lowerBound...max(last.upperBound, word.range.upperBound)
+            } else {
+                runs.append(word.range)
+            }
+        }
+        return runs
     }
 
     static func family(_ chord: Chord) -> Int {

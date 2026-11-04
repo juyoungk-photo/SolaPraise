@@ -26,6 +26,8 @@ struct SongInfoSheet: View {
     var onSignIn: (() -> Void)?
     var onOpenChart: (() -> Void)?
     var onPlay: (() -> Void)?
+    /// 「녹음에서 진행 제안」: a recording followed through the song's chart.
+    var onSuggestForm: ((URL, @escaping @Sendable (Double, String) -> Void) async -> RecordingForm.Outcome)?
     let onSave: (_ title: String, _ key: String, _ role: SongRole, _ form: SongForm?) async -> String?
     let onCancel: () -> Void
 
@@ -213,6 +215,9 @@ struct SongInfoSheet: View {
                 TextField("예: I V1 C V2 C B C C O", text: $formText)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
+                if let onSuggestForm {
+                    FormFromRecordingRow(suggest: onSuggestForm) { formText = $0.text }
+                }
             }
         } header: {
             Text("진행")

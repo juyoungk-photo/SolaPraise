@@ -92,6 +92,13 @@ enum DebugHarness {
         return args[i + 1]
     }
 
+    /// 「녹음에서 진행 제안」 run on this file as soon as 곡 정보 shows it:
+    /// -uiTestFormRecording /path/to/take.caf
+    static var formRecordingPath: String? {
+        guard let i = args.firstIndex(of: "-uiTestFormRecording"), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
     /// Attach a local score to the sample team's songs (with -uiTestTeam).
     static var sampleScorePath: String? {
         guard let i = args.firstIndex(of: "-uiTestSampleScore"), i + 1 < args.count else { return nil }

@@ -54,6 +54,19 @@ enum AudioBenchRunner {
             for file in files {
                 let name = file.deletingPathExtension().lastPathComponent
                 let out = await analyse(file, name: name)
+                if #available(iOS 26.0, *) {
+                    // The words as the app hears them, beside the Mac's.
+                    let lines: String
+                    do {
+                        lines = try await LyricTranscription.words(in: file).map {
+                            String(format: "%.2f\t%.2f\t%@", $0.range.lowerBound, $0.range.upperBound, $0.text)
+                        }.joined(separator: "\n")
+                    } catch {
+                        lines = "error\t\(error)"
+                    }
+                    try? lines.write(to: dir.appendingPathComponent("\(name).lyrics.ios.tsv"), atomically: true, encoding: .utf8)
+                    print("[AudioBench] \(name): \(lines.split(separator: "\n").count) words heard")
+                }
                 let url = dir.appendingPathComponent("\(name).ios.json")
                 do {
                     try JSONEncoder().encode(out).write(to: url)

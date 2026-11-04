@@ -1059,12 +1059,13 @@ struct ServicePrepView: View {
         return SongInfoSheet(
             item: item,
             churchPrayer: team.churchNote(for: service)?.offeringPrayer,
-            canEdit: sheetId != nil && !team.isReadOnly && !team.isGuest,
-            onSignIn: team.isGuest ? { after { AccountPrompter.shared.ask("곡을 고치려면") } } : nil,
+            canEdit: canEditSongs,
+            onSignIn: team.isGuest && !canEditSongs ? { after { AccountPrompter.shared.ask("곡을 고치려면") } } : nil,
             onOpenChart: hasCharts
                 ? { after { makingConti = false; openStand(service, startSong: item.title) } }
                 : made.map { chart in { after { openChart = chart } } },
             onPlay: item.videoId.map { id in { songInfo = nil; play(item, in: service, videoId: id) } },
+            onSuggestForm: { url, report in await suggestForm(url, for: item, in: service, report: report) },
             onSave: { title, key, role, form in
                 guard let sheetId else { return "팀 시트가 연결되어 있지 않습니다." }
                 let failure = await team.editPlanSong(item, in: service, title: title,
@@ -1074,6 +1075,31 @@ struct ServicePrepView: View {
                 return failure
             },
             onCancel: { songInfo = nil })
+    }
+
+    /// 「녹음에서 진행 제안」: the song's chart, as chosen for this service,
+    /// read into its 코드표 the way the stand reads it (and kept on the
+    /// device the same way), then the recording followed through it.
+    private func suggestForm(_ url: URL, for item: PlanItem, in service: TeamService,
+                             report: @escaping @Sendable (Double, String) -> Void) async -> RecordingForm.Outcome {
+        var chart: [FormSuggestion.ChartSection] = []
+        if let versions = songVersions(service)[item.title],
+           let chosen = pick(versions, scope: ContiChoice.scope(service), song: item.title) {
+            report(0, "악보 읽는 중…")
+            let model = ScoreStandModel()
+            await model.load(chosen)
+            var waited = 0
+            while model.states[chosen.id]?.isReady != true, model.states[chosen.id]?.failure == nil, waited < 600 {
+                try? await Task.sleep(for: .milliseconds(100))
+                waited += 1
+            }
+            await model.ensureRead(chosen)
+            await model.loadChart(chosen)
+            if let systems = model.charts[chosen.id], let state = model.states[chosen.id] {
+                chart = RecordingForm.chart(from: model.chordPro(chosen, systems: systems, state: state))
+            }
+        }
+        return await RecordingForm.suggest(url: url, title: item.title, chart: chart, report: report)
     }
 
     /// What the church sheet says that the 순서 lacks, put in on a tap —
@@ -2162,6 +2188,15 @@ struct ServicePrepView: View {
     private func shownManifest(_ service: TeamService, version: Int?) -> ContiManifest? {
         guard let version else { return team.latestManifest(for: service) }
         return team.manifests(for: service).first { $0.version == version }
+    }
+
+    /// Whether 곡 정보 can be changed here. The sample, in a debug build,
+    /// as though signed in — unless -uiTestGuest asks for it signed out.
+    private var canEditSongs: Bool {
+        #if DEBUG
+        if team.isSample { return !DebugHarness.args.contains("-uiTestGuest") }
+        #endif
+        return sheetId != nil && !team.isReadOnly && !team.isGuest
     }
 
     /// Whether this account can put a 콘티 up: write to the team sheet.
