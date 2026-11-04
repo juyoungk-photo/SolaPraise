@@ -747,6 +747,14 @@ struct ScoreStandView: View {
             let spot = model.correctedLyrics(item, page: 0).first ?? LyricSpot(line: 0, word: 0)
             lyricEntry = LyricEntry(page: 0, line: spot.line, word: spot.word)
         }
+        // -uiTestKeyStep: a semitone up, twelve seconds in — to screenshot
+        // the bar off the team's key and see it keep its one line.
+        .task {
+            guard DebugHarness.args.contains("-uiTestKeyStep"), let item else { return }
+            try? await Task.sleep(for: .seconds(12))
+            await model.stepAsking(item, 1)
+            print("[KeyStep] +1")
+        }
         // -uiTestRehearsalEdit: take the first chord off, as a hand would,
         // once the room has had time to connect — to watch it leave the
         // other simulator's stand.
@@ -1635,17 +1643,32 @@ struct ScoreStandView: View {
             .disabled(!ready)
             .accessibilityLabel("반음 내리기")
 
-        // The key, large, with the step from the printed key under it.
-        VStack(spacing: 0) {
-            Text(state.flatMap(ScoreStandModel.keyName) ?? "–")
-                .font(.system(size: 19, weight: .bold, design: .rounded))
-            Text(shiftLabel(state))
+        // The key, large, with the step from the printed key under it. Off
+        // the team's key it is also the way back: tapped, the chart returns
+        // to the key the 순서 gives it. Not a button of its own — 「팀 키」
+        // appeared beside ♯/♭ only once the key was stepped, and the row,
+        // one button wider, fell to two lines over the page.
+        let offTeamKey = state?.defaultShift != nil && state?.shift != state?.defaultShift
+        Button { model.resetToTeamKey(item) } label: {
+            VStack(spacing: 0) {
+                Text(state.flatMap(ScoreStandModel.keyName) ?? "–")
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                HStack(spacing: 3) {
+                    Text(shiftLabel(state))
+                    if offTeamKey { Image(systemName: "arrow.uturn.backward") }
+                }
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(offTeamKey ? Color.accentColor : .white.opacity(0.6))
+            }
+            .frame(minWidth: 58, minHeight: 40)
+            .background(offTeamKey ? Color.white.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 10))
         }
-        .frame(minWidth: 58, minHeight: 40)
+        .buttonStyle(.plain)
+        // Not .disabled: on the team's key the key is shown, not greyed.
+        .allowsHitTesting(offTeamKey)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("지금 키 \(state.flatMap(ScoreStandModel.keyName) ?? "모름"), \(shiftLabel(state))")
+        .accessibilityHint(offTeamKey ? "누르면 팀 키로 돌아갑니다" : "")
 
         Button { Task { await model.stepAsking(item, 1) } } label: { pill(Text("+")) }
             .disabled(!ready)
@@ -1657,12 +1680,6 @@ struct ScoreStandView: View {
         }
         .disabled(!ready)
         .accessibilityLabel(state?.useFlats == true ? "샵으로 표기" : "플랫으로 표기")
-
-        if state?.defaultShift != nil, state?.shift != state?.defaultShift {
-            Button { model.resetToTeamKey(item) } label: {
-                pill(Text("팀 키").font(.system(size: 15, weight: .semibold)), wide: true)
-            }
-        }
     }
 
     private func originalButton(_ item: ScoreStandItem) -> some View {
