@@ -15,7 +15,8 @@
 //  Run:
 //      swiftc -O -o /tmp/formsuggestion \
 //          Sources/Chords/ChordModels.swift Sources/Team/SongForm.swift \
-//          Sources/Chords/FormSuggestion.swift Tools/check-form-suggestion.swift
+//          Sources/Chords/BeatChords.swift Sources/Chords/FormSuggestion.swift \
+//          Tools/check-form-suggestion.swift
 //      /tmp/formsuggestion
 //
 
@@ -86,6 +87,29 @@ struct CheckFormSuggestion {
         let unknown = FormSuggestion.suggest(chords: chords, bars: bars, duration: time,
                                              sections: Array(sections.dropFirst()), vocals: [])
         expect(unknown?.form.parts.first, "V1", "no voice data: the first part is the verse")
+
+        // Followed through the chart, on each beat's sound: the hymn played
+        // a tone up from its chart (in E, the chart in D), four beats a bar.
+        var beats: [BeatChords.Beat] = []
+        for chord in chords {
+            let template = BeatChords.template(for: chord.asChord.transposed(by: 2)).map(Float.init)
+            for beat in 0..<4 {
+                beats.append(BeatChords.Beat(time: chord.timestamp + Double(beat) * bar / 4,
+                                             chroma: template, bass: [Float](repeating: 0, count: 12),
+                                             position: beat))
+            }
+        }
+        let chart = [FormSuggestion.ChartSection(label: "1절", chords: verse),
+                     FormSuggestion.ChartSection(label: "후렴", chords: chorus)]
+        let followed = FormSuggestion.follow(beats: beats, duration: time, vocals: vocals, chart: chart)
+        expect(followed?.form.text, "I V1 C V2 C IT V3 C", "followed through the chart, a tone up: named by its marks")
+        let onSections = FormSuggestion.follow(beats: beats, duration: time, sections: sections, vocals: vocals, chart: chart)
+        expect(onSections?.form.text, "I V1 C V2 C IT V3 C", "and on given sections")
+        expect(FormSuggestion.part(forLabel: "B 2"), "C", "a Korean chart's 「B」 is the chorus")
+        expect(FormSuggestion.part(forLabel: "Verse 2"), "V2", "「Verse 2」 is V2")
+        expect(FormSuggestion.follow(beats: beats, duration: time, vocals: vocals,
+                                     chart: [.init(label: "그냥 메모", chords: verse)])?.form.text ?? "none",
+               "none", "a chart with no marks: no suggestion")
 
         print(failures == 0 ? "\nALL PASSED" : "\n\(failures) FAILED")
         exit(failures == 0 ? 0 : 1)

@@ -113,6 +113,29 @@ func readChart(_ url: URL) -> [ChartChord] {
     return out
 }
 
+/// The chart's own sections — its 「# 1절」, 「# Chorus」 headers — with their
+/// chords in order, as FormSuggestion takes them.
+func readChartSections(_ url: URL) -> [FormSuggestion.ChartSection] {
+    guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+    let regex = try! NSRegularExpression(pattern: "\\[([^\\]]+)\\]")
+    var out: [FormSuggestion.ChartSection] = []
+    for line in text.split(separator: "\n") {
+        let s = String(line)
+        if s.hasPrefix("#") {
+            out.append(.init(label: s.dropFirst().trimmingCharacters(in: .whitespaces), chords: []))
+            continue
+        }
+        guard !out.isEmpty else { continue }
+        for m in regex.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
+            let token = (s as NSString).substring(with: m.range(at: 1)).trimmingCharacters(in: CharacterSet(charactersIn: "() "))
+            guard let p = ScoreChordText.parse(token) else { continue }
+            let f = family(root: p.root, suffix: p.suffix)
+            out[out.count - 1].chords.append(Chord(root: p.root, quality: quality(of: p.suffix) ?? (f.minor ? .minor : .major)))
+        }
+    }
+    return out
+}
+
 struct Score {
     var inChart = 0.0, exact = 0.0, found = 0.0, moves = 0.0, slash: Double? = nil
     var changesPerMinute = 0.0
@@ -254,7 +277,10 @@ struct BenchChordAudio {
 
             kept.append((analysis.beats, analysis.key, chart, shift, analysis.duration, bar))
             if args.contains("--apple") { compareWithApple(file, name: name, ours: analysis, chart: chart, shift: shift) }
-            if args.contains("--form") { suggestForm(file, ours: analysis) }
+            if args.contains("--form") {
+                suggestForm(file, ours: analysis,
+                            chart: readChartSections(gtDir.appendingPathComponent(chartName + ".txt")))
+            }
 
             if verbose {
                 let chartSet = Set(chart.map { $0.family.shifted(shift) })
@@ -369,7 +395,7 @@ struct BenchChordAudio {
     /// The 진행 suggested for the recording: on Music Understanding's
     /// sections and voice (from `<name>.ios.json`), and on this app's own
     /// bars alone, every part with its time.
-    static func suggestForm(_ file: URL, ours: ChordFileAnalysis.Analysis) {
+    static func suggestForm(_ file: URL, ours: ChordFileAnalysis.Analysis, chart: [FormSuggestion.ChartSection]) {
         func line(_ s: FormSuggestion.Suggestion?) -> String {
             guard let s else { return "—" }
             return s.parts.map { p in
@@ -377,9 +403,6 @@ struct BenchChordAudio {
                 return "\(p.name)@\(m):\(String(format: "%02d", sec))"
             }.joined(separator: " ")
         }
-        let own = FormSuggestion.suggest(chords: ours.session.chords, bars: ours.rhythm?.downbeats ?? [],
-                                         duration: ours.duration, sections: [], vocals: [])
-        print("  진행(우리)  \(own?.form.text ?? "—")")
         let json = file.deletingPathExtension().appendingPathExtension("ios.json")
         struct Output: Decodable {
             struct Chord: Decodable { let time: Double; let root: Int; let quality: String; let bass: Int? }
@@ -392,7 +415,18 @@ struct BenchChordAudio {
         let apple = FormSuggestion.suggest(chords: chords, bars: out.bars, duration: ours.duration,
                                            sections: (out.sections ?? []).map { $0[0]...$0[1] },
                                            vocals: (out.vocals ?? []).map { $0[0]...$0[1] })
-        print("  진행(Apple) \(apple?.form.text ?? "—")")
-        print("              \(line(apple))")
+        print("  진행(반복)  \(apple?.form.text ?? "—")")
+        let vocals = (out.vocals ?? []).map { $0[0]...$0[1] }
+        // Ours: our beats' chroma. Apple's: the same chroma summed on Music
+        // Understanding's beats and bars.
+        let guided = FormSuggestion.follow(beats: ours.beats, duration: ours.duration, vocals: vocals, chart: chart)
+        print("  악보 섹션  \(chart.isEmpty ? "없음" : chart.map(\.label).joined(separator: " · "))")
+        print("  진행(악보)  \(guided?.form.text ?? "—")")
+        let both = FormSuggestion.follow(beats: ours.beats, duration: ours.duration,
+                                         sections: (out.sections ?? []).map { $0[0]...$0[1] },
+                                         vocals: vocals, chart: chart)
+        print("  진행(합침)  \(both?.form.text ?? "—")")
+        print("              \(line(both))")
+        print("              \(line(guided))")
     }
 }

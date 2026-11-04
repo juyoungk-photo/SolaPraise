@@ -73,7 +73,7 @@ enum AudioBenchRunner {
         #if canImport(MusicUnderstanding)
         if #available(iOS 27.0, *) {
             do {
-                given = try await AppleMusicAnalysis.given(for: file)
+                given = try await AppleMusicAnalysis.given(for: file, sections: true)
                 out.source = "apple"
             } catch {
                 out.error = "Music Understanding: \(error)"

@@ -27,10 +27,14 @@ import MusicUnderstanding
 @available(iOS 27.0, macOS 27.0, *)
 enum AppleMusicAnalysis {
 
-    /// Rhythm and key for `url`, as ChordFileAnalysis takes them.
-    static func given(for url: URL) async throws -> ChordFileAnalysis.Given {
+    /// Rhythm and key for `url`, as ChordFileAnalysis takes them — and,
+    /// only when asked, where its parts are and when someone sings: the
+    /// 진행 is suggested from a button, never as a side of analysing a
+    /// file (user, 2026-11-03).
+    static func given(for url: URL, sections: Bool = false) async throws -> ChordFileAnalysis.Given {
         let session = try await MusicUnderstandingSession(asset: AVURLAsset(url: url))
-        let result = try await session.analyze(for: [.rhythm, .key, .structure, .instrumentActivity])
+        let wanted: Set<AnalysisType> = sections ? [.rhythm, .key, .structure, .instrumentActivity] : [.rhythm, .key]
+        let result = try await session.analyze(for: wanted)
         return ChordFileAnalysis.Given(rhythm: result.rhythm.flatMap(rhythm(from:)),
                                        key: result.key.flatMap(key(from:)),
                                        sections: result.structure.map { $0.sections.compactMap(seconds) } ?? [],

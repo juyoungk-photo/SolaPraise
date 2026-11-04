@@ -134,6 +134,263 @@ enum FormSuggestion {
         return parts.isEmpty ? nil : Suggestion(parts: parts)
     }
 
+    // MARK: - Guided by the chart
+
+    /// A part of the song as its chart prints it: its mark and its chords
+    /// in order — 「Verse」 D G D A …, 「후렴」 Bm Em A D ….
+    struct ChartSection: Equatable {
+        var label: String
+        var chords: [Chord]
+    }
+
+    /// The 진행 letter for a chart's mark: 「1절」 V1, 「Verse 2」 V2,
+    /// 「후렴」 and 「Chorus」 C, 「Bridge」 B. The letters a Korean chart
+    /// prints alone — A, B, C — are verse, chorus and bridge, in that
+    /// order, as 「A 1」, 「B 2」. Nil for a mark that is none of these.
+    static func part(forLabel label: String) -> String? {
+        let trimmed = label.trimmingCharacters(in: .whitespaces)
+        if let letter = trimmed.first, "ABC".contains(letter),
+           trimmed.dropFirst().allSatisfy({ $0.isWhitespace || $0.isNumber }) {
+            return ["A": "V", "B": "C", "C": "B"][String(letter)]
+        }
+        guard let parsed = SongForm.parse(trimmed), parsed.parts.count == 1 else { return nil }
+        return parsed.parts[0]
+    }
+
+    /// The recording followed through its chart, as a player follows a
+    /// page: within a section, chord after chord; at a section's end, to
+    /// the start of any section — the chorus again, the next verse, the
+    /// bridge. Where it changed section is where a part begins, and the
+    /// chart's own mark names it: no guessing which repeated part is the
+    /// chorus, and a hymn's verse and refrain on the same three chords are
+    /// told apart by their order.
+    ///
+    /// Followed on each beat's sound (its chroma), not on the chords the
+    /// file analysis settled on: those are smoothed for a readable chart,
+    /// and a hymn's passing Bm and F# — what tells its verse from its
+    /// refrain — are smoothed away (the recorded 찬송가 50장 read D A G
+    /// only).
+    ///
+    /// Parts no one sings in (when the voice is known) are I, IT or O by
+    /// where they fall. Verses are numbered as they come, since a hymn's
+    /// verses share their chords. Nil when the chart has no marked
+    /// sections, or the recording does not follow it.
+    ///
+    /// With `sections` (Music Understanding's), the parts are those
+    /// sections — their edges are surer than where the path changed — each
+    /// named by the chart section most of its beats were followed in; two
+    /// sections in a row inside one pass through a chart section are one
+    /// part.
+    static func follow(beats: [BeatChords.Beat],
+                       duration: TimeInterval,
+                       sections: [ClosedRange<TimeInterval>] = [],
+                       vocals: [ClosedRange<TimeInterval>],
+                       chart: [ChartSection],
+                       tuning: Tuning = Tuning()) -> Suggestion? {
+        struct Printed { let letter: String; let chords: [Chord] }
+        let printed = chart.compactMap { section -> Printed? in
+            guard let letter = part(forLabel: section.label) else { return nil }
+            var chords: [Chord] = []
+            for chord in section.chords where chords.last.map(family) != family(chord) { chords.append(chord) }
+            return chords.isEmpty ? nil : Printed(letter: letter, chords: chords)
+        }
+        let heard = beats.filter { $0.chroma.contains { $0 > 0 } }
+        guard !printed.isEmpty, heard.count >= 8 else { return nil }
+        var states: [(section: Int, position: Int, last: Bool, chord: Chord)] = []
+        for (s, section) in printed.enumerated() {
+            for (p, chord) in section.chords.enumerated() {
+                states.append((s, p, p == section.chords.count - 1, chord))
+            }
+        }
+        let normalised = heard.map { beat -> [Double] in
+            let norm = sqrt(beat.chroma.reduce(0) { $0 + Double($1 * $1) })
+            return beat.chroma.map { Double($0) / max(norm, 1e-9) }
+        }
+
+        // Costs per beat, in units of template fit (0 perfect, 1 nothing
+        // alike): moving on is nearly free, skipping a printed chord costs
+        // half a beat heard wrong, leaving a section anywhere but its end
+        // a beat and a half.
+        let advance = 0.05, skip = 0.5, nextSection = 0.1, breakOff = 1.5
+
+        func align(shift: Int) -> (cost: Double, path: [Int]) {
+            let templates = states.map { BeatChords.template(for: $0.chord.transposed(by: shift)) }
+            let n = heard.count, m = states.count
+            func emit(_ k: Int, _ j: Int) -> Double {
+                var dot = 0.0
+                for i in 0..<12 { dot += normalised[k][i] * templates[j][i] }
+                return 1 - dot
+            }
+            var cost = (0..<m).map { emit(0, $0) + (states[$0].position == 0 ? 0 : skip) }
+            var back: [[Int32]] = []
+            back.reserveCapacity(n)
+            back.append(Array(repeating: -1, count: m))
+            for k in 1..<n {
+                var bestEnd = Double.infinity, bestEndFrom = 0, bestAny = Double.infinity, bestAnyFrom = 0
+                for j in 0..<m {
+                    if states[j].last, cost[j] < bestEnd { bestEnd = cost[j]; bestEndFrom = j }
+                    if cost[j] < bestAny { bestAny = cost[j]; bestAnyFrom = j }
+                }
+                var next = [Double](repeating: 0, count: m)
+                var from = [Int32](repeating: 0, count: m)
+                for j in 0..<m {
+                    var best = cost[j], source = j                      // the chord holds
+                    if j > 0, states[j - 1].section == states[j].section, cost[j - 1] + advance < best {
+                        best = cost[j - 1] + advance; source = j - 1
+                    }
+                    if j > 1, states[j - 2].section == states[j].section, cost[j - 2] + skip < best {
+                        best = cost[j - 2] + skip; source = j - 2
+                    }
+                    if states[j].position == 0 {
+                        if bestEnd + nextSection < best { best = bestEnd + nextSection; source = bestEndFrom }
+                        if bestAny + breakOff < best { best = bestAny + breakOff; source = bestAnyFrom }
+                    }
+                    next[j] = best + emit(k, j)
+                    from[j] = Int32(source)
+                }
+                cost = next
+                back.append(from)
+            }
+            var j = (0..<m).min { cost[$0] < cost[$1] }!
+            let total = cost[j]
+            var path = [Int](repeating: 0, count: n)
+            for k in stride(from: n - 1, through: 0, by: -1) {
+                path[k] = j
+                if k > 0 { j = Int(back[k][j]) }
+            }
+            return (total, path)
+        }
+        let (cost, path) = (0..<12).map { align(shift: $0) }.min { $0.cost < $1.cost }!
+        // Followed at all: the beats fit the page better than chance.
+        guard cost / Double(heard.count) < 0.5 else { return nil }
+
+        // Instances: a new one wherever the path enters a section afresh.
+        var instances: [(section: Int, range: ClosedRange<TimeInterval>)] = []
+        for k in heard.indices {
+            let state = states[path[k]]
+            let end = k + 1 < heard.count ? heard[k + 1].time : duration
+            let entered = k == 0 || {
+                let before = states[path[k - 1]]
+                return before.section != state.section || state.position < before.position
+            }()
+            if entered {
+                instances.append((state.section, heard[k].time...max(end, heard[k].time + 0.01)))
+            } else {
+                instances[instances.count - 1].range = instances[instances.count - 1].range.lowerBound...end
+            }
+        }
+
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["FORM_DEBUG"] != nil {
+            print("    path: " + instances.map { "\(printed[$0.section].letter)@\(Int($0.range.lowerBound))-\(Int($0.range.upperBound))" }.joined(separator: " "))
+        }
+        #endif
+        // On Music Understanding's sections: each the chart section most of
+        // its beats were in, and which pass through it.
+        if !sections.isEmpty {
+            let instanceAt: [Int] = heard.indices.map { k in
+                instances.lastIndex { $0.range.lowerBound <= heard[k].time } ?? 0
+            }
+            var relabelled: [(section: Int, range: ClosedRange<TimeInterval>)] = []
+            var passes: [Int] = []
+            for range in sections {
+                var votes: [Int: Int] = [:], passVotes: [Int: Int] = [:]
+                for k in heard.indices where range.contains(heard[k].time) {
+                    votes[states[path[k]].section, default: 0] += 1
+                    passVotes[instanceAt[k], default: 0] += 1
+                }
+                guard let section = votes.max(by: { $0.value < $1.value })?.key,
+                      let pass = passVotes.max(by: { $0.value < $1.value })?.key else { continue }
+                let sungHere = vocals.isEmpty || overlap(range, vocals) / (range.upperBound - range.lowerBound) >= tuning.sungShare
+                let sungLast = relabelled.last.map { last in
+                    vocals.isEmpty || overlap(last.range, vocals) / (last.range.upperBound - last.range.lowerBound) >= tuning.sungShare
+                }
+                if let last = relabelled.last, last.section == section, passes.last == pass, sungLast == sungHere {
+                    relabelled[relabelled.count - 1].range = last.range.lowerBound...range.upperBound
+                } else {
+                    relabelled.append((section, range))
+                    passes.append(pass)
+                }
+            }
+            if !relabelled.isEmpty { instances = relabelled }
+        }
+
+        // Cut where the singing starts or stops: an interlude the band
+        // plays on the verse's chords is followed into the verse, and is
+        // still an interlude, not a verse of its own.
+        if !vocals.isEmpty {
+            let barLength = 4 * (median(zip(heard.dropFirst(), heard).map { $0.time - $1.time }) ?? 0.5)
+            // Only where singing really starts or stops: two runs of voice a
+            // breath apart are one.
+            var runs: [ClosedRange<TimeInterval>] = []
+            for range in vocals.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+                if let last = runs.last, range.lowerBound - last.upperBound < barLength / 2 {
+                    runs[runs.count - 1] = last.lowerBound...max(last.upperBound, range.upperBound)
+                } else {
+                    runs.append(range)
+                }
+            }
+            let edges = runs.flatMap { [$0.lowerBound, $0.upperBound] }
+            var cut: [(section: Int, range: ClosedRange<TimeInterval>)] = []
+            for instance in instances {
+                var start = instance.range.lowerBound
+                for edge in edges.sorted() where edge > start + barLength && edge < instance.range.upperBound - barLength {
+                    cut.append((instance.section, start...edge))
+                    start = edge
+                }
+                cut.append((instance.section, start...instance.range.upperBound))
+            }
+            instances = cut
+        }
+        // A piece of a bar or so — the path stepping into the next section
+        // on the last chord of this one — belongs to the part before it.
+        let beatLength = median(zip(heard.dropFirst(), heard).map { $0.time - $1.time }) ?? 0.5
+        let shortest = tuning.minimumBars * 4 * beatLength + beatLength / 2
+        var kept: [(section: Int, range: ClosedRange<TimeInterval>)] = []
+        for instance in instances {
+            if let last = kept.last, instance.range.upperBound - instance.range.lowerBound < shortest {
+                kept[kept.count - 1].range = last.range.lowerBound...instance.range.upperBound
+            } else if let last = kept.last, last.range.upperBound - last.range.lowerBound < shortest {
+                kept[kept.count - 1] = (instance.section, last.range.lowerBound...instance.range.upperBound)
+            } else {
+                kept.append(instance)
+            }
+        }
+        instances = kept
+
+        let sung = instances.map { instance -> Bool in
+            guard !vocals.isEmpty else { return true }
+            let length = instance.range.upperBound - instance.range.lowerBound
+            return overlap(instance.range, vocals) / max(length, 0.01) >= tuning.sungShare
+        }
+        var parts: [Part] = []
+        var verse = 0
+        for (i, instance) in instances.enumerated() {
+            var name: String
+            if !sung[i] {
+                let before = sung[..<i].contains(true), after = sung[(i + 1)...].contains(true)
+                name = !before ? "I" : !after ? "O" : "IT"
+                if parts.last?.name == name {
+                    parts[parts.count - 1].range = parts[parts.count - 1].range.lowerBound...instance.range.upperBound
+                    continue
+                }
+            } else {
+                name = printed[instance.section].letter
+                if name.hasPrefix("V") {
+                    verse += 1
+                    name = "V\(min(verse, 9))"
+                }
+            }
+            parts.append(Part(name: name, range: instance.range, group: sung[i] ? instance.section : -1))
+        }
+        return parts.isEmpty ? nil : Suggestion(parts: parts)
+    }
+
+    static func family(_ chord: Chord) -> Int {
+        let minor = [.minor, .minor7, .minor9, .minor6, .diminished].contains(chord.quality)
+        return chord.root * 2 + (minor ? 1 : 0)
+    }
+
     // MARK: - Names
 
     /// Verse, chorus, bridge and pre-chorus for each group of sung parts.
