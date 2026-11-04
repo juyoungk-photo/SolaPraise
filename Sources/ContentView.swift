@@ -42,7 +42,7 @@ struct ContentView: View {
         return TeamAccess.evaluate(
             sheetId: TeamSheetSource.current,
             email: team.actingEmail(auth: auth, planning: planning),
-            displayName: planning.isSignedIn ? planning.email : auth.displayName,
+            displayName: team.actingKind(auth: auth, planning: planning) == .archive ? planning.email : auth.displayName,
             roster: team.memberEmails
         )
     }

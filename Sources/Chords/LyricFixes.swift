@@ -48,10 +48,13 @@ struct LyricFix: Codable, Equatable {
     /// has. Nil for a fix made on the 코드표.
     var page: Int? = nil
     var box: CGRect? = nil
+    /// Where the syllable's ink is (ScoreLyrics.Line.inks): the correction
+    /// is drawn there, over the print. Nil: drawn on `box`.
+    var ink: CGRect? = nil
 
     /// A fix made on the page.
-    static func onPage(_ page: Int, box: CGRect, from: String, to: String) -> LyricFix {
-        LyricFix(system: -1, bar: -1, cell: -1, verse: -1, from: from, to: to, page: page, box: box)
+    static func onPage(_ page: Int, box: CGRect, ink: CGRect? = nil, from: String, to: String) -> LyricFix {
+        LyricFix(system: -1, bar: -1, cell: -1, verse: -1, from: from, to: to, page: page, box: box, ink: ink)
     }
 
     var isOnPage: Bool { page != nil && box != nil }
@@ -205,7 +208,8 @@ enum LyricFixes {
             let first = fixes.first(where: { $0.samePlace(place) })?.from
                 ?? (read.words.indices.contains(index) ? read.words[index].text : word.text)
             fixes.removeAll { $0.samePlace(place) }
-            if first != now { fixes.append(.onPage(page, box: word.box, from: first, to: now)) }
+            if first != now { fixes.append(.onPage(page, box: word.box, ink: shown.inks.flatMap { $0.indices.contains(index) ? $0[index] : nil },
+                                                    from: first, to: now)) }
         }
         return fixes
     }

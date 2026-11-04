@@ -92,6 +92,13 @@ enum DebugHarness {
         return args[i + 1]
     }
 
+    /// 「녹음에서 진행 제안」 run on this file as soon as 곡 정보 shows it:
+    /// -uiTestFormRecording /path/to/take.caf
+    static var formRecordingPath: String? {
+        guard let i = args.firstIndex(of: "-uiTestFormRecording"), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
     /// Attach a local score to the sample team's songs (with -uiTestTeam).
     static var sampleScorePath: String? {
         guard let i = args.firstIndex(of: "-uiTestSampleScore"), i + 1 < args.count else { return nil }
@@ -288,6 +295,7 @@ enum DebugHarness {
 
 import SwiftUI
 import SwiftData
+import QuartzCore
 
 /// Wraps ContentView and seeds debug channels before it renders.
 struct DebugSeedContainer: View {
@@ -447,6 +455,39 @@ struct ApiCheckView: View {
 
         log("quota after: \(quota.unitsUsed)  (총 +\(quota.unitsUsed - before))")
         log("검색 남음: \(quota.searchesRemaining)/\(QuotaLedger.dailySearchLimit)")
+    }
+}
+
+
+/// -uiTestHitches: every frame that took more than two frames' time, and
+/// when, with the stand's own marks (`HitchLog.mark`) — to find what makes
+/// a swipe stutter. Printed to the console; nothing kept.
+enum HitchLog {
+    static var on: Bool { DebugHarness.args.contains("-uiTestHitches") }
+    private static let start = CACurrentMediaTime()
+    private static var link: CADisplayLink?
+    private static var last: CFTimeInterval = 0
+    private final class Target: NSObject {
+        @objc func tick(_ link: CADisplayLink) {
+            let now = link.timestamp
+            if HitchLog.last > 0, now - HitchLog.last > 0.034 {
+                print(String(format: "[Hitch] t=%.3f gap=%.0fms", HitchLog.last - HitchLog.start, (now - HitchLog.last) * 1000))
+            }
+            HitchLog.last = now
+        }
+    }
+    private static let target = Target()
+
+    static func begin() {
+        guard on, link == nil else { return }
+        let link = CADisplayLink(target: target, selector: #selector(Target.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    static func mark(_ what: @autoclosure () -> String) {
+        guard DebugHarness.args.contains("-uiTestHitches") else { return }
+        print(String(format: "[Mark] t=%.3f %@ %@", CACurrentMediaTime() - start, what(), Thread.isMainThread ? "(main)" : ""))
     }
 }
 

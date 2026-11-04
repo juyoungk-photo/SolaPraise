@@ -41,6 +41,7 @@ enum TeamPlaylist {
 /// 설정 › 팀 콘티 재생목록: a link pasted, or one of this account's own.
 struct TeamPlaylistSettingsView: View {
     @EnvironmentObject private var auth: GoogleAuthManager
+    @EnvironmentObject private var churchYouTube: ChurchYouTubeAuth
     @Environment(\.quotaLedger) private var quota: QuotaLedger!   // for clients only — see Unobserved
 
     @State private var current = (id: TeamPlaylist.id, title: TeamPlaylist.title)
@@ -49,7 +50,9 @@ struct TeamPlaylistSettingsView: View {
     @State private var note: String?
     @State private var checking = false
 
-    private var client: YouTubeAPIClient { AppServices.client(auth: auth, quota: quota) }
+    /// The account the team's playlists are written as (TeamYouTube), so
+    /// the list offered is the one export can write to.
+    private var client: YouTubeAPIClient { TeamYouTube.client(auth: auth, quota: quota, church: churchYouTube) }
 
     var body: some View {
         Form {
@@ -85,7 +88,7 @@ struct TeamPlaylistSettingsView: View {
             }
 
             if !mine.isEmpty {
-                Section("내 재생목록에서") {
+                Section(TeamYouTube.usesChurch(churchYouTube) ? "교회 계정 재생목록에서" : "내 재생목록에서") {
                     ForEach(mine) { playlist in
                         Button {
                             choose(id: playlist.id, title: playlist.snippet?.title ?? playlist.id)
@@ -105,7 +108,8 @@ struct TeamPlaylistSettingsView: View {
         .navigationTitle("팀 콘티 재생목록")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            guard auth.isSignedIn, let playlists = try? await client.myPlaylists() else { return }
+            guard TeamYouTube.canWrite(auth: auth, church: churchYouTube),
+                  let playlists = try? await client.myPlaylists() else { return }
             mine = playlists
         }
     }

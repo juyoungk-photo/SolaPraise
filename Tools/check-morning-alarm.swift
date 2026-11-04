@@ -78,6 +78,31 @@ struct CheckMorningAlarm {
         check("evening but a stream is scheduled: wait for it",
               MorningWorshipPick.decide([scheduled, yesterday], waitingSince: evening, now: evening) == .wait)
 
+        // WHERE TO START — the service from six, not the live edge.
+        func at(_ hour: Int, _ minute: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 10, day: 13, hour: hour, minute: minute))!
+        }
+        let streamUp = at(5, 55)
+        check("live, alarm before six: the live edge",
+              MorningWorshipPick.start(isLive: true, actualStart: streamUp, duration: 180, now: at(5, 58)) == nil)
+        check("live, alarm at six: the live edge",
+              MorningWorshipPick.start(isLive: true, actualStart: streamUp, duration: 300, now: at(6, 0)) == nil)
+        let joined = MorningWorshipPick.start(isLive: true, actualStart: streamUp, duration: 25 * 60, now: at(6, 20))
+        check("live, alarm at 6:20: back twenty minutes from the edge, to six",
+              joined == 5 * 60, "got \(String(describing: joined))")
+        let shortWindow = MorningWorshipPick.start(isLive: true, actualStart: streamUp, duration: 10 * 60, now: at(6, 20))
+        check("live, a DVR window shorter than the wait: as far back as it goes",
+              shortWindow == 0, "got \(String(describing: shortWindow))")
+        check("live, no duration yet: the live edge",
+              MorningWorshipPick.start(isLive: true, actualStart: streamUp, duration: 0, now: at(6, 20)) == nil)
+        let recording = MorningWorshipPick.start(isLive: false, actualStart: streamUp, duration: 3600, now: at(8, 0))
+        check("a recording: from six, past the countdown",
+              recording == 5 * 60, "got \(String(describing: recording))")
+        check("a recording that started after six: from its beginning",
+              MorningWorshipPick.start(isLive: false, actualStart: at(6, 2), duration: 3600, now: at(8, 0)) == nil)
+        check("a recording without a start time: from its beginning",
+              MorningWorshipPick.start(isLive: false, actualStart: nil, duration: 3600, now: at(8, 0)) == nil)
+
         print(failures == 0 ? "\nall morning alarm checks passed" : "\n\(failures) failure(s)")
         exit(failures == 0 ? 0 : 1)
     }

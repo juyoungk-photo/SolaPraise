@@ -141,14 +141,28 @@ final class ServiceArchive: ObservableObject {
         }
     }
 
-    /// The list in this account, if it is there — for reading what was
-    /// sung (찬양 곡 목록 가져오기) without making it.
+    /// The list's id once it is known — found, made, or a link pasted in
+    /// 설정 — and used from then on. A collaborator's account does not list
+    /// a playlist it does not own, so looked for by title there it was not
+    /// found, and a second list was made beside the team's. On this device.
+    private static let idKey = "archive.playlistId"
+    static var linkedId: String? {
+        get { UserDefaults.standard.string(forKey: idKey) }
+        set { UserDefaults.standard.set(newValue, forKey: idKey) }
+    }
+
+    /// The list, if it is there — the one linked, else this account's by
+    /// title — for reading what was sung (찬양 곡 목록 가져오기) without
+    /// making it.
     static func find(using client: YouTubeAPIClient) async throws -> String? {
+        if let linkedId { return linkedId }
         let target = playlistTitle.trimmingCharacters(in: .whitespaces)
-        return try await client.myPlaylists().first(where: {
+        let found = try await client.myPlaylists().first(where: {
             $0.title.trimmingCharacters(in: .whitespaces)
                 .caseInsensitiveCompare(target) == .orderedSame
         })?.id
+        if let found { linkedId = found }
+        return found
     }
 
     private func findOrCreate(using client: YouTubeAPIClient) async throws -> String {
@@ -160,6 +174,7 @@ final class ServiceArchive: ObservableObject {
             description: "예배에서 부른 찬양 모음. SolaPraise가 예배가 끝난 뒤 채웁니다.",
             privacy: "unlisted"
         )
+        Self.linkedId = created.id
         return created.id
     }
 

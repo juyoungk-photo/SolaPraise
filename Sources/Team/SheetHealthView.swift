@@ -40,7 +40,8 @@ struct SheetHealthView: View {
             mainEmail: auth.email,
             mainHasYouTube: auth.isSignedIn && auth.hasGranted("https://www.googleapis.com/auth/youtube"),
             churchEmail: planning.isSignedIn ? planning.email : nil,
-            churchSheetConfigured: ChurchSheetSource.current != nil)
+            churchSheetConfigured: ChurchSheetSource.current != nil,
+            remembered: ActingAccount.remembered)
     }
 
     var body: some View {
@@ -237,7 +238,7 @@ struct SheetHealthView: View {
         case .repairShiftedRows:     return "제자리로 옮기기"
         case .repairDuplicates:      return "중복 정리"
         case .tidySongTitles:        return "곡 제목 정리"
-        case .connectChurchAccount:  return "교회 계정 연결"
+        case .connectChurchAccount:  return "명단의 계정 연결"
         case .signInMain:            return "YouTube 계정으로 로그인"
         }
     }

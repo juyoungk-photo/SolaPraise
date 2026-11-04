@@ -21,6 +21,7 @@ import SwiftUI
 
 struct FillFromPlaylistSheet: View {
     @EnvironmentObject private var auth: GoogleAuthManager
+    @EnvironmentObject private var churchYouTube: ChurchYouTubeAuth
     @Environment(\.quotaLedger) private var quota: QuotaLedger!   // for clients only — see Unobserved
     @EnvironmentObject private var team: TeamStore
     @Environment(\.dismiss) private var dismiss
@@ -32,6 +33,9 @@ struct FillFromPlaylistSheet: View {
     let onPick: (String, String) -> Void
 
     @StateObject private var mine = LoadState<[YTPlaylist]>()
+    /// The church account's own, when its YouTube is connected — the
+    /// team's playlists, beside the person's.
+    @StateObject private var church = LoadState<[YTPlaylist]>()
     @State private var isCreating = false
     @State private var errorMessage: String?
 
@@ -80,6 +84,18 @@ struct FillFromPlaylistSheet: View {
                     Text("내 재생목록")
                 }
 
+                if TeamYouTube.usesChurch(churchYouTube), let playlists = church.value, !playlists.isEmpty {
+                    Section("교회 계정 재생목록") {
+                        ForEach(playlists.filter { list in !pinned.contains { $0.playlistId == list.id } }) { playlist in
+                            row(title: playlist.title,
+                                subtitle: "^[\(playlist.itemCount) video](inflect: true)") {
+                                onPick(playlist.id, playlist.title)
+                                dismiss()
+                            }
+                        }
+                    }
+                }
+
                 if let errorMessage {
                     Section {
                         Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
@@ -98,6 +114,10 @@ struct FillFromPlaylistSheet: View {
             .disabled(isCreating)
             .overlay { if isCreating { ProgressView().controlSize(.large) } }
             .task {
+                if TeamYouTube.usesChurch(churchYouTube), church.value == nil {
+                    let client = TeamYouTube.client(auth: auth, quota: quota, church: churchYouTube)
+                    await church.run { try await client.myPlaylists() }
+                }
                 guard auth.isSignedIn, mine.value == nil else { return }
                 let client = AppServices.client(auth: auth, quota: quota)
                 await mine.run { try await client.myPlaylists() }
@@ -115,7 +135,7 @@ struct FillFromPlaylistSheet: View {
             } label: {
                 Label("\(newPlaylistTitle) 만들기", systemImage: "plus.circle")
             }
-            .disabled(!auth.isSignedIn || service.playlistId != nil)
+            .disabled(!TeamYouTube.canWrite(auth: auth, church: churchYouTube) || service.playlistId != nil)
 
             if let existing = service.playlistId {
                 Button {
@@ -128,13 +148,13 @@ struct FillFromPlaylistSheet: View {
         } footer: {
             if service.playlistId != nil {
                 Text("이 예배에는 이미 팀 재생목록이 있습니다. 시트의 「재생목록」 칸을 비우면 새로 만들 수 있습니다.")
-            } else if auth.isSignedIn {
+            } else if let email = TeamYouTube.email(auth: auth, church: churchYouTube) {
                 // Said plainly, because both halves surprise people: it is
                 // made under YOUR account, and it is visible to anyone with
                 // the link rather than to the world's search results.
-                Text("내 계정에 공개(링크 공유) 재생목록으로 만들고, 시트에 기록해 팀 전체의 홈·찬양 탭에 올립니다. 만든 뒤 유튜브나 「콘티에 추가」로 곡을 넣고, 다시 여기서 채우면 됩니다.")
+                Text("\(email)에 공개(링크 공유) 재생목록으로 만들고, 시트에 기록해 팀 전체의 홈·찬양 탭에 올립니다. 만든 뒤 유튜브나 「콘티에 추가」로 곡을 넣고, 다시 여기서 채우면 됩니다.")
             } else {
-                Text("재생목록을 만들려면 Google 로그인이 필요합니다.")
+                Text("재생목록을 만들려면 YouTube 계정으로 로그인하세요.")
             }
         }
     }
@@ -156,7 +176,8 @@ struct FillFromPlaylistSheet: View {
         errorMessage = nil
         Task {
             defer { isCreating = false }
-            let client = AppServices.client(auth: auth, quota: quota)
+            // The team's playlist: the church channel when it is connected.
+            let client = TeamYouTube.client(auth: auth, quota: quota, church: churchYouTube)
             do {
                 let playlist = try await client.createPlaylist(
                     title: newPlaylistTitle,

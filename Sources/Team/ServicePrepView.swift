@@ -19,12 +19,16 @@ struct ServicePrepView: View {
     @Environment(\.playerActions) private var host: PlayerHost!
     @EnvironmentObject private var team: TeamStore
     @EnvironmentObject private var planning: PlanningAuth
+    @EnvironmentObject private var churchYouTube: ChurchYouTubeAuth
     @Environment(\.modelContext) private var modelContext
 
     @Query(sort: [SortDescriptor(\SavedSong.createdAt, order: .reverse)])
     private var sheets: [SavedSong]
 
     @State private var showSettings = false
+    /// 「이 계정을 명단에 추가」: the name, asked before the row is written.
+    @State private var askingJoinName = false
+    @State private var joinName = ""
 
     @Query(sort: [SortDescriptor(\CachedPlaylist.title)])
     private var allPlaylists: [CachedPlaylist]
@@ -60,7 +64,7 @@ struct ServicePrepView: View {
         TeamAccess.evaluate(
             sheetId: sheetId,
             email: team.actingEmail(auth: auth, planning: planning),
-            displayName: planning.isSignedIn ? planning.email : auth.displayName,
+            displayName: team.actingKind(auth: auth, planning: planning) == .archive ? planning.email : auth.displayName,
             roster: team.memberEmails
         )
     }
@@ -193,6 +197,8 @@ struct ServicePrepView: View {
         /// The 콘티 put up (ContiManifest), rather than the one being
         /// prepared.
         var published = false
+        /// Which version put up, from the 콘티 menu's list; nil, the latest.
+        var version: Int? = nil
         let id = UUID()
     }
     /// One song's chart on the stand — its 악보 button.
@@ -206,9 +212,8 @@ struct ServicePrepView: View {
     @State private var preparingStand = false
     /// The stand was opened to make the next 콘티 version.
     @State private var makingConti = false
-    /// 「콘티 vN 올리기」 asked, waiting for its yes; and whether a PDF is
-    /// made of it once it is up.
-    @State private var publishing: (service: TeamService, thenPDF: Bool)?
+    /// 「새 콘티 vN 만들기」 asked, waiting for its yes.
+    @State private var publishing: TeamService?
     @State private var publishBusy = false
     @State private var publishNote: String?
     @State private var assigningConti: (file: Attachment, service: TeamService)?
@@ -219,7 +224,8 @@ struct ServicePrepView: View {
     @State private var reordering: TeamService?
     /// 순서 요약 보내기's paragraph, open to edit.
     @State private var summary: ContiSummaryDraft?
-    @State private var showsLibrary = false
+    /// 재생목록에서 찬양 채우기, asked from inside 순서 추가 및 조정.
+    @State private var fillAfterReorder: TeamService?
     /// The song open in 곡 정보.
     @State private var songInfo: SongInfoTarget?
     /// 순서에 넣기 from the church sheet: which service is being written, and
@@ -267,18 +273,30 @@ struct ServicePrepView: View {
                         Text("\(email) 은 팀 시트의 Members 탭에 없습니다. 앱에 로그인한 주소와 명단에 적힌 주소가 다른 경우가 대부분입니다.")
                     } actions: {
                         VStack(spacing: 10) {
+                            // The name asked first: the Google profile's —
+                            // 「Juyoung Kim」 — is not what the team calls
+                            // anyone, and it is the name every answer and
+                            // part is shown under (rosterName).
                             Button("이 계정을 명단에 추가") {
-                                Task {
-                                    guard let sheetId else { return }
-                                    await team.addMember(
-                                        email: email,
-                                        name: auth.displayName ?? "",
-                                        sheetId: sheetId
-                                    )
-                                    await team.load(sheetId: sheetId)
-                                }
+                                joinName = ""
+                                askingJoinName = true
                             }
                             .buttonStyle(.borderedProminent)
+                            .alert("명단에 올리기", isPresented: $askingJoinName) {
+                                TextField("팀에서 부르는 이름", text: $joinName)
+                                Button("취소", role: .cancel) {}
+                                Button("올리기") {
+                                    let name = joinName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    guard !name.isEmpty, let sheetId else { return }
+                                    Task {
+                                        await team.addMember(email: email, name: name, sheetId: sheetId)
+                                        await team.load(sheetId: sheetId)
+                                    }
+                                }
+                                .disabled(joinName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            } message: {
+                                Text("\(email)과 이 이름이 팀 시트 Members 탭에 들어가고, 응답 탭에 내 열이 생깁니다. 응답과 배정은 이 이름으로 보입니다.")
+                            }
 
                             NavigationLink("팀원 명단 보기") { MembersView() }
                                 .buttonStyle(.bordered)
@@ -431,8 +449,16 @@ struct ServicePrepView: View {
             .fullScreenCover(item: $standOpen) { standCover($0) }
             .fullScreenCover(item: $standSong) { songCover($0) }
             .sheet(item: $responding) { ResponseSheet(service: $0) }
-            .sheet(item: $reordering) { service in
-                ReorderPlanSheet(service: service, sheetId: sheetId)
+            .sheet(item: $reordering, onDismiss: {
+                // 「재생목록에서 찬양 채우기」 chosen inside it: the picker
+                // comes up once it has gone — two sheets cannot be up at once.
+                guard let service = fillAfterReorder else { return }
+                fillAfterReorder = nil
+                fillingFrom = service
+            }) { service in
+                ReorderPlanSheet(service: service, sheetId: sheetId,
+                                 canFill: !isPushing,
+                                 onFill: { fillAfterReorder = service; reordering = nil })
                     .environmentObject(team)
             }
             .sheet(item: $summary) { ContiSummarySheet(draft: $0) }
@@ -462,7 +488,7 @@ struct ServicePrepView: View {
             if missingScope {
                 Text("로그인할 때는 없던 권한입니다. 아래에서 허용하면 바로 열립니다.")
             } else {
-                Text("권한은 있는데 Google이 이 시트에 대해 이 계정을 거절했습니다. 시트가 아래 주소와 공유되어 있는지, 아니면 교회 계정으로 바꿔야 하는지 확인하세요.")
+                Text("권한은 있는데 Google이 이 시트에 대해 이 계정을 거절했습니다. 시트가 아래 주소와 공유되어 있는지, 아니면 시트가 공유된 다른 계정을 연결해야 하는지 확인하세요.")
             }
         } actions: {
             VStack(spacing: 10) {
@@ -482,7 +508,7 @@ struct ServicePrepView: View {
                     }
                     .buttonStyle(.borderedProminent)
 
-                    Button("교회 계정 연결 — 팀 시트·악보") {
+                    Button("시트가 공유된 계정 연결") {
                         Task {
                             await planning.signIn()
                             team.configure(auth: auth, planning: planning)
@@ -507,7 +533,7 @@ struct ServicePrepView: View {
 
                 VStack(spacing: 2) {
                     if let email = team.actingEmail(auth: auth, planning: planning) {
-                        Text("시트에 쓰는 계정: \(email) (\(planning.isSignedIn ? "교회 계정" : "YouTube 계정"))")
+                        Text("Signup 계정: \(email)")
                     }
                     Text("spreadsheets 권한: \(auth.canUseSheets ? "있음" : "없음")")
                     if let sheetId {
@@ -590,10 +616,12 @@ struct ServicePrepView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Group {
-                    // Which of the two accounts the sheet is written as —
-                    // the one every answer and assignment here goes in under.
+                    // The Signup 계정 — the one every answer and assignment
+                    // here goes in under (ActingAccount) — by the name the
+                    // team knows, and the address.
                     if let email = team.actingEmail(auth: auth, planning: planning) {
-                        Text(planning.isSignedIn ? "교회 계정: " : "개인 계정: ").foregroundStyle(.secondary)
+                        Text("Signup: ").foregroundStyle(.secondary)
+                            + Text(team.rosterName(for: email).map { "\($0) · " } ?? "")
                             + Text(email)
                     } else {
                         Text("로그인 없이 보는 중 · 읽기 전용").foregroundStyle(.secondary)
@@ -614,13 +642,28 @@ struct ServicePrepView: View {
                     .buttonStyle(.plain)
                 } else {
                 Menu {
+                    // Both addresses on the roster: which one answers is
+                    // the person's to say.
+                    if team.bothOnRoster(auth: auth, planning: planning) {
+                        let current = team.actingKind(auth: auth, planning: planning)
+                        Section("Signup 계정") {
+                            ForEach([ActingAccount.main, .archive], id: \.self) { kind in
+                                Button {
+                                    team.chooseActing(kind, auth: auth, planning: planning)
+                                } label: {
+                                    let address = (kind == .archive ? planning.email : auth.email) ?? ""
+                                    if current == kind { Label(address, systemImage: "checkmark") } else { Text(address) }
+                                }
+                            }
+                        }
+                    }
                     if planning.isSignedIn {
-                        Button("교회 계정 연결 해제") {
+                        Button("찬양팀 Archive 연결 해제") {
                             planning.signOut()
                             team.configure(auth: auth, planning: planning)
                         }
                     } else {
-                        Button("교회 계정 연결 — 팀 시트·악보") {
+                        Button("찬양팀 Archive 올리기 (Drive) 연결") {
                             Task {
                                 await planning.signIn()
                                 team.configure(auth: auth, planning: planning)
@@ -1016,20 +1059,47 @@ struct ServicePrepView: View {
         return SongInfoSheet(
             item: item,
             churchPrayer: team.churchNote(for: service)?.offeringPrayer,
-            canEdit: sheetId != nil && !team.isReadOnly && !team.isGuest,
-            onSignIn: team.isGuest ? { after { AccountPrompter.shared.ask("곡을 고치려면") } } : nil,
+            canEdit: canEditSongs,
+            onSignIn: team.isGuest && !canEditSongs ? { after { AccountPrompter.shared.ask("곡을 고치려면") } } : nil,
             onOpenChart: hasCharts
                 ? { after { makingConti = false; openStand(service, startSong: item.title) } }
                 : made.map { chart in { after { openChart = chart } } },
             onPlay: item.videoId.map { id in { songInfo = nil; play(item, in: service, videoId: id) } },
-            onSave: { title, key, role in
+            onSuggestForm: { url, report in await suggestForm(url, for: item, in: service, report: report) },
+            onSave: { title, key, role, form in
                 guard let sheetId else { return "팀 시트가 연결되어 있지 않습니다." }
                 let failure = await team.editPlanSong(item, in: service, title: title,
-                                                      key: key.isEmpty ? nil : key, role: role, sheetId: sheetId)
+                                                      key: key.isEmpty ? nil : key, role: role,
+                                                      form: .some(form), sheetId: sheetId)
                 if failure == nil { songInfo = nil }
                 return failure
             },
             onCancel: { songInfo = nil })
+    }
+
+    /// 「녹음에서 진행 제안」: the song's chart, as chosen for this service,
+    /// read into its 코드표 the way the stand reads it (and kept on the
+    /// device the same way), then the recording followed through it.
+    private func suggestForm(_ url: URL, for item: PlanItem, in service: TeamService,
+                             report: @escaping @Sendable (Double, String) -> Void) async -> RecordingForm.Outcome {
+        var chart: [FormSuggestion.ChartSection] = []
+        if let versions = songVersions(service)[item.title],
+           let chosen = pick(versions, scope: ContiChoice.scope(service), song: item.title) {
+            report(0, "악보 읽는 중…")
+            let model = ScoreStandModel()
+            await model.load(chosen)
+            var waited = 0
+            while model.states[chosen.id]?.isReady != true, model.states[chosen.id]?.failure == nil, waited < 600 {
+                try? await Task.sleep(for: .milliseconds(100))
+                waited += 1
+            }
+            await model.ensureRead(chosen)
+            await model.loadChart(chosen)
+            if let systems = model.charts[chosen.id], let state = model.states[chosen.id] {
+                chart = RecordingForm.chart(from: model.chordPro(chosen, systems: systems, state: state))
+            }
+        }
+        return await RecordingForm.suggest(url: url, title: item.title, chart: chart, report: report)
     }
 
     /// What the church sheet says that the 순서 lacks, put in on a tap —
@@ -1110,7 +1180,7 @@ struct ServicePrepView: View {
             churchNoteBlock(service)
 
             if items.isEmpty {
-                Text("아직 순서가 없습니다. 아래에서 한 줄씩 더하거나, 재생목록으로 찬양을 한 번에 채울 수 있습니다.")
+                Text("아직 순서가 없습니다. 아래 「순서 추가 및 조정」에서 한 줄씩 더하거나, 재생목록으로 찬양을 한 번에 채울 수 있습니다.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
@@ -1138,7 +1208,9 @@ struct ServicePrepView: View {
             servicePDFRow(service)
 
             // Then one button for adding, moving and removing lines — a
-            // line added at the end is usually moved next.
+            // line added at the end is usually moved next. Filling from a
+            // playlist and the 키별 찬양 목록 live inside it too (user,
+            // 2026-10-31): all of choosing the songs in one place.
             if !team.isReadOnly {
                 Button {
                     // Asked here, before the sheet: a sign-in cannot come up
@@ -1149,21 +1221,24 @@ struct ServicePrepView: View {
                 }
                 .buttonStyle(.borderless)
             }
-            // Choosing the next song: the 찬양 곡 목록 by 원키.
-            Button {
-                showsLibrary = true
-            } label: {
-                Label("키별 찬양 곡 목록", systemImage: "music.note.list")
+            // The fill runs here, after 순서 추가 및 조정 has closed: what
+            // was written is said under the 순서.
+            if isPushing {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("재생목록에서 찬양을 채우는 중…").font(.caption).foregroundStyle(.secondary)
+                }
             }
-            .buttonStyle(.borderless)
             // For the team's chat: who is on what, what is still open, who
             // has not answered, and the sheet for anyone without the app.
-            Button {
-                SharePresenter.present(items: [rosterText(service)])
-            } label: {
-                Label("배정표 보내기", systemImage: "paperplane")
+            if Self.sendsRoster {
+                Button {
+                    SharePresenter.present(items: [rosterText(service)])
+                } label: {
+                    Label("배정표 보내기", systemImage: "paperplane")
+                }
+                .buttonStyle(.borderless)
             }
-            .buttonStyle(.borderless)
             // The 콘티 as the short paragraph the team passes around: the
             // songs with their keys, the 헌금·헌신 찬양, the rehearsal.
             if items.contains(where: { $0.kind == .song }) {
@@ -1174,22 +1249,6 @@ struct ServicePrepView: View {
                 }
                 .buttonStyle(.borderless)
             }
-
-            // A sheet rather than a menu. The menu could only list the
-            // playlists pinned in the 찬양 tab — two, on most devices — and
-            // the one a leader wants is usually the one they just built and
-            // never pinned. The sheet lists everything in the account, and
-            // carries the + that makes this service its own.
-            Button {
-                fillingFrom = service
-            } label: {
-                HStack {
-                    Label("재생목록에서 찬양 채우기", systemImage: "square.and.arrow.down")
-                    Spacer()
-                    if isPushing { ProgressView().controlSize(.small) }
-                }
-            }
-            .disabled(isPushing)
 
             // The other way: the 콘티 written out to a playlist, so the set
             // can be listened through in YouTube.
@@ -1326,10 +1385,10 @@ struct ServicePrepView: View {
         return Text("   지난주").font(.caption.weight(.semibold)).foregroundStyle(.orange)
     }
 
-    /// The notes less the 헌금송 and 헌신찬양 marks, or nil when that is all
-    /// they held.
+    /// The notes less the 헌금송 and 헌신찬양 marks and the 진행 (shown on
+    /// the 악보, not on the 순서 line), or nil when that is all they held.
     static func notesWithoutMarks(_ item: PlanItem) -> String? {
-        guard var rest = item.offering.rest else { return nil }
+        guard var rest = SongForm.read(notes: item.offering.rest).rest else { return nil }
         rest = rest.replacingOccurrences(of: #"헌신\s*찬양"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "·,/|-")))
         return rest.isEmpty ? nil : rest
@@ -1633,7 +1692,7 @@ struct ServicePrepView: View {
             Button {
                 // The list is in a YouTube account: asked for when pressed,
                 // not a button that silently does nothing.
-                guard auth.isSignedIn else {
+                guard TeamYouTube.canWrite(auth: auth, church: churchYouTube) else {
                     AccountPrompter.shared.ask("예배 찬양을 YouTube 재생목록에 보관하려면", for: .youtube)
                     return
                 }
@@ -1670,84 +1729,86 @@ struct ServicePrepView: View {
         .disabled(stand.isEmpty || preparingStand)
     }
 
-    /// The service's 콘티: every version, newest first, each opening its
-    /// file; the folder they live in; the page assignment of the newest;
-    /// and the other ways to have one — upload a file, or make it here.
+    /// The service's 콘티, around what the team does with it: make the next
+    /// version — put up for every member's 전체 악보 and its PDF into the
+    /// 콘티 folder, always both — or open one already made; share it; open
+    /// the folder. The rest — a PDF made elsewhere, its pages on the songs,
+    /// the 원래 키 묶음 — under 「그 밖에」.
     private func contiMenu(_ service: TeamService, contis: [Attachment], built: Attachment?,
                            pieces: [Attachment]) -> some View {
-        Menu {
-            if !contis.isEmpty {
-                Section("콘티 — 최신부터") {
-                    ForEach(Array(contis.enumerated()), id: \.element.id) { index, conti in
-                        // Each version: open it, or take it off — whole, the
-                        // file; its pages on the songs go with it.
-                        Menu {
-                            Button { openURL(conti.url) } label: { Label("열기", systemImage: "doc.richtext") }
-                            if !team.isReadOnly {
-                                Button(role: .destructive) { removingConti = (conti, service) } label: {
-                                    Label("지우기", systemImage: "trash")
-                                }
-                            }
-                        } label: {
-                            Label((conti.name as NSString).deletingPathExtension + (index == 0 ? " · 최신" : ""),
-                                  systemImage: index == 0 ? "doc.richtext.fill" : "doc.richtext")
+        let versions = contiVersions(service)
+        let latest = team.latestManifest(for: service)
+        let moved = latest == nil || !changesSincePublished(service).isEmpty
+        let next = team.nextContiVersion(for: service)
+        let latestWithoutFile = latest.flatMap { manifest in
+            versions.first { $0.version == manifest.version && $0.files.isEmpty }
+        }
+        let shared = versions.first { !$0.files.isEmpty }
+        return Menu {
+            Section {
+                if moved {
+                    Button {
+                        publishing = service
+                    } label: {
+                        Label("새 콘티 v\(next) 만들기", systemImage: "doc.badge.plus")
+                    }
+                    .disabled(standItems(service).isEmpty || publishBusy || !canPublish)
+                } else if let latestWithoutFile {
+                    // Put up before every version had its file.
+                    Button {
+                        exportPublished(service, version: latestWithoutFile.version)
+                    } label: {
+                        Label("콘티 v\(latestWithoutFile.version) PDF 콘티 폴더에 올리기", systemImage: "doc.badge.arrow.up")
+                    }
+                    .disabled(publishBusy || !canPublish)
+                } else if let latest {
+                    Button {} label: {
+                        Label("새 콘티 — v\(latest.version) 이후 바뀐 것 없음", systemImage: "doc.badge.plus")
+                    }
+                    .disabled(true)
+                }
+                if let shared, let file = shared.files.first {
+                    Button { shareConti(service, file, version: shared.version) } label: {
+                        Label("콘티 공유 — v\(shared.version)", systemImage: "square.and.arrow.up")
+                    }
+                }
+                if let folder = ContiFolder.folderURL {
+                    Button { openURL(folder) } label: { Label("콘티 폴더 열기", systemImage: "folder") }
+                }
+            }
+            if !versions.isEmpty {
+                Section("버전 — 최신부터") {
+                    ForEach(Array(versions.enumerated()), id: \.element.id) { index, version in
+                        contiVersionMenu(service, version, latest: index == 0)
+                    }
+                }
+            }
+            Section {
+                Menu {
+                    AttachmentMenu(service: service, song: "", sheetId: sheetId) {
+                        Label("다른 곳에서 만든 콘티 PDF 올리기", systemImage: "square.and.arrow.up")
+                    }
+                    if let file = team.chartContis(for: service).first {
+                        Button { assigningConti = (file, service) } label: {
+                            Label("곡별 페이지 지정 — \((file.name as NSString).deletingPathExtension)",
+                                  systemImage: "rectangle.split.3x1")
                         }
                     }
-                }
-                if let latest = contis.first {
-                    Button { assigningConti = (latest, service) } label: {
-                        Label("곡별 페이지 지정 — 최신 콘티", systemImage: "rectangle.split.3x1")
+                    if let built {
+                        Button { openURL(built.url) } label: { Label("원래 키 묶음 PDF 열기 (참고용)", systemImage: "doc") }
                     }
-                }
-            }
-            // The other way round: the songs' charts — each in its chosen
-            // version and key — put up as the next 콘티 version: what every
-            // member's 전체 악보 opens on. No file: a PDF is made of it when
-            // one is wanted (ContiManifest).
-            let latest = team.latestManifest(for: service)
-            let moved = latest == nil || !changesSincePublished(service).isEmpty
-            let next = team.nextContiVersion(for: service)
-            Section {
-                Button {
-                    publishing = (service, false)
-                } label: {
-                    Label("콘티 v\(next) 올리기", systemImage: "paperplane")
-                }
-                .disabled(standItems(service).isEmpty || publishBusy || !canPublish)
-                Button {
-                    if moved { publishing = (service, true) } else { exportPublished(service) }
-                } label: {
-                    Label(moved ? "콘티 v\(next) 올리고 PDF 만들기" : "PDF로 내보내기 — v\(latest!.version)",
-                          systemImage: "doc.badge.arrow.up")
-                }
-                .disabled(standItems(service).isEmpty || publishBusy || (moved && !canPublish))
-                if let pdf = builtPDF(service) {
-                    Button { openURL(pdf.url) } label: {
-                        Label("PDF 열기 — v\(team.contiRecords.built[pdf.fileId] ?? 0) · 그림 포함", systemImage: "doc.richtext")
+                    Button {
+                        Task { await buildServicePDF(service) }
+                    } label: {
+                        Label(built == nil ? "원래 키 묶음 PDF 만들기 (참고용)" : "원래 키 묶음 PDF 다시 만들기 (참고용)",
+                              systemImage: "doc.badge.plus")
                     }
-                }
-            }
-            if let folder = ContiFolder.folderURL {
-                Button { openURL(folder) } label: { Label("콘티 폴더 열기", systemImage: "folder") }
-            }
-            Section {
-                AttachmentMenu(service: service, song: "", sheetId: sheetId) {
-                    Label("콘티 파일 올리기", systemImage: "square.and.arrow.up")
-                }
-                if let built {
-                    Button { openURL(built.url) } label: { Label("원래 키 묶음 PDF 열기 (참고용)", systemImage: "doc") }
-                }
-                Button {
-                    Task { await buildServicePDF(service) }
+                    .disabled(pieces.isEmpty || buildingPDF)
                 } label: {
-                    Label(built == nil ? "원래 키 묶음 PDF 만들기 (참고용)" : "원래 키 묶음 PDF 다시 만들기 (참고용)",
-                          systemImage: "doc.badge.plus")
+                    Label("그 밖에", systemImage: "ellipsis.circle")
                 }
-                .disabled(pieces.isEmpty || buildingPDF)
             }
         } label: {
-            // Making one is what the button is for; the versions already
-            // made head its menu.
             HStack(spacing: 4) {
                 if buildingPDF || publishBusy { ProgressView().controlSize(.small) }
                 ChartBadge(text: "콘티", systemImage: "doc.badge.plus", large: true)
@@ -1755,6 +1816,85 @@ struct ServicePrepView: View {
         }
         .menuOrder(.fixed)
         .foregroundStyle(Color.accentColor)
+    }
+
+    /// One version in the 콘티 menu: open it on the stand (a version put up)
+    /// or its PDF; make the PDF it is missing; share; take its file off.
+    @ViewBuilder
+    private func contiVersionMenu(_ service: TeamService, _ version: ContiVersion, latest: Bool) -> some View {
+        let day = (version.manifest?.at ?? version.files.first?.addedAt)
+            .map { " · " + $0.formatted(.dateTime.month(.defaultDigits).day()) } ?? ""
+        let by = version.manifest.map { $0.by.isEmpty ? "" : " " + $0.by } ?? ""
+        Menu {
+            if version.manifest != nil {
+                Button { openStand(service, published: true, version: version.version) } label: {
+                    Label("전체 악보로 열기", systemImage: "music.note.list")
+                }
+            }
+            ForEach(version.files, id: \.fileId) { file in
+                Button { openURL(file.url) } label: {
+                    Label(version.files.count > 1 ? "PDF 열기 — \((file.name as NSString).deletingPathExtension)" : "PDF 열기",
+                          systemImage: "doc.richtext")
+                }
+            }
+            if version.manifest != nil, version.files.isEmpty {
+                Button { exportPublished(service, version: version.version) } label: {
+                    Label("PDF 만들어 콘티 폴더에 올리기", systemImage: "doc.badge.arrow.up")
+                }
+                .disabled(publishBusy || !canPublish)
+            }
+            if let file = version.files.first {
+                Button { shareConti(service, file, version: version.version) } label: {
+                    Label("공유", systemImage: "square.and.arrow.up")
+                }
+            }
+            if !team.isReadOnly {
+                ForEach(version.files, id: \.fileId) { file in
+                    Button(role: .destructive) { removingConti = (file, service) } label: {
+                        Label(version.files.count > 1 ? "지우기 — \((file.name as NSString).deletingPathExtension)" : "PDF 지우기",
+                              systemImage: "trash")
+                    }
+                }
+            }
+        } label: {
+            Label("v\(version.version)" + day + by + (latest ? " · 최신" : ""),
+                  systemImage: version.files.isEmpty ? "music.note.list" : latest ? "doc.richtext.fill" : "doc.richtext")
+        }
+    }
+
+    /// One version of a service's 콘티: put up in the app, a file — in the
+    /// 콘티 folder, or one the app made where the account could not write
+    /// there — or both, by one numbering (ContiManifest.nextVersion).
+    struct ContiVersion: Identifiable {
+        let version: Int
+        var manifest: ContiManifest? = nil
+        var files: [Attachment] = []
+        var id: Int { version }
+    }
+
+    /// Every version, newest first.
+    private func contiVersions(_ service: TeamService) -> [ContiVersion] {
+        var byVersion: [Int: ContiVersion] = [:]
+        for manifest in team.manifests(for: service) {
+            byVersion[manifest.version] = ContiVersion(version: manifest.version, manifest: manifest)
+        }
+        let folder = team.contis(for: service)
+        let madeHere = team.attachments(for: service).filter { file in
+            (team.contiRecords.built[file.fileId] ?? 0) > 0 && !folder.contains { $0.fileId == file.fileId }
+        }
+        for file in folder + madeHere {
+            let built = team.contiRecords.built[file.fileId] ?? 0
+            let version = built > 0 ? built : ContiFolder.version(in: file.name)
+            byVersion[version, default: ContiVersion(version: version)].files.append(file)
+        }
+        return byVersion.values.sorted { $0.version > $1.version }
+    }
+
+    /// A version to the team's chat: its name and its file's link — the
+    /// folder is readable by link, so it opens without the app.
+    private func shareConti(_ service: TeamService, _ file: Attachment, version: Int) {
+        let day = service.date.formatted(.dateTime.month(.defaultDigits).day())
+        SharePresenter.present(items: ["\(day) \(service.title) 콘티 v\(version)\n\(file.url.absoluteString)"])
     }
 
     /// The service's song charts in 순서 order, each with the key the 순서
@@ -1866,6 +2006,11 @@ struct ServicePrepView: View {
         }
     }
 
+    /// 배정표 보내기 is taken down for now (user, 2026-10-31: hardly used;
+    /// the team sends 순서 요약 보내기 instead). The code stays (and
+    /// RosterMessage with it); this one switch brings it back. Both devices.
+    static let sendsRoster = false
+
     /// 배정표 보내기's message for a service: the parts as the row's chips
     /// show them — who answered for a part and whom the leader put on one —
     /// an empty 인도 or keys first, and the service's own time.
@@ -1905,9 +2050,19 @@ struct ServicePrepView: View {
                         .filter { ContiSummary.isDevotion($0.role) }
                         .map { (part: $0.role, who: $0.who) })
             }
+        // The service's own playlist if it has one, else the team's — where
+        // 재생목록으로 내보내기 puts the 콘티.
+        let playlist: ContiSummary.Playlist? = {
+            if let own = service.playlistId, !own.isEmpty, let url = YouTubeID.playlistURL(own) {
+                return .init(title: nil, url: url)
+            }
+            let id = TeamPlaylist.id
+            guard !id.isEmpty, let url = YouTubeID.playlistURL(id) else { return nil }
+            return .init(title: TeamPlaylist.title, url: url)
+        }()
         return ContiSummary.text(day: service.date, service: service.title, songs: songs,
                                  dedication: team.churchNote(for: service)?.dedicationSong,
-                                 rehearsal: rehearsal)
+                                 rehearsal: rehearsal, playlist: playlist)
     }
 
     /// Hour and minute of a time as the sheet writes it — 「9:30 AM」 or
@@ -1922,8 +2077,10 @@ struct ServicePrepView: View {
     }
 
     /// What each song's chart carries besides, by song as written: as the
-    /// 헌금송, who prays and the call before the offering; and the team's
-    /// 곡 메모. The first line heads the card.
+    /// 헌금송, who prays and the call before the offering; the team's
+    /// 곡 메모; and the 진행 planned for it, last, on a line of its own
+    /// (「진행: V1 C V2 C B C」 — the stand draws it as the parts). The
+    /// first line heads the card.
     private func offeringNotices(_ service: TeamService) -> [String: String] {
         var out: [String: String] = [:]
         for item in team.plan(for: service) where item.kind == .song {
@@ -1934,6 +2091,7 @@ struct ServicePrepView: View {
             if let memo = team.memo(for: item.title) {
                 lines += lines.isEmpty ? ["팀 메모", memo.text] : ["메모: " + memo.text]
             }
+            if let form = item.form { lines.append("\(SongForm.label): \(form.text)") }
             if !lines.isEmpty { out[item.title] = lines.joined(separator: "\n") }
         }
         return out
@@ -2012,8 +2170,9 @@ struct ServicePrepView: View {
     /// Opens 전체 악보: on the 콘티 put up, when there is one — what the
     /// team plays from — unless this is the person preparing it and the
     /// 콘티 has moved on since; they carry on with their work.
-    private func openStand(_ service: TeamService, startSong: String? = nil, published: Bool? = nil) {
-        let manifest = team.latestManifest(for: service)
+    private func openStand(_ service: TeamService, startSong: String? = nil, published: Bool? = nil,
+                           version: Int? = nil) {
+        let manifest = shownManifest(service, version: version)
         let usePublished = manifest != nil
             && (published ?? !(isPreparer(service) && !changesSincePublished(service).isEmpty))
         if usePublished, let manifest {
@@ -2021,7 +2180,23 @@ struct ServicePrepView: View {
             markSeen(service, version: manifest.version)
         }
         markChartsSeen(service)
-        standOpen = StandOpen(service: service, startSong: startSong, published: usePublished)
+        standOpen = StandOpen(service: service, startSong: startSong, published: usePublished,
+                              version: usePublished ? version : nil)
+    }
+
+    /// A version put up, by its number; nil, the latest.
+    private func shownManifest(_ service: TeamService, version: Int?) -> ContiManifest? {
+        guard let version else { return team.latestManifest(for: service) }
+        return team.manifests(for: service).first { $0.version == version }
+    }
+
+    /// Whether 곡 정보 can be changed here. The sample, in a debug build,
+    /// as though signed in — unless -uiTestGuest asks for it signed out.
+    private var canEditSongs: Bool {
+        #if DEBUG
+        if team.isSample { return !DebugHarness.args.contains("-uiTestGuest") }
+        #endif
+        return sheetId != nil && !team.isReadOnly && !team.isGuest
     }
 
     /// Whether this account can put a 콘티 up: write to the team sheet.
@@ -2094,7 +2269,7 @@ struct ServicePrepView: View {
     private func standCover(_ open: StandOpen) -> some View {
         let service = open.service
         // The 콘티 put up, or the one being prepared (openStand).
-        let manifest = open.published ? team.latestManifest(for: service) : nil
+        let manifest = open.published ? shownManifest(service, version: open.version) : nil
         let set = manifest.map { publishedSet(service, $0) } ?? (items: standItems(service), versions: songVersions(service))
         let items = withTitlePages(set.items, service)
         ScoreStandView(items: items,
@@ -2151,20 +2326,22 @@ struct ServicePrepView: View {
     /// 「콘티 vN 올리기」, asked before it is done.
     private func publishAlert<Content: View>(_ content: Content) -> some View {
         content
-        .sheet(isPresented: $showsLibrary) { SongLibraryView() }
         .sheet(item: $songInfo) { target in songInfoSheet(target) }
-        .alert(publishing.map { "콘티 v\(team.nextContiVersion(for: $0.service)) 올리기" } ?? "",
+        .alert(publishing.map { "새 콘티 v\(team.nextContiVersion(for: $0)) 만들기" } ?? "",
                isPresented: Binding(get: { publishing != nil }, set: { if !$0 { publishing = nil } }),
-               presenting: publishing) { target in
-            Button(target.thenPDF ? "올리고 PDF 만들기" : "올리기") {
+               presenting: publishing) { service in
+            // A version is made whole or not at all: put up for every
+            // member's 전체 악보, and its PDF into the 콘티 folder — never a
+            // version some see and the folder does not have.
+            Button("만들기") {
                 Task {
-                    guard await publish(target.service) != nil else { return }
-                    if target.thenPDF { exportPublished(target.service) }
+                    guard let manifest = await publish(service) else { return }
+                    exportPublished(service, version: manifest.version)
                 }
             }
             Button("취소", role: .cancel) {}
-        } message: { target in
-            Text(publishMessage(target.service))
+        } message: { service in
+            Text(publishMessage(service))
         }
     }
 
@@ -2178,7 +2355,7 @@ struct ServicePrepView: View {
             lines.append(since.isEmpty ? "지난 버전과 같습니다."
                          : "바뀐 것: " + ContiManifest.summary(since) { PlanSongTitle.split($0).title })
         }
-        lines.append("멤버 앱의 전체 악보가 이 콘티로 열립니다 — 지금 보이는 키와 코드 교정 그대로. 그림은 PDF에만 들어갑니다.")
+        lines.append("지금 보이는 키와 코드·가사 교정, 그림 그대로 PDF를 만들어 콘티 폴더에 올립니다. 멤버 앱의 전체 악보도 이 콘티로 열립니다.")
         return lines.joined(separator: "\n")
     }
 
@@ -2187,6 +2364,12 @@ struct ServicePrepView: View {
     private func setMode(_ open: StandOpen, manifest: ContiManifest?) -> ScoreStandView.SetMode? {
         guard let manifest else { return nil }
         let service = open.service
+        // An earlier version, opened from the list: back to the latest.
+        if open.published, let version = open.version, version != manifest.version {
+            return .init(label: "v\(version) · 지난 버전", other: "최신 v\(manifest.version)", switchTo: {
+                openStand(service, published: true)
+            })
+        }
         let differs = !changesSincePublished(service).isEmpty
         if open.published {
             return .init(label: "올린 v\(manifest.version)", other: differs ? "준비 중" : "준비 중 (같음)", switchTo: {
@@ -2219,7 +2402,7 @@ struct ServicePrepView: View {
         switch await team.publishConti(songs: songs, service: service, by: who) {
         case .success(let manifest):
             markSeen(service, version: manifest.version)
-            publishNote = "콘티 v\(manifest.version)을 올렸습니다. 멤버 앱의 전체 악보가 이 콘티로 열립니다."
+            publishNote = "콘티 v\(manifest.version)을 만들었습니다. 멤버 앱의 전체 악보가 이 콘티로 열립니다."
             return manifest
         case .failure(let error):
             publishNote = error.message
@@ -2227,11 +2410,12 @@ struct ServicePrepView: View {
         }
     }
 
-    /// A PDF of the 콘티 put up — never of the one being prepared, so a
-    /// file named v3 is what v3 is (ContiManifest).
-    private func exportPublished(_ service: TeamService) {
+    /// A PDF of a 콘티 put up — never of the one being prepared, so a
+    /// file named v3 is what v3 is (ContiManifest) — made on the stand and
+    /// put into the 콘티 folder.
+    private func exportPublished(_ service: TeamService, version: Int? = nil) {
         makingConti = true
-        openStand(service, published: true)
+        openStand(service, published: true, version: version)
     }
 
     /// The version a member last saw of a service's 콘티, on this device.
@@ -2312,13 +2496,13 @@ struct ServicePrepView: View {
                           systemImage: "checkmark.seal")
                 } else if preparer {
                     Label("v\(latest.version) 이후 바뀜 · " + ContiManifest.summary(since, title: short)
-                          + " — v\(team.nextContiVersion(for: service)) 올리기는 콘티 메뉴에서",
+                          + " — 새 콘티 v\(team.nextContiVersion(for: service))는 콘티 메뉴에서",
                           systemImage: "pencil.circle")
                 } else {
                     Label("콘티 v\(latest.version) · 수정 중", systemImage: "pencil.circle")
                 }
-                if preparer, let pdf = builtVersion(service), pdf < latest.version {
-                    Text("PDF는 v\(pdf) — 인쇄하거나 앱 없이 볼 사람이 있으면 v\(latest.version) PDF를 만드세요")
+                if preparer, contiVersions(service).first(where: { $0.version == latest.version })?.files.isEmpty == true {
+                    Text("v\(latest.version)은 아직 콘티 폴더에 PDF가 없습니다 — 콘티 메뉴에서 올리세요")
                 }
             } else {
                 Label("준비 중 — 아직 올린 콘티가 없습니다", systemImage: "hammer")
@@ -2335,19 +2519,6 @@ struct ServicePrepView: View {
         .multilineTextAlignment(.trailing)
         // Wrapped, not cut: what changed is the point of the line.
         .fixedSize(horizontal: false, vertical: true)
-    }
-
-    /// The newest PDF the app made of one of the service's 콘티s.
-    private func builtVersion(_ service: TeamService) -> Int? {
-        let files = team.attachments(for: service).map(\.fileId) + team.contis(for: service).map(\.fileId)
-        return files.compactMap { team.contiRecords.built[$0] }.filter { $0 > 0 }.max()
-    }
-
-    /// That PDF, to open.
-    private func builtPDF(_ service: TeamService) -> Attachment? {
-        let files = team.attachments(for: service) + team.contis(for: service)
-        return files.filter { (team.contiRecords.built[$0.fileId] ?? 0) > 0 }
-            .max { (team.contiRecords.built[$0.fileId] ?? 0) < (team.contiRecords.built[$1.fileId] ?? 0) }
     }
 
     /// The name of the 콘티 that would come next: the latest's name a
@@ -2857,7 +3028,8 @@ struct ServicePrepView: View {
         let outcome = await archiveStore.archive(
             entries,
             of: service,
-            using: AppServices.client(auth: auth, quota: quota)
+            // The church channel when its YouTube is connected (TeamYouTube).
+            using: TeamYouTube.client(auth: auth, quota: quota, church: churchYouTube)
         )
         // Pin it to 찬양 the moment its id is known.
         //

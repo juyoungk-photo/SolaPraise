@@ -141,6 +141,19 @@ struct ScoreStandView: View {
     /// The song the pager was swiped to — as opposed to one turned to by
     /// the arrows or the leader, which the pager is brought to.
     @State private var swipedTo: Int?
+    /// Whether the pager, made anew — after 편집, 그리기 — has been brought
+    /// back to the song on the stand. Until then where it rests says
+    /// nothing: it starts on the first song, and 완료 on the third turned
+    /// the stand back to the first.
+    @State private var pagerPlaced = false
+    /// 연주 모드: how far the page has been drawn sideways by the finger —
+    /// it follows the swipe, then goes, and the next comes in. Read only on
+    /// letting go, it sat still under the finger and then jumped.
+    @State private var swipeShift: CGFloat = 0
+    @State private var pagerWidth: CGFloat = 0
+    /// A song turned to by a swipe's slide: the pager is put there at once,
+    /// under the slide, not scrolled there after it.
+    @State private var pagerJumps = false
     /// 확대: how large the pages are laid out, 1 being the screen's width
     /// (a phone) or the screen (an iPad), up to `maxZoom`. Two fingers
     /// pinch it, as in Preview on a Mac; zoomed, the page pans both ways.
@@ -162,9 +175,22 @@ struct ScoreStandView: View {
     /// When two fingers last pinched: a pinch's fingers drift, and that
     /// drift is not a swipe.
     @State private var lastPinch = Date.distantPast
-    /// The key just stepped by a swipe, shown large for a moment: mid-song
-    /// there is little else to say it took.
-    @State private var keyFlash: String?
+    /// The key, large mid-page, from the moment a swipe goes up or down —
+    /// as it is. Only a swipe carried on past `keyReach` steps it, and the
+    /// card says so before the finger lifts; let go short, nothing changes.
+    /// A semitone taken by a brushed swipe mid-song is heard before it is
+    /// seen. After a step the card stays a moment: mid-song there is little
+    /// else to say it took.
+    @State private var keyCard: KeyCard?
+    static let keyReach: CGFloat = 110
+    /// Which way the swipe under the finger went, decided once as it
+    /// starts: a sideways swipe never shows the key, an upward one never
+    /// draws the page.
+    @State private var swipeAxis: Axis?
+    /// Down while a swipe is under the finger. A swipe the system takes
+    /// back (a second gesture, an edge) never ends: when this goes up with
+    /// the swipe still open, the page is put back whole.
+    @GestureState private var swipeHeld = false
     /// 연주 모드 at the page's own size: swipes are read here, not scrolled —
     /// sideways a page on or back (and on into the next song), up or down
     /// the key a semitone. Buttons are hard to press while playing. Zoomed
@@ -315,6 +341,9 @@ struct ScoreStandView: View {
             if let lead { if following { follow(lead) } } else { following = true }
         }
         .onChange(of: index) { _, now in
+            #if DEBUG
+            HitchLog.mark("index → \(now)")
+            #endif
             // Turned by hand while someone leads: this member is looking
             // ahead or back, and is left there until they follow again.
             if followTurned { followTurned = false } else if model.lead != nil { following = false }
@@ -335,20 +364,28 @@ struct ScoreStandView: View {
     /// pages one at a time.
     private var pagerArea: some View {
         songPager
+            .offset(x: swipeShift)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pagerWidth = $0 }
+            .onChange(of: swipeTurns) { _, on in if !on { swipeShift = 0 } }
             .contentShape(Rectangle())
             .onTapGesture {
                 guard !editing, !drawing else { return }
                 withAnimation(.easeInOut(duration: 0.2)) { fullPage.toggle() }
             }
-            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded(swiped),
+            .simultaneousGesture(DragGesture(minimumDistance: 24)
+                                    .updating($swipeHeld) { _, held, _ in held = true }
+                                    .onChanged(swiping).onEnded(swiped),
                                  including: swipeTurns ? .all : .subviews)
+            .onChange(of: swipeHeld) { _, held in
+                // Taken back without ending: nothing turned, nothing stepped.
+                guard !held, swipeAxis != nil else { return }
+                swipeAxis = nil
+                settleSwipe()
+                if keyCard?.done == false { withAnimation(.easeIn(duration: 0.2)) { keyCard = nil } }
+            }
             .overlay {
-                if let keyFlash {
-                    Text(keyFlash)
-                        .font(.system(size: 64, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 28).padding(.vertical, 12)
-                        .background(Color.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 18))
+                if let keyCard {
+                    KeyCardView(card: keyCard)
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
@@ -371,37 +408,133 @@ struct ScoreStandView: View {
         }
     }
 
-    /// A swipe in 연주 모드: the way it mostly went decides. Sideways turns,
-    /// up raises the key a semitone, down lowers it.
+    /// A swipe in 연주 모드, let go: sideways turns — or the page goes back
+    /// whole — and up or down steps the key, if carried past `keyReach`.
     private func swiped(_ value: DragGesture.Value) {
-        guard swipeTurns, Date().timeIntervalSince(lastPinch) > 0.4, let item else { return }
-        // Two fingers scrolling a tall page are not a swipe.
-        if let scroll = pagesScroll.scrollView, scroll.isDragging || scroll.isDecelerating { return }
+        let axis = swipeAxis
+        swipeAxis = nil
+        // Two fingers scrolling a tall page are not a swipe (below).
+        guard swipeTurns, Date().timeIntervalSince(lastPinch) > 0.4, let item,
+              !(pagesScroll.scrollView.map { $0.isDragging || $0.isDecelerating } ?? false) else {
+            settleSwipe()
+            dropKeyCard()
+            return
+        }
         let dx = value.translation.width, dy = value.translation.height
-        let reach = 50.0
-        if abs(dx) > abs(dy) * 1.2, abs(value.predictedEndTranslation.width) > reach {
-            turn(dx < 0 ? 1 : -1)
-        } else if abs(dy) > abs(dx) * 1.2, abs(value.predictedEndTranslation.height) > reach {
+        switch axis {
+        case .horizontal?:
+            // A page on only when drawn a good way across, or flicked:
+            // anything less goes back, the page whole again. A nudge
+            // turned the page mid-song.
+            let step = dx < 0 ? 1 : -1
+            let width = max(pagerWidth, 320), speed = value.velocity.width
+            let turns = abs(dx) > width * 0.3 || (abs(speed) > 500 && (speed < 0) == (dx < 0))
+            if turns, canTurn(step) { slide(step) } else { settleSwipe() }
+        case .vertical?:
+            let step = keyStep(dy)
+            guard step != 0 else { dropKeyCard(); return }
             Task {
-                await model.stepAsking(item, dy < 0 ? 1 : -1)
-                guard let state = model.states[item.id], let root = state.targetRoot else { return }
-                let name = ScoreStandModel.name(root, flats: state.useFlats)
-                withAnimation(.easeOut(duration: 0.12)) { keyFlash = name }
+                await model.stepAsking(item, step)
+                let card = KeyCard(name: keyCardName(item, stepped: 0), step: step, done: true)
+                withAnimation(.easeOut(duration: 0.12)) { keyCard = card }
                 try? await Task.sleep(for: .milliseconds(900))
-                if keyFlash == name { withAnimation(.easeIn(duration: 0.25)) { keyFlash = nil } }
+                if keyCard == card { withAnimation(.easeIn(duration: 0.25)) { keyCard = nil } }
             }
+        case nil:
+            settleSwipe()
         }
     }
 
+    /// A swipe in 연주 모드 as it goes. Its way is taken from where it
+    /// first went. Sideways, the page follows the finger — held back where
+    /// there is no page to turn to. Up or down, the key card: the key as
+    /// it is, then the key it would step to once past `keyReach`.
+    private func swiping(_ value: DragGesture.Value) {
+        guard swipeTurns, Date().timeIntervalSince(lastPinch) > 0.4,
+              !(pagesScroll.scrollView.map { $0.isDragging || $0.isDecelerating } ?? false) else {
+            settleSwipe()
+            dropKeyCard()
+            return
+        }
+        let dx = value.translation.width, dy = value.translation.height
+        if swipeAxis == nil { swipeAxis = abs(dx) >= abs(dy) ? .horizontal : .vertical }
+        switch swipeAxis {
+        case .horizontal?:
+            swipeShift = canTurn(dx < 0 ? 1 : -1) ? dx : dx * 0.25
+        case .vertical?:
+            guard let item else { return }
+            let step = keyStep(dy)
+            let card = KeyCard(name: keyCardName(item, stepped: step), step: step)
+            if keyCard != card { withAnimation(.easeOut(duration: 0.12)) { keyCard = card } }
+        case nil:
+            break
+        }
+    }
+
+    /// Up a semitone, down one, or none: only past `keyReach`.
+    private func keyStep(_ dy: CGFloat) -> Int {
+        dy <= -Self.keyReach ? 1 : dy >= Self.keyReach ? -1 : 0
+    }
+
+    /// The key the song is in — or would be, stepped — as the card shows
+    /// it: its name where the chart's key is known, else how far from the
+    /// print.
+    private func keyCardName(_ item: ScoreStandItem, stepped delta: Int) -> String {
+        guard var state = model.states[item.id] else { return "원키" }
+        if delta != 0 {
+            state.shift = ScoreStandModel.stepped(state.shift, delta)
+            state.showsOriginal = false
+        }
+        return ScoreStandModel.keyName(state) ?? shiftLabel(state)
+    }
+
+    /// The card gone, unless it is saying a step was taken.
+    private func dropKeyCard() {
+        guard keyCard != nil, keyCard?.done == false else { return }
+        withAnimation(.easeIn(duration: 0.2)) { keyCard = nil }
+    }
+
+    private func settleSwipe() {
+        guard swipeShift != 0 else { return }
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.9)) { swipeShift = 0 }
+    }
+
+    /// The page slid off the way it was swiped, the next one in behind it.
+    private func slide(_ step: Int) {
+        let width = max(pagerWidth, 320)
+        withAnimation(.easeIn(duration: 0.12)) { swipeShift = step > 0 ? -width : width }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) {
+                turn(step, animated: false)
+                swipeShift = step > 0 ? width * 0.4 : -width * 0.4
+            }
+            withAnimation(.easeOut(duration: 0.18)) { swipeShift = 0 }
+        }
+    }
+
+    /// Whether there is a page — or a song — that way.
+    private func canTurn(_ step: Int) -> Bool {
+        guard let item else { return false }
+        let count = model.states[item.id]?.pages.count ?? 1
+        return (0..<count).contains((pagePositions[item.id] ?? 0) + step) || items.indices.contains(index + step)
+    }
+
     /// A page on, or back — and past a song's last page, the next song.
-    private func turn(_ step: Int) {
+    private func turn(_ step: Int, animated: Bool = true) {
         guard let item else { return }
         let count = model.states[item.id]?.pages.count ?? 1
         let page = (pagePositions[item.id] ?? 0) + step
         if (0..<count).contains(page) {
-            withAnimation(.easeOut(duration: 0.25)) { pagePositions[item.id] = page }
+            if animated {
+                withAnimation(.easeOut(duration: 0.25)) { pagePositions[item.id] = page }
+            } else {
+                pagePositions[item.id] = page
+            }
         } else {
-            go(step)
+            go(step, animated: animated)
         }
     }
 
@@ -549,26 +682,35 @@ struct ScoreStandView: View {
         }
     }
 
-    /// 가사 고치기, beside 코드 다시 읽기: the lyrics read — now, if this
-    /// chart's never were — and drawn over the page to be checked and
-    /// corrected. Pressed again, put away.
-    private func lyricsButton(_ item: ScoreStandItem) -> some View {
+    /// The name of the 편집 on, at the head of its hint.
+    private static func editMode(_ symbol: String, _ name: String) -> Text {
+        Text("\(Image(systemName: symbol)) \(name)").bold().foregroundStyle(.white) + Text("  ")
+    }
+
+    /// 가사 고치기, in the bar beside the size buttons — which size the
+    /// lyrics while it is on: the lyrics read — now, if this chart's never
+    /// were — and drawn over the page to be checked and corrected. Pressed
+    /// again, put away. At the top of the page, beside 코드 다시 읽기, it
+    /// was out of the way of the hand and went unseen.
+    ///
+    /// Its room is kept outside 편집 too, empty: the bar is laid out the
+    /// same in both modes, so 편집 and 완료 stay one button in one place.
+    private func lyricsPill(_ item: ScoreStandItem) -> some View {
         let on = lyricsFor == item.id
+        let shown = editing && !showsChart
         return Button {
             if on { lyricsFor = nil; lyricEntry = nil } else {
                 lyricsFor = item.id
                 Task { await model.readLyrics(item) }
             }
         } label: {
-            Label(on ? "가사 닫기" : "가사 고치기", systemImage: on ? "checkmark" : "character.cursor.ibeam")
-                .font(.footnote.weight(.semibold))
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(Capsule().fill(on ? Color.accentColor : Color.clear))
-                .overlay(Capsule().stroke(Color.accentColor, lineWidth: 1))
+            pill(Text("가사").font(.system(size: 16, weight: .semibold)), active: on)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(on ? Color.black : Color.accentColor)
-        .accessibilityLabel(on ? "가사 고치기 끝내기" : "읽은 가사를 악보 위에 보고 고치기")
+        .disabled(model.states[item.id]?.showsOriginal == true)
+        .opacity(shown ? 1 : 0)
+        .allowsHitTesting(shown)
+        .accessibilityHidden(!shown)
+        .accessibilityLabel(on ? "가사 고치기 끝내기" : "가사 고치기 — 읽은 가사를 악보 위에 보고 고치기")
     }
 
     /// A chord tapped in 편집: 코드 고치기 at once, 지우기 inside it — one
@@ -722,6 +864,10 @@ struct ScoreStandView: View {
         // Same rule as the chord stand: a set runs forty minutes and
         // nobody touches the screen. It must not sleep mid-song.
         .onAppear {
+            #if DEBUG
+            HitchLog.begin()
+            HitchLog.mark("stand appears")
+            #endif
             UIApplication.shared.isIdleTimerDisabled = true
             model.team = team
             model.nearbyName = team.lastActingEmail.flatMap { team.rosterName(for: $0) } ?? UIDevice.current.name
@@ -802,7 +948,13 @@ struct ScoreStandView: View {
     /// the name in a headline were too small to read at a music stand's
     /// distance. Who prays stands out on a line of its own.
     private func noticeCard(_ notice: String) -> some View {
-        let lines = notice.components(separatedBy: "\n")
+        // The 진행, last when there is one, is drawn as its parts: a band
+        // reads 「V1 C V2 C B C」 at a glance, not a sentence.
+        var lines = notice.components(separatedBy: "\n")
+        let form = lines.last.flatMap { last in
+            last.hasPrefix(SongForm.label + ":") ? SongForm.read(notes: last).form : nil
+        }
+        if form != nil { lines.removeLast() }
         let first = lines.first ?? ""
         let isOffering = first.hasPrefix("헌금")
         // 「헌금 찬양 · 헌금기도: 홍길동 형제님」 → the heading and the name.
@@ -811,9 +963,11 @@ struct ScoreStandView: View {
         let prayer = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : nil
         let wide = sizeClass == .regular
         return VStack(alignment: .leading, spacing: wide ? 12 : 8) {
-            Label(heading, systemImage: isOffering ? "gift" : "note.text")
-                .font(.system(size: wide ? 24 : 20, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
+            if !heading.isEmpty {
+                Label(heading, systemImage: isOffering ? "gift" : "note.text")
+                    .font(.system(size: wide ? 24 : 20, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
             if let prayer, !prayer.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("헌금기도")
@@ -824,6 +978,9 @@ struct ScoreStandView: View {
                         .foregroundStyle(.white)
                 }
             }
+            // Before the call: the band reads the road map, the leader the
+            // words — and a long call pushed it under the player bar.
+            if let form { formRow(form, wide: wide) }
             if lines.count > 1 {
                 Text(lines.dropFirst().joined(separator: "\n"))
                     .font(.system(size: wide ? 24 : 20))
@@ -835,6 +992,27 @@ struct ScoreStandView: View {
         .padding(wide ? 22 : 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.1)))
+    }
+
+    /// 「진행」 and the parts in order, each a tile large enough to read
+    /// from the stand.
+    private func formRow(_ form: SongForm, wide: Bool) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text(SongForm.label)
+                .font(.system(size: wide ? 20 : 17, weight: .medium))
+                .foregroundStyle(.white.opacity(0.7))
+            ChipFlow(spacing: wide ? 8 : 6, lineSpacing: 6) {
+                ForEach(Array(form.parts.enumerated()), id: \.offset) { _, part in
+                    Text(part)
+                        .font(.system(size: wide ? 26 : 21, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, wide ? 10 : 8).padding(.vertical, wide ? 4 : 3)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.35)))
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("진행 " + form.parts.map(SongForm.name(of:)).joined(separator: ", "))
     }
 
     /// The key the page is showing: the printed one under 원본, else the
@@ -1164,11 +1342,16 @@ struct ScoreStandView: View {
                         // 원본 on and off must not move the page either.
                         let printed = state?.showsOriginal == true
                         let lyrics = lyricsFor == item.id
+                        // Which of the two 편집 is on, first and in white: a
+                        // tap means a chord in one and a syllable in the
+                        // other, and the page alone did not say which.
                         ZStack(alignment: .topLeading) {
-                            Text("코드를 끌어서 옮기고, 눌러서 고치거나 지우세요. 빠진 코드는 그 자리를 누르면 읽어 봅니다 — 「+ 코드」로 넣어도 됩니다. 지운 코드는 점선 상자를 누르면 되살아납니다. 「원본」으로 인쇄된 악보와 비교하세요. 페이지는 두 손가락으로 넘깁니다.")
+                            (Self.editMode("music.note", "코드 편집")
+                             + Text("코드를 끌어서 옮기고, 눌러서 고치거나 지우세요. 빠진 코드는 그 자리를 누르면 읽어 봅니다 — 「+ 코드」로 넣어도 됩니다. 가사는 「가사」로 고칩니다. 지운 코드는 점선 상자를 누르면 되살아납니다. 「원본」으로 인쇄된 악보와 비교하세요. 페이지는 두 손가락으로 넘깁니다."))
                                 .foregroundStyle(Color.accentColor)
                                 .opacity(printed || lyrics ? 0 : 1)
-                            Text("색 칸이 읽은 가사, 하늘색은 고친 곳입니다. 틀린 곳을 누르면 고쳐서 팀원에게 보냅니다. 칸 없이 남은 글자는 읽지 못한 곳 — 「원본」으로 비교하세요.")
+                            (Self.editMode("character.cursor.ibeam", "가사 편집")
+                             + Text("틀린 음절을 누르면 고쳐서 팀원에게 보냅니다. 색 칸이 읽은 가사, 하늘색은 고친 곳 — 「A」로 크기를 바꾸고, 「가사」를 다시 누르면 코드 편집으로 돌아갑니다."))
                                 .foregroundStyle(Color.accentColor)
                                 .opacity(lyrics && !printed ? 1 : 0)
                             Text("원본을 보는 중 — 편집은 멈춥니다. 「원본」을 다시 누르면 이어서 편집합니다.")
@@ -1179,7 +1362,6 @@ struct ScoreStandView: View {
                         .lineLimit(2, reservesSpace: true)
                         HStack(spacing: 8) {
                             rereadButton(item)
-                            lyricsButton(item)
                         }
                         .opacity(printed ? 0.3 : 1)
                         .disabled(printed)
@@ -1265,6 +1447,8 @@ struct ScoreStandView: View {
                             // meant for a syllable, not to look for a chord.
                             lyrics: editing && !drawing && lyricsFor == item.id ? model.shownLyrics(item, page: pageIndex) ?? [] : nil,
                             correctedLyrics: lyricsFor == item.id ? model.correctedLyrics(item, page: pageIndex) : [],
+                            lyricFixes: model.pageLyricFixes(item, page: pageIndex),
+                            lyricScale: model.lyricScale,
                             onTapLyric: { spot in
                                 entry = nil
                                 lyricEntry = LyricEntry(page: pageIndex, line: spot.line, word: spot.word)
@@ -1420,6 +1604,10 @@ struct ScoreStandView: View {
                             // At rest on a song, not passing through.
                             guard abs(-x - page * width) < 1 else { return }
                             let song = Int(page)
+                            guard pagerPlaced else {
+                                if song == index { pagerPlaced = true }
+                                return
+                            }
                             guard song != index, items.indices.contains(song) else { return }
                             swipedTo = song
                             index = song
@@ -1435,9 +1623,26 @@ struct ScoreStandView: View {
                 .onChange(of: index) { _, song in
                     guard song != swipedTo else { swipedTo = nil; return }
                     swipedTo = nil
-                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(song, anchor: .leading) }
+                    if pagerJumps {
+                        pagerJumps = false
+                        proxy.scrollTo(song, anchor: .leading)
+                    } else {
+                        withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(song, anchor: .leading) }
+                    }
                 }
-                .onAppear { proxy.scrollTo(index, anchor: .leading) }
+                // Gone in 편집 and 그리기: when it is made again, its first
+                // word on where it rests comes before it is put back.
+                .onDisappear { pagerPlaced = false }
+                .onAppear {
+                    pagerPlaced = false
+                    proxy.scrollTo(index, anchor: .leading)
+                    // Should the scroll not report coming to rest there, a
+                    // swipe still turns once it has had time to.
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(400))
+                        pagerPlaced = true
+                    }
+                }
             }
             .task(id: "\(index)|\(showsChart)") {
                 // The next song read ahead, so the swipe lands on it ready —
@@ -1447,8 +1652,16 @@ struct ScoreStandView: View {
                 // two songs.
                 try? await Task.sleep(for: .milliseconds(600))
                 guard !Task.isCancelled, items.indices.contains(index + 1) else { return }
-                await model.load(items[index + 1])
-                if showsChartFor(items[index + 1]) { await model.loadChart(items[index + 1]) }
+                // Taken once: a swipe on to the last song while it was being
+                // made ready left `index + 1` past the end, and the stand
+                // crashed.
+                let next = items[index + 1]
+                #if DEBUG
+                HitchLog.mark("read ahead \(next.song)")
+                #endif
+                await model.prefetch(next)
+                guard !Task.isCancelled else { return }
+                if showsChartFor(next) { await model.loadChart(next) }
             }
         }
     }
@@ -1477,7 +1690,9 @@ struct ScoreStandView: View {
         }
     }
 
-    /// A song with no chart yet: its title, and its key, on an empty page.
+    /// A song with no chart yet: its title, and its key, on an empty page —
+    /// and its notice (the 헌금송's prayer, the 진행), which the band needs
+    /// whether there is a chart or not.
     private func blankPage(_ song: ScoreStandItem) -> some View {
         VStack(spacing: 14) {
             Text(PlanSongTitle.split(song.song).title)
@@ -1491,6 +1706,11 @@ struct ScoreStandView: View {
             Text("아직 악보가 없습니다")
                 .font(.callout)
                 .foregroundStyle(.white.opacity(0.5))
+            if let notice = notices[song.song] {
+                noticeCard(notice)
+                    .frame(maxWidth: 560)
+                    .padding(.top, 12)
+            }
         }
         .foregroundStyle(.white)
         .padding(32)
@@ -1577,6 +1797,7 @@ struct ScoreStandView: View {
                 originalButton(item).hiddenOnTitlePage(item)
                 keyGroup(item).hiddenOnTitlePage(item)
                 Spacer(minLength: 12)
+                lyricsPill(item).hiddenOnTitlePage(item)
                 Built { toolGroup(item) }.hiddenOnTitlePage(item)
                 Built { endSlot(item) }
             }
@@ -1587,6 +1808,9 @@ struct ScoreStandView: View {
                     originalButton(item).hiddenOnTitlePage(item)
                     keyGroup(item).hiddenOnTitlePage(item)
                     Spacer(minLength: 0)
+                    // A phone's row of tools is full in 편집: here, at the
+                    // end of the row above them.
+                    lyricsPill(item).hiddenOnTitlePage(item)
                 }
                 .padding(.horizontal, 16)
                 ViewThatFits(in: .horizontal) {
@@ -1741,18 +1965,26 @@ struct ScoreStandView: View {
         // Size, for what is on screen: the chords on this chart — each chart
         // its own, as each is printed at its own size; applies to the export
         // too — or the 코드표, one size for all. Remembered on this device.
-        let smaller = showsChart ? model.chartScale <= 0.61 : model.chordScale(item) <= 0.71
-        let larger = showsChart ? model.chartScale >= 2.39 : model.chordScale(item) >= 2.49
+        // 가사 고치기 on: the lyrics drawn over the page, to read them by.
+        let lyrics = editing && !showsChart && lyricsFor == item.id
+        let range = ScoreStandModel.lyricScaleRange
+        let smaller = lyrics ? model.lyricScale <= range.lowerBound + 0.01
+            : showsChart ? model.chartScale <= 0.61 : model.chordScale(item) <= 0.71
+        let larger = lyrics ? model.lyricScale >= range.upperBound - 0.01
+            : showsChart ? model.chartScale >= 2.39 : model.chordScale(item) >= 2.49
+        let what = lyrics ? "가사" : showsChart ? "코드표" : "코드"
         Button {
-            if showsChart { model.resizeChart(by: -0.05) } else { model.resize(item, by: -0.05) }
+            if lyrics { model.resizeLyrics(by: -0.1) }
+            else if showsChart { model.resizeChart(by: -0.05) } else { model.resize(item, by: -0.05) }
         } label: { pill(Text("A").font(.system(size: 13, weight: .bold))) }
             .disabled(!ready || smaller)
-            .accessibilityLabel(showsChart ? "코드표 글자 작게" : "코드 글자 작게")
+            .accessibilityLabel("\(what) 글자 작게")
         Button {
-            if showsChart { model.resizeChart(by: 0.05) } else { model.resize(item, by: 0.05) }
+            if lyrics { model.resizeLyrics(by: 0.1) }
+            else if showsChart { model.resizeChart(by: 0.05) } else { model.resize(item, by: 0.05) }
         } label: { pill(Text("A").font(.system(size: 21, weight: .bold))) }
             .disabled(!ready || larger)
-            .accessibilityLabel(showsChart ? "코드표 글자 크게" : "코드 글자 크게")
+            .accessibilityLabel("\(what) 글자 크게")
 
         // On the 코드표, where 편집 does nothing, its place is the spacing:
         // the lyrics' room, apart from their size.
@@ -1833,10 +2065,15 @@ struct ScoreStandView: View {
         standPill(content, active: active, wide: wide)
     }
 
-    private func go(_ delta: Int) {
+    private func go(_ delta: Int, animated: Bool = true) {
         let target = index + delta
         guard items.indices.contains(target) else { return }
-        withAnimation(.easeOut(duration: 0.18)) { index = target }
+        if animated {
+            withAnimation(.easeOut(duration: 0.18)) { index = target }
+        } else {
+            pagerJumps = true
+            index = target
+        }
     }
 }
 
@@ -1926,6 +2163,12 @@ private struct ScorePageView: View {
     var lyrics: [ScoreLyrics.Line]? = nil
     /// Syllables corrected by hand, in another colour.
     var correctedLyrics: Set<LyricSpot> = []
+    /// The page's corrections, drawn over their print when the lyrics are
+    /// not shown — in every mode, 연주 too: what the team plays from is
+    /// the corrected page. Nothing to read: each fix has its box.
+    var lyricFixes: [LyricFix] = []
+    /// How large 가사 고치기 draws the reading, 1 being its print.
+    var lyricScale: CGFloat = 1
     /// A syllable tapped, or the one nearest the finger.
     var onTapLyric: (LyricSpot) -> Void = { _ in }
 
@@ -2001,10 +2244,22 @@ private struct ScorePageView: View {
                         ForEach(labels) { label in
                             chordView(label, size: size)
                         }
+                        if lyrics == nil {
+                            // A syllable cleared by hand — a mark read as
+                            // one — is left as printed.
+                            ForEach(Array(lyricFixes.filter { !$0.to.isEmpty }.enumerated()), id: \.offset) { _, fix in
+                                if let box = fix.ink ?? fix.box {
+                                    syllableView(ScoreChart.Word(text: fix.to, box: box), corrected: true,
+                                                 plain: bare, size: size)
+                                }
+                            }
+                        }
                         if let lyrics {
                             ForEach(Array(lyrics.enumerated()), id: \.offset) { index, line in
                                 ForEach(Array(line.words.enumerated()), id: \.offset) { w, word in
-                                    syllableView(word, corrected: correctedLyrics.contains(LyricSpot(line: index, word: w)), size: size)
+                                    syllableView(ScoreChart.Word(text: word.text, box: line.ink(w), held: word.held),
+                                                 corrected: correctedLyrics.contains(LyricSpot(line: index, word: w)),
+                                                 scale: lyricScale, size: size)
                                 }
                                 lyricLabel(line, index: index, size: size)
                             }
@@ -2038,20 +2293,25 @@ private struct ScorePageView: View {
     /// as print with no box. A box, not a colour of text: on the dark page
     /// the lyrics may already be coloured (색 강조), in any colour there
     /// is. A syllable cleared by hand shows as a dot, to be filled again.
-    private func syllableView(_ word: ScoreChart.Word, corrected: Bool, size: CGSize) -> some View {
+    /// `plain`, in 연주 모드: the correction as if printed, no box.
+    /// `scale`: larger or smaller than the print, about its middle.
+    private func syllableView(_ word: ScoreChart.Word, corrected: Bool, plain: Bool = false, scale: CGFloat = 1,
+                              size: CGSize) -> some View {
         let rect = CGRect(x: word.box.minX * size.width, y: word.box.minY * size.height,
                           width: word.box.width * size.width, height: word.box.height * size.height)
         return Text(word.text.isEmpty ? "·" : word.text)
             // The box is the syllable's ink, a little short of its type.
-            .font(.system(size: max(6, rect.height * 1.15), weight: .semibold))
+            .font(.system(size: max(6, rect.height * 1.15 * scale), weight: .semibold))
             .lineLimit(1)
             .minimumScaleFactor(0.4)
             .foregroundStyle(dark ? Color.white : Color.black)
-            .frame(width: max(rect.width, rect.height) + 4, height: rect.height + 4)
+            .frame(width: max(rect.width, rect.height) * scale + 4, height: rect.height * scale + 4)
             .background {
                 ZStack {
                     dark ? Color.black : Color.white
-                    RoundedRectangle(cornerRadius: 3).fill((corrected ? Color.cyan : Color.accentColor).opacity(dark ? 0.45 : 0.4))
+                    if !plain {
+                        RoundedRectangle(cornerRadius: 3).fill((corrected ? Color.cyan : Color.accentColor).opacity(dark ? 0.45 : 0.4))
+                    }
                 }
             }
             .position(x: rect.midX, y: rect.midY)
@@ -2242,6 +2502,20 @@ final class ScoreStandModel: ObservableObject {
     @Published private(set) var chartScale: CGFloat =
         (UserDefaults.standard.object(forKey: "score.chartScale") as? Double).map { CGFloat($0) } ?? 1
 
+    /// 가사 고치기's own size: the reading drawn over the page, larger
+    /// than its print to be read by, or smaller to see the print round
+    /// it. One for every chart, remembered on this device.
+    @Published private(set) var lyricScale: CGFloat =
+        (UserDefaults.standard.object(forKey: "score.lyricScale") as? Double).map { CGFloat($0) } ?? 1
+
+    static let lyricScaleRange: ClosedRange<CGFloat> = 0.7...2.0
+
+    func resizeLyrics(by step: CGFloat) {
+        let range = Self.lyricScaleRange
+        lyricScale = min(range.upperBound, max(range.lowerBound, ((lyricScale + step) * 10).rounded() / 10))
+        UserDefaults.standard.set(Double(lyricScale), forKey: "score.lyricScale")
+    }
+
     func resizeChart(by step: CGFloat) {
         setChartScale(((chartScale + step) * 20).rounded() / 20)
     }
@@ -2259,20 +2533,55 @@ final class ScoreStandModel: ObservableObject {
     private static var cache: [String: State] = [:]
 
     func load(_ item: ScoreStandItem) async {
+        #if DEBUG
+        HitchLog.mark("load \(item.song) cached=\(states[item.id] != nil || Self.cache[item.id] != nil)")
+        defer { HitchLog.mark("load end \(item.song)") }
+        #endif
         let known = knownItems[item.id] != nil
         knownItems[item.id] = item
         onScreen = item
         // A title page: nothing to download or read.
         if item.isBlank { return }
         if !known { followRemote() }
+        // The lyrics corrected on the page, shown over their print from
+        // the start: a few boxes and words off the disk, no reading.
+        if lyricFixes[item.id] == nil { lyricFixes[item.id] = ScoreLyricFixStore.load(item.id) }
         defer { readIfInRoom() }
         if states[item.id] != nil { return }
         if let cached = Self.cache[item.id] {
+            // Made ready ahead (prefetch), or opened before in this stand.
+            if removed[item.id] == nil { removed[item.id] = ScoreRemovedStore.load(item.id) }
             states[item.id] = cached
+            if cached.isRead { recordKey(item) }
             return
         }
         states[item.id] = State()
+        removed[item.id] = ScoreRemovedStore.load(item.id)
 
+        switch await prepared(item) {
+        case .failed(let message):
+            states[item.id]?.failure = message
+        case .ready(let state, let data, let markCorrections):
+            states[item.id] = state
+            Self.cache[item.id] = state
+            if state.isRead { recordKey(item) }
+            // After 다시 읽기, read again now: that is what was asked.
+            if rereading.contains(item.id) { await ensureRead(item) }
+            // Corrections kept before they were marked: found by reading the
+            // page again, in the background — the page is already showing.
+            if markCorrections { Task { await self.markCorrections(item, data: data) } }
+        }
+    }
+
+    private enum Prepared {
+        case ready(State, data: Data, markCorrections: Bool)
+        case failed(String)
+    }
+
+    /// A chart made ready to show — its file, its pages, its kept reading
+    /// and key — without changing the stand: `load` shows it, `prefetch`
+    /// keeps it for the swipe to it.
+    private func prepared(_ item: ScoreStandItem) async -> Prepared {
         // OPENED BEFORE, OPENS AT ONCE. The file is kept on this device
         // after the first download, and the chords after the first
         // reading — so a chart seen once opens with neither the download
@@ -2286,23 +2595,23 @@ final class ScoreStandModel: ObservableObject {
                 let (bytes, _) = try await URLSession.shared.data(from: item.attachment.url.directDownload)
                 data = bytes
             } catch {
-                states[item.id]?.failure = "악보를 내려받지 못했습니다. 연결을 확인하세요."
-                return
+                return .failed("악보를 내려받지 못했습니다. 연결을 확인하세요.")
             }
         }
         // A reading by an older recogniser is dropped unless someone fixed
         // it by hand — then their corrections win over any new reading.
         var saved = ScoreEditStore.load(item.id)
-        removed[item.id] = ScoreRemovedStore.load(item.id)
         if let old = saved, !old.edited, old.version != ScoreRecognition.version { saved = nil }
         // The pages only: what is shown at once. Chords come from a kept
         // reading, or are read when a key change, 코드표 or 편집 asks.
+        #if DEBUG
+        HitchLog.mark("pages \(item.song) from \(data.count / 1024) KB")
+        #endif
         guard var read = await ScoreTransposer.read(data: data, recognise: false, only: item.pages),
               !read.pages.isEmpty else {
             // Drive answers a file that is not shared by link with a
             // sign-in page, which is neither a PDF nor an image.
-            states[item.id]?.failure = "이 파일은 악보로 열 수 없습니다. PDF나 이미지인지, 링크 공유가 켜져 있는지 확인하세요."
-            return
+            return .failed("이 파일은 악보로 열 수 없습니다. PDF나 이미지인지, 링크 공유가 켜져 있는지 확인하세요.")
         }
 
         // Only a real chart is kept: a sign-in page Drive sent in its place
@@ -2322,16 +2631,53 @@ final class ScoreStandModel: ObservableObject {
         state.source = read.source
         applyKeys(&state, item)
         state.isReady = true
-        states[item.id] = state
-        Self.cache[item.id] = state
-        if state.isRead { recordKey(item) }
-        // After 다시 읽기, read again now: that is what was asked.
-        if rereading.contains(item.id) { await ensureRead(item) }
-        // Corrections kept before they were marked: found by reading the
-        // page again, in the background — the page is already showing.
-        if let saved, saved.edited, saved.marksCorrections != true, state.isRead {
-            Task { await markCorrections(item, data: data) }
+        return .ready(state, data: data,
+                      markCorrections: saved.map { $0.edited && $0.marksCorrections != true && state.isRead } ?? false)
+    }
+
+    /// The next song made ready while this one is on the stand — its
+    /// file, its pages and, on the dark stand, its dark pages — so the
+    /// swipe to it finds it whole.
+    ///
+    /// WHY NOT `load`: that made the next song the one on screen — told
+    /// the room so, asked it for that chart's chords — and changed the
+    /// stand four times while it worked, each a redraw of all of it: a
+    /// swipe made just after a chart opened stuttered through them, and
+    /// through the next song's dark page made only once it came into view.
+    /// Here the work is done aside and the stand changes once, at the end.
+    func prefetch(_ item: ScoreStandItem) async {
+        guard !item.isBlank else { return }
+        #if DEBUG
+        HitchLog.mark("prefetch \(item.song)")
+        defer { HitchLog.mark("prefetch end \(item.song)") }
+        #endif
+        var state = states[item.id] ?? Self.cache[item.id]
+        if state == nil, case .ready(let made, _, _) = await prepared(item) {
+            Self.cache[item.id] = made
+            state = made
         }
+        guard let state, state.isReady else { return }
+        if UserDefaults.standard.bool(forKey: DarkPages.key) {
+            let watermark = UserDefaults.standard.bool(forKey: DarkPages.watermarkKey)
+            // And the words' layer the page draws over it — 가사 외 흐리게,
+            // a word colour — which otherwise came half a second after the
+            // swipe, another large layer in the middle of it.
+            let shading = UserDefaults.standard.object(forKey: DarkPages.staffOnKey) as? Bool ?? true
+            let tinted = (UserDefaults.standard.string(forKey: DarkPages.lyricTintKey) ?? DarkTint.white.rawValue) != DarkTint.white.rawValue
+            for page in state.pages {
+                _ = await DarkPageRenderer.shared.render(page.image, watermark: watermark)
+                if shading || tinted { _ = await DarkPageRenderer.shared.detail(for: page.image) }
+            }
+        }
+        // Known, so stands elsewhere are listened to for it (followRemote)
+        // — not made the one on screen.
+        if knownItems[item.id] == nil {
+            knownItems[item.id] = item
+            followRemote()
+        }
+        if states[item.id] == nil { states[item.id] = state }
+        if lyricFixes[item.id] == nil { lyricFixes[item.id] = ScoreLyricFixStore.load(item.id) }
+        if removed[item.id] == nil { removed[item.id] = ScoreRemovedStore.load(item.id) }
     }
 
     /// Marks the chords corrected by hand in edits kept before corrections
@@ -2459,12 +2805,18 @@ final class ScoreStandModel: ObservableObject {
         step(item, delta)
     }
 
+    /// A shift a semitone or more on, kept within -5…+6: the key nearest
+    /// the print either way.
+    static func stepped(_ shift: Int, _ delta: Int) -> Int {
+        var next = shift + delta
+        if next > 6 { next -= 12 }
+        if next < -5 { next += 12 }
+        return next
+    }
+
     func step(_ item: ScoreStandItem, _ delta: Int) {
         update(item) { state in
-            var next = state.shift + delta
-            if next > 6 { next -= 12 }
-            if next < -5 { next += 12 }
-            state.shift = next
+            state.shift = Self.stepped(state.shift, delta)
             state.showsOriginal = false
         }
         if let shift = states[item.id]?.shift { Self.saveShift(shift, for: item.id) }
@@ -2780,7 +3132,7 @@ final class ScoreStandModel: ObservableObject {
     /// same words at once.
     private func shareLyricFixes(_ item: ScoreStandItem, _ fixes: [LyricFix]) {
         ScoreLyricFixStore.save(fixes, for: item.id)
-        if lyricFixes[item.id] != nil { lyricFixes[item.id] = fixes }
+        lyricFixes[item.id] = fixes
         if var saved = ScoreEditStore.load(item.id) {
             saved.correctedAt = Date()
             ScoreEditStore.write(saved, for: item.id)
@@ -2793,7 +3145,7 @@ final class ScoreStandModel: ObservableObject {
     /// lyrics are shown.
     private func takeLyricFixes(_ item: ScoreStandItem, _ fixes: [LyricFix]) {
         ScoreLyricFixStore.save(fixes, for: item.id)
-        if lyricFixes[item.id] != nil { lyricFixes[item.id] = fixes }
+        lyricFixes[item.id] = fixes
         charts[item.id] = nil
     }
 
@@ -2804,7 +3156,8 @@ final class ScoreStandModel: ObservableObject {
     /// never in 연주 모드, and kept by the page (PageLyricStore): a page is
     /// read once, and a chart opened again is not read again.
     @Published private(set) var lyricPages: [String: [[ScoreLyrics.Line]?]] = [:]
-    /// The lyric fixes of each chart whose lyrics have been asked for.
+    /// The lyric fixes of each chart opened: drawn over the print always,
+    /// laid over the reading in 가사 고치기.
     @Published private(set) var lyricFixes: [String: [LyricFix]] = [:]
     /// A reading under way: how many pages are done, of how many.
     @Published private(set) var lyricProgress: [String: LyricProgress] = [:]
@@ -2826,8 +3179,27 @@ final class ScoreStandModel: ObservableObject {
                 image.map { PageLyricStore.lines(for: $0, chords: chords) } ?? []
             }.value
             lyricPages[item.id] = pages
+            #if DEBUG
+            if DebugHarness.args.contains("-uiTestLyricBoxes"), let lines = pages[index],
+               let size = state.pages[index].image.cgImage.map({ CGSize(width: $0.width, height: $0.height) }) {
+                for line in lines.prefix(4) {
+                    for (w, word) in line.words.enumerated() {
+                        let b = word.box, k = line.ink(w)
+                        print(String(format: "[LyricBox] %@ box x%.0f-%.0f y%.0f-%.0f ink x%.0f-%.0f y%.0f-%.0f", word.text,
+                                     b.minX * size.width, b.maxX * size.width, b.minY * size.height, b.maxY * size.height,
+                                     k.minX * size.width, k.maxX * size.width, k.minY * size.height, k.maxY * size.height))
+                    }
+                }
+            }
+            #endif
         }
         lyricProgress[item.id] = nil
+    }
+
+    /// The corrections made on a page (가사 고치기), each with its box:
+    /// drawn over the print whether or not the lyrics are shown.
+    func pageLyricFixes(_ item: ScoreStandItem, page: Int) -> [LyricFix] {
+        (lyricFixes[item.id] ?? []).filter { $0.page == page && $0.box != nil }
     }
 
     /// A page's lyrics as read, before any correction.
@@ -2871,7 +3243,7 @@ final class ScoreStandModel: ObservableObject {
         guard let state = states[item.id], state.pages.indices.contains(page),
               let lines = readLyrics(item, page: page), lines.indices.contains(line),
               lines[line].words.indices.contains(word) else { return nil }
-        let mark = lines[line].words[word].box
+        let mark = lines[line].ink(word)
         let ink = lines[line].box
         let area = CGRect(x: mark.midX - 0.22, y: ink.minY - ink.height * 0.8, width: 0.44, height: ink.height * 2.6)
         return Self.cut(state.pages[page], area: area, mark: mark)
@@ -2952,12 +3324,16 @@ final class ScoreStandModel: ObservableObject {
                 mineDrawing: layers.mineDrawings[String(page)])
     }
 
-    /// The pages with their drawings laid on, for a PDF or photos.
+    /// The pages with their drawings and corrected lyrics laid on, for a
+    /// PDF or photos. The lyrics from the disk: a song in the 콘티 not opened
+    /// yet has none loaded here.
     private func inked(_ item: ScoreStandItem, _ pages: [ScoreTransposer.Page]) -> [ScoreTransposer.Page] {
         let layers = inkLayers(item)
+        let lyrics = ScoreLyricFixStore.load(item.id).filter { $0.isOnPage }
         return pages.enumerated().map { index, page in
             var page = page
-            page.ink = InkRender.image(Self.pageInk(layers, page: index), size: page.pointSize)
+            page.ink = InkRender.image(Self.pageInk(layers, page: index), lyrics: lyrics.filter { $0.page == index },
+                                       size: page.pointSize)
             return page
         }
     }
@@ -3962,6 +4338,37 @@ private struct ScreenPage: ViewModifier {
     }
 }
 
+/// The key card of a swipe in 연주 모드 (`keyCard`): the key, and which
+/// way it is stepping — the arrow lit once the swipe has gone far enough.
+struct KeyCard: Equatable {
+    var name: String
+    var step: Int
+    /// Taken: the finger has lifted and the key stepped.
+    var done = false
+}
+
+private struct KeyCardView: View {
+    let card: KeyCard
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Image(systemName: "chevron.up")
+                .opacity(card.step > 0 ? 1 : 0.25)
+            Text(card.name)
+                .font(.system(size: 64, weight: .bold))
+                .contentTransition(.numericText(value: Double(card.step)))
+            Image(systemName: "chevron.down")
+                .opacity(card.step < 0 ? 1 : 0.25)
+        }
+        .font(.system(size: 22, weight: .bold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 28).padding(.vertical, 12)
+        // Lighter than a dark page, so it reads as a card over it.
+        .background(Color(white: 0.2).opacity(0.92), in: RoundedRectangle(cornerRadius: 18))
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// ▲ key ▼, small in a corner in 연주 모드: a song that steps up for its
 /// last chorus is stepped up there and then, the bars left away. Faint, so
 /// it is not read as part of the page.
@@ -4177,11 +4584,14 @@ extension ScoreStandModel {
     /// The song as it goes into a 콘티 put up from this device.
     static func manifestSong(_ item: ScoreStandItem, videoId: String?) -> ContiManifest.Song {
         let saved = ScoreEditStore.load(item.id)
-        let chart = saved.map { ContiManifestChart(pages: $0.pages, lyrics: ScoreLyricFixStore.load(item.id)) }
+        let lyrics = ScoreLyricFixStore.load(item.id)
+        let chart = saved.map { ContiManifestChart(pages: $0.pages, lyrics: lyrics) }
         let text = chart.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
+        // A lyric corrected is a correction as a chord moved is.
+        let corrected = saved?.edited == true || !lyrics.isEmpty
         return .init(title: item.song, videoId: videoId, key: playedKey(item) ?? item.teamKey,
                      fileId: item.attachment.fileId, pages: item.pages, chart: text,
-                     correctedAt: saved?.edited == true ? saved?.correctedAt : nil)
+                     correctedAt: corrected ? saved?.correctedAt : nil)
     }
 
     /// Reads a chart's chords on this device and keeps them — before a 콘티
@@ -4217,9 +4627,13 @@ extension ScoreStandModel {
             guard let text = song.chart,
                   let chart = try? JSONDecoder().decode(ContiManifestChart.self, from: Data(text.utf8)) else { continue }
             let mine = ScoreEditStore.load(item.id)
-            guard ContiManifest.takesPublished(localEdited: mine?.edited ?? false, localCorrectedAt: mine?.correctedAt,
+            let myLyrics = ScoreLyricFixStore.load(item.id)
+            // A lyric corrected here is a correction too: the chart put up
+            // without it took it away each time the stand opened.
+            guard ContiManifest.takesPublished(localEdited: mine?.edited == true || !myLyrics.isEmpty,
+                                               localCorrectedAt: mine?.correctedAt,
                                                publishedCorrectedAt: song.correctedAt) else { continue }
-            if mine?.pages == chart.pages, ScoreLyricFixStore.load(item.id) == chart.lyrics { continue }
+            if mine?.pages == chart.pages, myLyrics == chart.lyrics { continue }
             ScoreEditStore.write(.init(pages: chart.pages, edited: song.correctedAt != nil, version: ScoreRecognition.version,
                                        marksCorrections: true, correctedAt: song.correctedAt), for: item.id)
             ScoreLyricFixStore.save(chart.lyrics, for: item.id)

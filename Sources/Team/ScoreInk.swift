@@ -261,24 +261,31 @@ final class PageCanvas: PKCanvasView {
 }
 
 /// A page's drawing as one image the page's size — everyone's marks, the
-/// drawer's own as drawn — to lay over it in a PDF or a photo.
+/// drawer's own as drawn — to lay over it in a PDF or a photo. With them,
+/// the lyrics corrected on the page (가사 고치기), as 연주 모드 shows them:
+/// the print covered, the correction in its place as if printed.
 enum InkRender {
-    static func image(_ ink: PageInk, size: CGSize) -> UIImage? {
-        guard !ink.othersRich.isEmpty || ink.mineDrawing != nil else { return nil }
+    static func image(_ ink: PageInk, lyrics: [LyricFix] = [], size: CGSize) -> UIImage? {
+        // A syllable cleared by hand is left as printed, as on the stand.
+        let lyrics = lyrics.filter { !$0.to.isEmpty && ($0.ink ?? $0.box) != nil }
+        guard !ink.othersRich.isEmpty || ink.mineDrawing != nil || !lyrics.isEmpty else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
         format.opaque = false
         // As on paper, whatever the app's appearance.
         var image: UIImage?
         UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
-            image = render(ink, size: size, format: format)
+            image = render(ink, lyrics: lyrics, size: size, format: format)
         }
         return image
     }
 
-    private static func render(_ ink: PageInk, size: CGSize, format: UIGraphicsImageRendererFormat) -> UIImage {
+    private static func render(_ ink: PageInk, lyrics: [LyricFix], size: CGSize,
+                               format: UIGraphicsImageRendererFormat) -> UIImage {
         UIGraphicsImageRenderer(size: size, format: format).image { context in
             let bounds = CGRect(origin: .zero, size: size)
+            // Under the marks: a mark drawn over a word stays over it.
+            for fix in lyrics { draw(fix, in: size) }
             for rich in ink.othersRich {
                 rich.drawing(for: size)?.image(from: bounds, scale: 3).draw(in: bounds)
             }
@@ -286,5 +293,25 @@ enum InkRender {
                 mine.image(from: bounds, scale: 3).draw(in: bounds)
             }
         }
+    }
+
+    /// One correction as the stand draws it in 연주 모드 (syllableView,
+    /// plain): white over the print, the syllable a little taller than its
+    /// ink, narrowed to fit its box.
+    private static func draw(_ fix: LyricFix, in size: CGSize) {
+        guard let box = fix.ink ?? fix.box else { return }
+        let rect = CGRect(x: box.minX * size.width, y: box.minY * size.height,
+                          width: box.width * size.width, height: box.height * size.height)
+        let frame = CGRect(x: rect.midX - (max(rect.width, rect.height) + 4) / 2, y: rect.midY - (rect.height + 4) / 2,
+                           width: max(rect.width, rect.height) + 4, height: rect.height + 4)
+        UIColor.white.setFill()
+        UIRectFill(frame)
+        var font = UIFont.systemFont(ofSize: max(6, rect.height * 1.15), weight: .semibold)
+        let text = fix.to as NSString
+        let wide = text.size(withAttributes: [.font: font]).width
+        if wide > frame.width { font = font.withSize(font.pointSize * max(0.4, frame.width / wide)) }
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
+        let drawn = text.size(withAttributes: attributes)
+        text.draw(at: CGPoint(x: frame.midX - drawn.width / 2, y: frame.midY - drawn.height / 2), withAttributes: attributes)
     }
 }

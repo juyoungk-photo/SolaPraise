@@ -58,6 +58,7 @@ final class MorningPlayback: ObservableObject {
                let video = candidates.first(where: { $0.pick.id == id }) {
                 self.phase = .idle
                 host.play(queue: [video.playable], purpose: .word)
+                await self.startAtService(video, host: host)
             } else {
                 self.phase = .failed("지난 모닝워십을 찾지 못했습니다.")
             }
@@ -82,6 +83,7 @@ final class MorningPlayback: ObservableObject {
                 guard let video = candidates.first(where: { $0.pick.id == id }) else { return }
                 phase = .idle
                 host.play(queue: [video.playable], purpose: .word)
+                await startAtService(video, host: host)
                 return
             case .wait:
                 phase = .waiting(since: since)
@@ -96,6 +98,27 @@ final class MorningPlayback: ObservableObject {
     private struct Found {
         let pick: MorningWorshipPick.Candidate
         let playable: PlayableVideo
+        let actualStart: Date?
+    }
+
+    /// Once it plays, to six o'clock: an alarm after six hears the service
+    /// from its beginning rather than joining part-way (MorningWorshipPick.
+    /// start). Waits for the player to know the video's length — a live
+    /// stream's is where live is — and seeks once; gives up quietly after
+    /// twenty seconds, leaving it where YouTube put it.
+    private func startAtService(_ video: Found, host: PlayerHost) async {
+        let player = host.coordinator
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, host.current?.id == video.pick.id else { return }
+            guard player.isReady, player.state == .playing, player.duration > 0 else { continue }
+            if let at = MorningWorshipPick.start(isLive: video.pick.broadcast == "live",
+                                                 actualStart: video.actualStart,
+                                                 duration: player.duration) {
+                player.seek(to: at)
+            }
+            return
+        }
     }
 
     /// The channel's newest uploads and streams, with their live state:
@@ -120,7 +143,8 @@ final class MorningPlayback: ObservableObject {
                                           channelTitle: video.snippet?.channelTitle,
                                           durationSeconds: video.durationSeconds,
                                           publishedAt: video.snippet?.publishedAt,
-                                          channelId: video.snippet?.channelId))
+                                          channelId: video.snippet?.channelId),
+                  actualStart: video.liveStreamingDetails?.actualStartTime)
         }
     }
 

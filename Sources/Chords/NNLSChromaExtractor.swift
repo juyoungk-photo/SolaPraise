@@ -44,7 +44,15 @@ final class NNLSChromaExtractor {
     /// Harmonic dictionary. Row = spectral bin, Col = candidate note.
     /// E[k, n] = amplitude contributed to spectral bin k by unit activation
     /// of note n (sum over its partials with 1/h exponential decay).
-    private var dictionary: [[Float]] = []    // [numBins][noteCount]
+    ///
+    /// Kept as each note's few non-zero bins, and as EᵀE, rather than as the
+    /// dense matrix: a note lights about thirty of 4096 bins, and the solver
+    /// only ever needs Eᵀs and (EᵀE)x. The dense products cost ~6M multiplies
+    /// a hop — a Debug build could not keep up with a recording at all, and
+    /// a Release one spent most of a song's analysis multiplying zeros. Same
+    /// arithmetic, about a hundredth of the work.
+    private var columns: [[(bin: Int, weight: Float)]] = []   // [noteCount]
+    private var gram: [Float] = []                             // noteCount², row-major
     private let partialCount: Int = 6          // fundamental + 5 overtones
     private let partialDecay: Float = 0.6      // a_h = decay^(h-1)
 
@@ -98,6 +106,13 @@ final class NNLSChromaExtractor {
             ringWrite = (ringWrite + 1) % fftSize
         }
         let spectrum = magnitudeSpectrum()
+        // Digital silence says nothing about which notes sound, and solving
+        // against it drives every activation to exactly zero — where a
+        // multiplicative update can never leave again. A file that opened
+        // with one silent hop, as nearly every recording does, read as no
+        // notes for the rest of its length: a whole song came out as one
+        // chord (Tools/bench-chord-audio.swift, a real recording).
+        guard spectrum.contains(where: { $0 > 0 }) else { return smoothed }
         solveNNLS(target: spectrum, iterations: 12)
         return poolToChroma()
     }
@@ -141,7 +156,21 @@ final class NNLSChromaExtractor {
                 for k in 0..<numBins { dict[k][n] *= inv }
             }
         }
-        self.dictionary = dict
+        columns = (0..<Self.noteCount).map { n in
+            (0..<numBins).compactMap { k in dict[k][n] != 0 ? (k, dict[k][n]) : nil }
+        }
+        let count = Self.noteCount
+        gram = [Float](repeating: 0, count: count * count)
+        var dense = [Float](repeating: 0, count: numBins)
+        for a in 0..<count {
+            for (k, w) in columns[a] { dense[k] = w }
+            for b in 0..<count {
+                var acc: Float = 0
+                for (k, w) in columns[b] { acc += dense[k] * w }
+                gram[a * count + b] = acc
+            }
+            for (k, _) in columns[a] { dense[k] = 0 }
+        }
     }
 
     // MARK: - FFT magnitude spectrum
@@ -184,31 +213,29 @@ final class NNLSChromaExtractor {
     // previous frame so later iterations refine quickly.
 
     private func solveNNLS(target s: [Float], iterations: Int) {
-        let numBins = s.count
         let numNotes = Self.noteCount
         let eps: Float = 1e-9
+        let floor: Float = 1e-7
 
         // Precompute E^T * s  (length noteCount)
         var Ets = [Float](repeating: 0, count: numNotes)
         for n in 0..<numNotes {
             var acc: Float = 0
-            for k in 0..<numBins { acc += dictionary[k][n] * s[k] }
+            for (k, w) in columns[n] { acc += w * s[k] }
             Ets[n] = acc
         }
 
         for _ in 0..<iterations {
-            // Ex  (length numBins)
-            var Ex = [Float](repeating: 0, count: numBins)
-            for k in 0..<numBins {
-                var acc: Float = 0
-                for n in 0..<numNotes { acc += dictionary[k][n] * activations[n] }
-                Ex[k] = acc
-            }
-            // E^T (E x)
+            // E^T (E x) = (EᵀE) x, from the old activations as a whole —
+            // the dense version computed Ex once per iteration too.
+            let previous = activations
             for n in 0..<numNotes {
                 var acc: Float = 0
-                for k in 0..<numBins { acc += dictionary[k][n] * Ex[k] }
-                activations[n] = activations[n] * Ets[n] / (acc + eps)
+                let row = n * numNotes
+                for m in 0..<numNotes { acc += gram[row + m] * previous[m] }
+                // Floored for the same reason: a note at exactly zero
+                // stays there, so one quiet frame would silence it for good.
+                activations[n] = max(activations[n] * Ets[n] / (acc + eps), floor)
             }
         }
     }

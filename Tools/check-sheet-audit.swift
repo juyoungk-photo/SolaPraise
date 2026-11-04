@@ -16,7 +16,8 @@
 //          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
 //          Sources/Feed/SongSearchSuggestions.swift Sources/Feed/PlanSongTitle.swift \
 //          Sources/Team/SongTitleTidy.swift Sources/Team/AvailabilityGrid.swift \
-//          Sources/Team/ContiManifest.swift Sources/Team/SheetAudit.swift Tools/check-sheet-audit.swift
+//          Sources/Team/ContiManifest.swift Sources/Team/ActingAccount.swift \
+//          Sources/Team/SheetAudit.swift Tools/check-sheet-audit.swift
 //      /tmp/auditcheck
 //
 
@@ -95,6 +96,15 @@ struct CheckSheetAudit {
         a.accounts.churchEmail = "someone-else@church.example"
         check("a connected account that is not on the roster is a problem",
               ids(a).contains("account.actingNotListed"), "got \(ids(a))")
+
+        // Connecting Drive as an address not on the roster does not take
+        // the answers over from the main sign-in that is on it.
+        a = healthy
+        a.accounts.mainEmail = "pianist@example.com"
+        a.accounts.churchEmail = "uploads@church.example"
+        check("the main sign-in on the roster still answers when Drive is another address",
+              SheetAudit.run(a).contains { $0.id == "account.actingListed" }
+                && !ids(a).contains("account.actingNotListed"), "got \(ids(a))")
 
         a = healthy
         a.accounts.mainEmail = nil

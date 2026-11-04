@@ -145,6 +145,18 @@ struct CheckScoreLyrics {
                 }
             }
             check("line \(index + 1): each syllable's box is where it was drawn", off.isEmpty, off.joined(separator: "; "))
+            // The card drawn over a syllable: on its ink, closer than the
+            // reading's box — a correction a few points off its print reads
+            // as a different line of type.
+            var inkOff: [String] = []
+            for (k, (syllable, word)) in zip(line, lines[index].words).enumerated() where syllable.text == word.text {
+                let ink = lines[index].ink(k)
+                let x = ink.midX * CGFloat(width), y = ink.midY * CGFloat(height), tall = ink.height * CGFloat(height)
+                if abs(x - syllable.center.x) > 5 || abs(y - syllable.center.y) > 5 || tall < 18 || tall > 30 {
+                    inkOff.append("\(word.text) at \(Int(x)),\(Int(y)) (\(Int(tall)) tall) for \(Int(syllable.center.x)),\(Int(syllable.center.y))")
+                }
+            }
+            check("line \(index + 1): each card sits on its syllable's ink", inkOff.isEmpty, inkOff.joined(separator: "; "))
             // A line's band holds its words.
             check("line \(index + 1): its band holds it",
                   lines[index].words.allSatisfy { $0.box.midY > lines[index].band.minY && $0.box.midY < lines[index].band.maxY })

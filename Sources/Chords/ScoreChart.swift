@@ -41,8 +41,10 @@ enum ScoreChart {
     /// 3: lyrics read stacked in one pass, syllables boxed by their ink,
     /// chords placed by where their note is, cells keep their place.
     /// 4: the lyrics as the 가사 reader read them, the hand's corrections
-    /// laid over them, when the stand has them.
-    static let version = 4
+    /// laid over them, when the stand has them. 5: a held syllable's box
+    /// on the syllable, not its dash. 6: the marks of the song's parts —
+    /// 「Verse」, 「Chorus」, 「후렴」 — over the bars they start.
+    static let version = 7
 
     struct ChordMark {
         let id: UUID
@@ -81,6 +83,9 @@ enum ScoreChart {
         var repeatEnd = false
         /// The bar note by note, for laying lyrics out as lines.
         var cells: [Cell] = []
+        /// The part of the song this bar starts, as printed over it:
+        /// 「Verse 1」, 「Chorus」, 「후렴」, 「A」 (`sectionMark`).
+        var mark: String? = nil
 
         var hasChord: Bool { segments.contains { $0.chord != nil } }
     }
@@ -103,6 +108,7 @@ enum ScoreChart {
         // A syllable's width on this page, for placing chords over them.
         let widths = words.filter { isKorean($0.text) }.map(\.box.width).sorted()
         let typical: CGFloat? = widths.isEmpty ? nil : widths[widths.count / 2]
+        let marks = sectionMarks(in: image, staves: staves.map(\.staff))
 
         return staves.enumerated().map { index, staff in
             let gap = staff.staff.height / 4
@@ -172,6 +178,15 @@ enum ScoreChart {
             if bars.isEmpty {
                 bars = [Bar(segments: segments(chords: mine, words: lines),
                             cells: cells(chords: mine, words: lines, typical: typical))]
+            }
+            // A part's mark on the bar it stands over: the last bar that
+            // starts at or before its middle — the first, for one in the
+            // margin. Its middle, not its start: 「Interlude」 is printed
+            // over the barline it begins at, more after it than before.
+            let starts = Array(edges.dropLast().suffix(bars.count))
+            for mark in marks where mark.staff == index {
+                let bar = starts.lastIndex { $0 <= mark.x } ?? 0
+                if bars[bar].mark == nil { bars[bar].mark = mark.label }
             }
             return System(bars: bars, verses: lines.count)
         }
@@ -773,19 +788,33 @@ enum ScoreChart {
             for y in y0...y1 where gray[y * width + x] < 150 { dark += 1; if dark > 1 { return true } }
             return false
         }
-        guard var first = (x0...x1).first(where: inkedColumn), let last = (x0...x1).reversed().first(where: inkedColumn),
+        guard var first = (x0...x1).first(where: inkedColumn), var last = (x0...x1).reversed().first(where: inkedColumn),
               last > first else { return word }
         if isKorean(word.text), last - first > (y1 - y0) * 13 / 10 {
-            // One syllable, inked wider than a syllable is: the glyph is at
-            // the right of Vision's box, and what stands apart to its left —
-            // the dash before it, 「- 사」 — is not it. Its own strokes are
-            // never a third of its height apart.
+            // One syllable, inked wider than a syllable is: what stands
+            // apart from it is a dash — before it, 「- 사」, or after it, a
+            // held 「니 -」 — and it is the tallest of the pieces: a dash is
+            // a few rows of ink. Its own strokes are never a third of its
+            // height apart. (The rightmost piece was taken, and a held
+            // syllable's box went to its dash.)
             let apart = max(2, (y1 - y0) / 3)
-            var x = last, blank = 0
-            first = last
-            while x > x0 {
-                x -= 1
-                if inkedColumn(x) { first = x; blank = 0 } else { blank += 1; if blank > apart { break } }
+            var pieces: [ClosedRange<Int>] = []
+            var start: Int?, end = first, blank = 0
+            for x in first...last {
+                if inkedColumn(x) {
+                    if start == nil { start = x }
+                    end = x; blank = 0
+                } else if let s = start {
+                    blank += 1
+                    if blank > apart { pieces.append(s...end); start = nil }
+                }
+            }
+            if let s = start { pieces.append(s...end) }
+            func tall(_ piece: ClosedRange<Int>) -> Int {
+                (y0...y1).filter { y in piece.contains { gray[y * width + $0] < 150 } }.count
+            }
+            if let piece = pieces.max(by: { (tall($0), $0.upperBound) < (tall($1), $1.upperBound) }) {
+                first = piece.lowerBound; last = piece.upperBound
             }
         }
         var out = word
@@ -911,11 +940,168 @@ enum ScoreChart {
         guard !text.unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }) else { return false }
         let tokens = text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !tokens.isEmpty else { return false }
-        let chordLike = tokens.filter { token in
-            guard token.count <= 8, let root = token.first, ("A"..."G").contains(root) else { return false }
-            return token.dropFirst().allSatisfy { $0.isNumber || "ABCDEFGabdgijmnosuSMU#♯b♭It$?/+-°ø()".contains($0) }
-        }.count
-        return chordLike * 2 >= tokens.count
+        return tokens.filter(isChordToken).count * 2 >= tokens.count
+    }
+
+    /// One token spelt as a chord, or as Vision misspells one.
+    static func isChordToken(_ token: String) -> Bool {
+        guard token.count <= 8, let root = token.first, ("A"..."G").contains(root) else { return false }
+        return token.dropFirst().allSatisfy { $0.isNumber || "ABCDEFGabdgijmnosuSMU#♯b♭It$?/+-°ø()".contains($0) }
+    }
+
+    /// A part's mark as the 코드표 names the part — 「Verse 2」, 「Chorus」,
+    /// 「Pre-Chorus」, 「후렴」, 「1절」, 「간주」 — or nil. The whole text must
+    /// be the mark, so a lyric that holds 「절」 or 「bridge」 is not one; a
+    /// road-map mark (D.S., Coda, Fine) says where to go, not what part
+    /// this is, and is none. A letter alone — a boxed 「A」 — is a mark
+    /// only `inMargin`, left of where any chord could stand: over the
+    /// staff it is the chord A.
+    static func sectionMark(_ text: String, inMargin: Bool = false) -> String? {
+        let cleaned = text.trimmingCharacters(in: CharacterSet(charactersIn: " []()【】<>:.,|"))
+        let words = #"(?i)^(verse|chorus|pre\s*-?\s*chorus|bridge|intro|interlude|instrumental|outro|ending|tag|refrain)\s*(\d?)$"#
+        if let match = cleaned.range(of: words, options: .regularExpression), match == cleaned.startIndex..<cleaned.endIndex {
+            let number = cleaned.filter(\.isNumber)
+            let word = cleaned.filter { !$0.isNumber }.trimmingCharacters(in: .whitespaces).lowercased()
+            let name = word.hasPrefix("pre") ? "Pre-Chorus" : word.prefix(1).uppercased() + word.dropFirst()
+            return number.isEmpty ? name : "\(name) \(number)"
+        }
+        let korean = #"^(\d\s*절|후렴|간주|전주|후주|브릿지|브리지|엔딩|태그|프리\s*코러스)\s*\d?$"#
+        if cleaned.range(of: korean, options: .regularExpression) != nil {
+            return cleaned.replacingOccurrences(of: " ", with: "")
+        }
+        if inMargin, cleaned.range(of: #"^[A-D]\s*\d?$"#, options: .regularExpression) != nil {
+            return cleaned
+        }
+        if let fixed = misread(cleaned) { return sectionMark(fixed) }
+        return nil
+    }
+
+    /// A mark's word as Vision gets it wrong by a letter — 「Choru」, the
+    /// box's edge taking its 「s」; 「Crorus」 and 「Pre-Chonus」 printed
+    /// small; 「lntro」 — put right. A letter wrong only in the long words
+    /// no lyric is a letter from, with their own first letter: 「verse」 is
+    /// a letter from 「versa」 and 「verge」, 「bridge」 from 「bride」,
+    /// 「ending」 from 「sending」, and those are read only as printed.
+    private static func misread(_ text: String) -> String? {
+        guard let match = text.range(of: #"^([A-Za-z]+)(\s*-?\s*[A-Za-z]+)?\s*(\d?)$"#, options: .regularExpression),
+              match == text.startIndex..<text.endIndex
+        else { return nil }
+        let number = text.filter(\.isNumber)
+        var letters = text.filter(\.isLetter).lowercased()
+        // 「l」 for 「I」, the commonest of Vision's misreadings.
+        if letters.hasPrefix("l") { letters = "i" + letters.dropFirst() }
+        var pre = false
+        if letters.hasPrefix("pre"), letters.count > 6 { pre = true; letters.removeFirst(3) }
+        let exact = pre ? ["chorus"] : ["verse", "chorus", "bridge", "intro", "interlude", "instrumental", "outro", "refrain"]
+        let near = ["chorus", "interlude", "instrumental", "refrain"]
+        guard let word = exact.first(where: { $0 == letters })
+                ?? near.first(where: { $0.first == letters.first && oneApart($0, letters) })
+        else { return nil }
+        return (pre ? "pre-" : "") + word + (number.isEmpty ? "" : " \(number)")
+    }
+
+    /// One letter changed, missing or added.
+    private static func oneApart(_ a: String, _ b: String) -> Bool {
+        let a = Array(a), b = Array(b)
+        guard abs(a.count - b.count) <= 1 else { return false }
+        var i = 0, j = 0, edits = 0
+        while i < a.count, j < b.count {
+            if a[i] == b[j] { i += 1; j += 1; continue }
+            edits += 1
+            if edits > 1 { return false }
+            if a.count > b.count { i += 1 } else if b.count > a.count { j += 1 } else { i += 1; j += 1 }
+        }
+        return edits + (a.count - i) + (b.count - j) <= 1
+    }
+
+    /// The marks of the song's parts on a page, each with the staff it
+    /// heads and where across the page it stands (its middle). Read staff
+    /// by staff, in the band over each — below the staff before it, where
+    /// a printer puts them: read off the whole page, Vision on iOS left out
+    /// the boxed 「Verse」 and 「Chorus」 of 거룩하신 전능의 주 that the Mac's
+    /// read, and a band read alone is text twice the size to it.
+    ///
+    /// The band is read at a size where a staff's gap is 16 px: a chart
+    /// scanned small (하나님의 나라, a 7 px gap) read 「Crorus」 and
+    /// 「Pre-Chonus」 as it came and both whole at twice the size. Across
+    /// the whole width, for a mark over a bar in the middle — 「Interlude」
+    /// and 「Verse 3」 on the right of 주님 뜻대로 — but not out beside the
+    /// staves, where a leader's note of the 진행 can stand (「Tag x2」).
+    ///
+    /// A mark is the whole line Vision reads, or the start of one it ran on
+    /// into the chords after it, or one further along a line of nothing
+    /// but chords and marks (「Intro G D/G C/G G Verse」) — never inside a
+    /// line of lyrics.
+    static func sectionMarks(in image: CGImage, staves: [CGRect]) -> [(staff: Int, x: CGFloat, label: String)] {
+        let width = CGFloat(image.width), height = CGFloat(image.height)
+        var out: [(staff: Int, x: CGFloat, label: String)] = []
+        for (index, staff) in staves.enumerated() {
+            let gap = staff.height / 4
+            let top = max(index > 0 ? staves[index - 1].maxY + gap : 0, staff.minY - gap * 14)
+            let band = CGRect(x: 0, y: top, width: 1, height: staff.minY - top)
+            guard band.height > gap,
+                  let piece = image.cropping(to: CGRect(x: 0, y: band.minY * height,
+                                                         width: band.width * width, height: band.height * height).integral)
+            else { continue }
+            let scale = min(3, max(1, 16 / (gap * height)))
+            for observation in recognisedLines(in: scale > 1.2 ? enlarged(piece, by: scale) : piece) {
+                guard let candidate = observation.topCandidates(1).first else { continue }
+                func place(_ local: CGRect) -> CGRect {
+                    CGRect(x: local.minX * band.width, y: band.minY + local.minY * band.height,
+                           width: local.width * band.width, height: local.height * band.height)
+                }
+                let box = place(flipped(observation.boundingBox))
+                // Not out beside the staves: a note there is the leader's.
+                guard box.maxX > staff.minX - gap * height / width * 6 else { continue }
+                // Left of the staff, or over its clef: where no chord stands.
+                let inMargin = box.maxX < staff.minX + 0.05
+                let text = candidate.string
+                let tokens = text.split(whereSeparator: \.isWhitespace)
+                // The longest run of one or two words from `start` that is a mark.
+                func mark(at start: Int) -> (label: String, count: Int)? {
+                    for count in [2, 1] where start + count <= tokens.count {
+                        let words = tokens[start..<start + count].joined(separator: " ")
+                        if let label = sectionMark(words, inMargin: inMargin && tokens.count == count) { return (label, count) }
+                    }
+                    return nil
+                }
+                if let first = mark(at: 0) { out.append((index, box.midX, first.label)) }
+                // Further along: only in a line of chords and marks.
+                var found: [(start: Int, count: Int, label: String)] = []
+                var at = 0
+                var chordsOnly = true
+                while at < tokens.count {
+                    if let next = mark(at: at) {
+                        found.append((at, next.count, next.label))
+                        at += next.count
+                    } else {
+                        let token = String(tokens[at])
+                        if !(isChordToken(token) || token.allSatisfy({ $0.isNumber || ".|".contains($0) })) { chordsOnly = false }
+                        at += 1
+                    }
+                }
+                guard chordsOnly else { continue }
+                for later in found where later.start > 0 {
+                    let from = tokens[later.start].startIndex
+                    let to = tokens[later.start + later.count - 1].endIndex
+                    guard let part = try? candidate.boundingBox(for: from..<to) else { continue }
+                    out.append((index, place(flipped(part.boundingBox)).midX, later.label))
+                }
+            }
+        }
+        return out
+    }
+
+    /// A picture drawn larger, for Vision to read small print.
+    private static func enlarged(_ image: CGImage, by scale: CGFloat) -> CGImage {
+        let size = CGSize(width: (CGFloat(image.width) * scale).rounded(), height: (CGFloat(image.height) * scale).rounded())
+        guard let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return image }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(origin: .zero, size: size))
+        return context.makeImage() ?? image
     }
 
     /// A mark of the song's shape or its road map, not a line of lyrics:

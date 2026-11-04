@@ -344,7 +344,7 @@ final class YouTubeAPIClient {
                 query: [
                     // `status` carries `embeddable`. Extra parts do not cost
                     // extra quota — videos.list is 1 unit regardless.
-                    .init(name: "part", value: "snippet,contentDetails,status,statistics"),
+                    .init(name: "part", value: "snippet,contentDetails,status,statistics,liveStreamingDetails"),
                     .init(name: "id", value: chunk.joined(separator: ",")),
                     .init(name: "maxResults", value: "50")
                 ],

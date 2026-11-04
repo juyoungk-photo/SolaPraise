@@ -245,6 +245,72 @@ struct CheckScoreOCR {
               remaining.isEmpty, "extra \(remaining.map { "\($0.original)@\(Int($0.box.minX * CGFloat(width)))" })")
     }
 
+    /// PARTS MARKED WHERE THEY START, as 주님 뜻대로 prints them: 「Intro」
+    /// at the head of a line of chords and 「Verse」 further along it, a
+    /// boxed 「Interlude」 over a bar on the right of the page, and an
+    /// English lyric line that begins 「Bride」 — a letter from 「Bridge」 —
+    /// in the band over the next staff, which is no mark.
+    static func markPage() {
+        let width = 1224, height = 1584
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        let serif = NSFont(name: "Times New Roman", size: 24) ?? NSFont.systemFont(ofSize: 24)
+        let bold = NSFont(name: "Times New Roman Bold", size: 28) ?? NSFont.boldSystemFont(ofSize: 28)
+        let text: [NSAttributedString.Key: Any] = [.font: serif, .foregroundColor: NSColor.black]
+        let boxed: [NSAttributedString.Key: Any] = [.font: bold, .foregroundColor: NSColor.black]
+        func staff(at top: CGFloat) {
+            context.setStrokeColor(CGColor(gray: 0, alpha: 1))
+            context.setLineWidth(1.4)
+            for line in 0..<5 {
+                let y = top + CGFloat(line) * 10
+                context.move(to: CGPoint(x: 150, y: y)); context.addLine(to: CGPoint(x: 1120, y: y))
+            }
+            for x in [CGFloat(150), 400, 650, 900, 1120] {
+                context.move(to: CGPoint(x: x, y: top)); context.addLine(to: CGPoint(x: x, y: top + 40))
+            }
+            context.strokePath()
+        }
+        func mark(_ label: String, at point: CGPoint) {
+            let size = (label as NSString).size(withAttributes: boxed)
+            (label as NSString).draw(at: point, withAttributes: boxed)
+            context.setLineWidth(1.5)
+            context.stroke(CGRect(x: point.x - 4, y: point.y - 2, width: size.width + 8, height: size.height + 4))
+        }
+        mark("Intro", at: CGPoint(x: 155, y: 212))
+        for (chord, x) in [("G", 255.0), ("D/G", 300.0), ("C/G", 350.0)] {
+            (chord as NSString).draw(at: CGPoint(x: x, y: 216), withAttributes: text)
+        }
+        mark("Verse", at: CGPoint(x: 420, y: 212))
+        ("G" as NSString).draw(at: CGPoint(x: 560, y: 216), withAttributes: text)
+        staff(at: 270)
+        ("Bride of the King of glory" as NSString).draw(at: CGPoint(x: 170, y: 340), withAttributes: text)
+        mark("Interlude", at: CGPoint(x: 860, y: 452))
+        ("C" as NSString).draw(at: CGPoint(x: 180, y: 456), withAttributes: text)
+        staff(at: 510)
+        guard let image = context.makeImage() else { check("mark page renders", false); return }
+
+        let staves = ScoreRecognition.staves(in: image).map(\.staff)
+        check("mark page: two staves found", staves.count == 2, "found \(staves.count)")
+        guard staves.count == 2 else { return }
+        let marks = ScoreChart.sectionMarks(in: image, staves: staves)
+        let read = marks.map { "\($0.staff):\($0.label)@\(Int($0.x * CGFloat(width)))" }
+        print("mark page:", read)
+        func at(_ label: String, staff: Int, from: CGFloat, to: CGFloat) -> Bool {
+            marks.contains { $0.label == label && $0.staff == staff && (from...to).contains($0.x * CGFloat(width)) }
+        }
+        check("mark page: Intro at the head of the line", at("Intro", staff: 0, from: 150, to: 260), "\(read)")
+        check("mark page: Verse further along a line of chords", at("Verse", staff: 0, from: 400, to: 520), "\(read)")
+        check("mark page: Interlude over a bar on the right", at("Interlude", staff: 1, from: 900, to: 1000), "\(read)")
+        check("mark page: a lyric that begins Bride is no mark, nor anything else", marks.count == 3, "\(read)")
+    }
+
     /// A HYMNAL PAGE: sans-serif chords crowded down onto the staff, four
     /// sharps, a 6/8 time signature, measure numbers, verse lines, and
     /// chords written with a real ♯ — 「G♯」 「C♯m」 「F♯」. Note stems rise
@@ -423,6 +489,7 @@ struct CheckScoreOCR {
         // The key: these chords are mostly G-family on rows 1, 2 and 4.
         staffPage()
         hymnPage()
+        markPage()
 
         check("a ♯ read as t, ‡ or ＃ is a sharp",
               ScoreRecognition.repairedChordWord("Gt") == "G#" && ScoreRecognition.repairedChordWord("C‡m") == "C#m"

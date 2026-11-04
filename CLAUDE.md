@@ -83,10 +83,13 @@ found by the user rather than by me:
 ## When the work is done: onto the connected device
 
 At the end of every piece of work, if one of the user's own devices is
-connected by cable, build and install the new build on it — without
-being asked — so what the user tries is what was just made. Only a
-device whose state is `connected` (`xcrun devicectl list devices`);
-never one merely `available (paired)` — that may be someone else's.
+connected — by cable or over the local network, both count — build and
+install the new build on it without being asked, so what the user tries
+is what was just made. Only a device whose state is `connected`
+(`xcrun devicectl list devices`); never one merely `available (paired)`.
+Over the network a paired device of someone else's on the same Wi-Fi
+can show `connected` too: go by its name, and install only on the
+user's own.
 
     xcodebuild -project SolaPraise.xcodeproj -scheme SolaPraise -configuration Release \
       -destination 'generic/platform=iOS' -derivedDataPath /tmp/claude-501/sp/ddrel \

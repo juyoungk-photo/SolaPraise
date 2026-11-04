@@ -306,6 +306,10 @@ final class DarkPageRenderer: @unchecked Sendable {
     /// Made only when the shade or a word colour is asked for, and kept.
     /// Nil on a page with no staff, or where no line at all was read —
     /// there the staff shade stands.
+    /// The words' layer, if made already: drawn with the page from its
+    /// first frame — one made ahead for the next song comes in with it.
+    func cachedDetail(_ page: UIImage) -> Detail? { detailCache.object(forKey: page)?.detail }
+
     func detail(for page: UIImage) async -> Detail? {
         if let done = detailCache.object(forKey: page) { return done.detail }
         // Behind the dark pages themselves: the shade can come a moment
@@ -426,6 +430,7 @@ struct DarkPageImage: View {
                         // shaded as dark as the knob says, over whatever
                         // colour they took. The staves alone until the words
                         // are read.
+                        let detail = self.detail ?? DarkPageRenderer.shared.cachedDetail(image)
                         let shade = detail?.shade ?? made.shade
                         if let tint = DarkTint(rawValue: staffTint), tint != .white, let shade {
                             tint.color.mask { Image(uiImage: shade).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
@@ -453,16 +458,36 @@ struct DarkPageImage: View {
             guard dark else { return }
             // The page first, its shade a moment after — unless both are
             // already made.
-            if DarkPageRenderer.shared.cached(image, watermark: watermark) == nil,
-               let quick = await DarkPageRenderer.shared.base(image, watermark: watermark) {
-                made = quick
+            #if DEBUG
+            HitchLog.mark("dark \(Int(image.size.width))x\(Int(image.size.height)) cached=\(DarkPageRenderer.shared.cached(image, watermark: watermark) != nil)")
+            #endif
+            // The quick page only if the whole one is not there in a moment:
+            // two large pages swapped in a tenth of a second apart cost two
+            // dropped frames, and a page made ahead (the next song's) shows
+            // whole at once.
+            let full = Task { await DarkPageRenderer.shared.render(image, watermark: watermark) }
+            if DarkPageRenderer.shared.cached(image, watermark: watermark) == nil {
+                let quick = Task { await DarkPageRenderer.shared.base(image, watermark: watermark) }
+                try? await Task.sleep(for: .milliseconds(120))
+                if DarkPageRenderer.shared.cached(image, watermark: watermark) == nil, let page = await quick.value {
+                    made = page
+                    #if DEBUG
+                    HitchLog.mark("dark base shown")
+                    #endif
+                }
             }
-            made = await DarkPageRenderer.shared.render(image, watermark: watermark)
+            made = await full.value
+            #if DEBUG
+            HitchLog.mark("dark rendered")
+            #endif
         }
         // The words, read only when the shade or a word colour asks for them.
         .task(id: dark && (shading || lyricTint != DarkTint.white.rawValue) ? ObjectIdentifier(image) : nil) {
             guard dark, shading || lyricTint != DarkTint.white.rawValue else { return }
             detail = await DarkPageRenderer.shared.detail(for: image)
+            #if DEBUG
+            HitchLog.mark("dark detail")
+            #endif
         }
     }
 }

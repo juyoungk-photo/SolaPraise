@@ -106,6 +106,56 @@ struct CheckChordPro {
                                      words: [[word("가", 0.10), word("나", 0.125), word("다", 0.3)]], typical: 0.02)
         expect(alone.map { $0.chord == chordId ? "*" : $0.syllables[0] }, ["가", "나", "*", "다"], "a chord over a held note")
 
+        // Parts as the chart marks them (ScoreChart.sectionMark): a new
+        // part at each mark, named by it; a marked part of two verses
+        // written out per verse; bars before the first mark unnamed.
+        var markedIntro = bar(cell(g, ""))
+        markedIntro.mark = nil
+        var verseStart = bar(cell(a, "가", "나"), cell(nil, "다", "라"))
+        verseStart.mark = "Verse"
+        var chorusStart = bar(cell(b, "마"), cell(nil, "바"))
+        chorusStart.mark = "Chorus"
+        var bridgeStart = bar(cell(a, "사"))
+        bridgeStart.mark = "Bridge"
+        let markedSong = ChordProSheet.song(systems: [
+            ScoreChart.System(bars: [markedIntro, verseStart], verses: 2),
+            ScoreChart.System(bars: [chorusStart, bar(cell(a, "아"))], verses: 1),
+            ScoreChart.System(bars: [bridgeStart], verses: 1),
+        ], chord: { names2[$0] })
+        expect(markedSong.sections.map { $0.label ?? "—" }, ["Verse 1", "Verse 2", "Chorus", "Bridge"],
+               "parts at their marks, a verse of two written out twice")
+        expect(markedSong.sections.map(\.kind), [.verse, .verse, .chorus, .plain], "a bridge is a part of its own")
+        expect(markedSong.sections.map { $0.lines.map(ChordProSheet.text).joined(separator: " / ") },
+               ["[A]가다", "[A]나라", "[E]마바[A]아", "[A]사"], "each part its own bars")
+        expect(ChordProSheet.text(markedSong).contains("{comment: Bridge}"), true, "a bridge named in the .chordpro file")
+
+        // What reads as a mark, and what does not.
+        expect(ScoreChart.sectionMark("Verse"), "Verse", "Verse")
+        expect(ScoreChart.sectionMark("VERSE 2"), "Verse 2", "VERSE 2, as printed in capitals")
+        expect(ScoreChart.sectionMark("[Chorus]"), "Chorus", "a boxed Chorus, its box read as brackets")
+        expect(ScoreChart.sectionMark("Pre Chorus"), "Pre-Chorus", "Pre Chorus")
+        expect(ScoreChart.sectionMark("후렴"), "후렴", "후렴")
+        expect(ScoreChart.sectionMark("2 절"), "2절", "2 절")
+        expect(ScoreChart.sectionMark("절망속에도"), nil, "a lyric that starts with 절 is no mark")
+        expect(ScoreChart.sectionMark("universe"), nil, "universe is no verse")
+        expect(ScoreChart.sectionMark("D.S. al Coda"), nil, "a road-map mark names no part")
+        expect(ScoreChart.sectionMark("A"), nil, "A over the staff is the chord A")
+        expect(ScoreChart.sectionMark("A", inMargin: true), "A", "A in the margin is a part")
+        expect(ScoreChart.sectionMark("B2", inMargin: true), "B2", "B2 in the margin")
+        expect(ScoreChart.sectionMark("E", inMargin: true), nil, "past D, a letter is a chord even in the margin")
+        // As Vision reads them small or boxed (주님 뜻대로, 하나님의 나라,
+        // 우리는 주의 백성이오니).
+        expect(ScoreChart.sectionMark("Pre- Chorus"), "Pre-Chorus", "Pre- Chorus, read in two")
+        expect(ScoreChart.sectionMark("Choru"), "Chorus", "Choru, the box taking its s")
+        expect(ScoreChart.sectionMark("Crorus"), "Chorus", "Crorus")
+        expect(ScoreChart.sectionMark("(Pre-Chonus]"), "Pre-Chorus", "Pre-Chonus")
+        expect(ScoreChart.sectionMark("lntro"), "Intro", "lntro, an l for the I")
+        expect(ScoreChart.sectionMark("Verse 3"), "Verse 3", "Verse 3")
+        expect(ScoreChart.sectionMark("Versa"), nil, "versa is a word, not a misread verse")
+        expect(ScoreChart.sectionMark("Bride"), nil, "bride is a word, not a misread bridge")
+        expect(ScoreChart.sectionMark("Sending"), nil, "sending is no ending")
+        expect(ScoreChart.sectionMark("Chorale"), nil, "two letters from chorus is not chorus")
+
         if failures == 0 {
             print("all chordpro checks passed")
         } else {

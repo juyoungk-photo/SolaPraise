@@ -120,6 +120,10 @@ enum ScoreTransposer {
                     image.draw(in: CGRect(origin: .zero, size: size))
                 }
             }
+            // Decoded here, off the main thread: a JPEG is otherwise
+            // decoded where it is first drawn, and a 2000 × 3000 page held
+            // the stand's first frame for a fifth of a second.
+            image = image.preparingForDisplay() ?? image
             let width: CGFloat = 595
             let size = CGSize(width: width,
                               height: width * image.size.height / max(image.size.width, 1))
@@ -223,9 +227,15 @@ enum ScoreTransposer {
         }
     }
 
-    /// A notice as drawn: its first line bold, the rest as a paragraph.
+    /// A notice as drawn: its first line bold, the rest as a paragraph —
+    /// a 진행 line (「진행: V1 C B C」, last as the stand gets it) moved up
+    /// under the first and bold too, as the stand shows it before the call.
     private static func noticeText(_ notice: String, fontSize: CGFloat) -> NSAttributedString {
-        let lines = notice.components(separatedBy: "\n")
+        var lines = notice.components(separatedBy: "\n")
+        if lines.count > 1, let last = lines.last, last.hasPrefix("진행:") {
+            lines.removeLast()
+            lines[0] += "\n" + last
+        }
         let out = NSMutableAttributedString(string: (lines.first ?? "") + (lines.count > 1 ? "\n" : ""),
                                             attributes: [.font: UIFont.systemFont(ofSize: fontSize * 1.05, weight: .bold),
                                                          .foregroundColor: UIColor.black])

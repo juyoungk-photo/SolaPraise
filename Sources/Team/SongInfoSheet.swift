@@ -3,8 +3,9 @@
 //  SolaPraise
 //
 //  곡 정보: one song of a 순서 — its chart and recording a tap away, and
-//  what the team says about it: the title, the key it is played in, and
-//  whether it is the 헌금송 (with who prays) or the 헌신찬양.
+//  what the team says about it: the title, the key it is played in,
+//  whether it is the 헌금송 (with who prays) or the 헌신찬양, and its 진행
+//  — the order its parts are played this week (SongForm).
 //
 //  Opened from the song's title in the 순서 and from its line in 순서 추가
 //  및 조정 — the same screen from both, so a title that came in as the
@@ -25,7 +26,9 @@ struct SongInfoSheet: View {
     var onSignIn: (() -> Void)?
     var onOpenChart: (() -> Void)?
     var onPlay: (() -> Void)?
-    let onSave: (_ title: String, _ key: String, _ role: SongRole) async -> String?
+    /// 「녹음에서 진행 제안」: a recording followed through the song's chart.
+    var onSuggestForm: ((URL, @escaping @Sendable (Double, String) -> Void) async -> RecordingForm.Outcome)?
+    let onSave: (_ title: String, _ key: String, _ role: SongRole, _ form: SongForm?) async -> String?
     let onCancel: () -> Void
 
     enum Choice: String, CaseIterable, Identifiable {
@@ -37,6 +40,8 @@ struct SongInfoSheet: View {
     @State private var key = ""
     @State private var choice: Choice = .plain
     @State private var prayer = ""
+    /// The 진행 as typed or tapped together; read through SongForm.parse.
+    @State private var formText = ""
     @State private var working = false
     @State private var failure: String?
 
@@ -50,12 +55,14 @@ struct SongInfoSheet: View {
         }
     }
 
-    private var original: (title: String, key: String, role: SongRole) {
-        (item.title, item.key ?? "", SongRole.of(notes: item.notes, orderLabel: item.orderLabel))
+    private var original: (title: String, key: String, role: SongRole, form: SongForm?) {
+        (item.title, item.key ?? "", SongRole.of(notes: item.notes, orderLabel: item.orderLabel), item.form)
     }
 
+    private var form: SongForm? { SongForm.parse(formText) }
+
     private var changed: Bool {
-        title != original.title || key != original.key || role != original.role
+        title != original.title || key != original.key || role != original.role || form != original.form
     }
 
     var body: some View {
@@ -125,6 +132,9 @@ struct SongInfoSheet: View {
                         .disabled(!canEdit)
                 }
 
+                // Nothing to show to someone who cannot edit and no 진행 yet.
+                if canEdit || form != nil { formSection }
+
                 if !canEdit {
                     Section {
                         if let onSignIn {
@@ -150,7 +160,7 @@ struct SongInfoSheet: View {
                             Button("저장") {
                                 working = true
                                 Task {
-                                    failure = await onSave(title, key, role)
+                                    failure = await onSave(title, key, role, form)
                                     working = false
                                 }
                             }
@@ -167,9 +177,63 @@ struct SongInfoSheet: View {
         .presentationDetents([.medium, .large])
     }
 
+    /// 진행: the parts as played, tapped together from the palette or
+    /// typed — 「1절 후렴 2절」 reads as well as 「V1 C V2」. A part in the
+    /// line is taken out with a tap.
+    private var formSection: some View {
+        Section {
+            if let parts = form?.parts {
+                ChipFlow(spacing: 6, lineSpacing: 6) {
+                    ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                        Button {
+                            var left = parts
+                            left.remove(at: index)
+                            formText = SongForm(parts: left).text
+                        } label: {
+                            Text(part)
+                                .font(.body.monospaced().weight(.semibold))
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.18)))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(SongForm.name(of: part)) 빼기")
+                    }
+                }
+                .disabled(!canEdit)
+            }
+            if canEdit {
+                ChipFlow(spacing: 6, lineSpacing: 6) {
+                    ForEach(SongForm.palette, id: \.self) { part in
+                        Button("+ \(part)") {
+                            formText = SongForm(parts: (form?.parts ?? []) + [part]).text
+                        }
+                        .font(.callout.monospaced())
+                        .buttonStyle(.bordered)
+                        .accessibilityLabel("\(SongForm.name(of: part)) 넣기")
+                    }
+                }
+                TextField("예: I V1 C V2 C B C C O", text: $formText)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                if let onSuggestForm {
+                    FormFromRecordingRow(suggest: onSuggestForm) { formText = $0.text }
+                }
+            }
+        } header: {
+            Text("진행")
+        } footer: {
+            if canEdit {
+                Text("팀 시트 메모에 「진행: V1 C V2 C B C」로 적히고, 악보 위와 콘티 PDF에 나옵니다. 넣은 칸을 누르면 빠집니다.\nI 전주 · V 절 · PC 프리코러스 · C 후렴 · B 브릿지 · IT 간주 · T 태그 · O 후주")
+            } else {
+                Text("I 전주 · V 절 · PC 프리코러스 · C 후렴 · B 브릿지 · IT 간주 · T 태그 · O 후주")
+            }
+        }
+    }
+
     private func fill() {
         title = original.title
         key = original.key
+        formText = original.form?.text ?? ""
         switch original.role {
         case .plain: choice = .plain
         case .offering(let name): choice = .offering; prayer = name ?? ""
