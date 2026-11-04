@@ -44,7 +44,7 @@ enum ScoreChart {
     /// laid over them, when the stand has them. 5: a held syllable's box
     /// on the syllable, not its dash. 6: the marks of the song's parts —
     /// 「Verse」, 「Chorus」, 「후렴」 — over the bars they start.
-    static let version = 7
+    static let version = 8
 
     struct ChordMark {
         let id: UUID
@@ -128,7 +128,7 @@ enum ScoreChart {
             // Words under it, grouped into verse lines top to bottom.
             let ceiling = index + 1 < staves.count ? staves[index + 1].staff.minY - gap : 1
             let under = words.filter { $0.box.midY > staff.staff.maxY && $0.box.midY < ceiling }
-            let lines = verseLines(under)
+            let lines = sungLines(verseLines(under))
 
             // Bars from the barlines; a staff with none is one bar.
             var edges: [CGFloat] = [measured.start]
@@ -1259,6 +1259,19 @@ enum ScoreChart {
             }
             return sorted
         }
+    }
+
+    /// The rows under a staff that are sung: a chart in two languages —
+    /// 주님 뜻대로, three English verses over two Korean — is sung in
+    /// Korean (user, 2026-11-04: "보통 한글이야"), so where Korean rows
+    /// stand under a staff the English ones beside them are left out, and
+    /// its verses are the Korean ones. English alone under a staff — a tag
+    /// sung in English on a Korean chart — stays.
+    static func sungLines(_ lines: [[Word]]) -> [[Word]] {
+        func korean(_ line: [Word]) -> Bool { line.filter { isKorean($0.text) }.count * 2 >= line.count }
+        let latin: ([Word]) -> Bool = { line in line.contains { $0.text.contains(where: \.isLetter) && !isKorean($0.text) } }
+        guard lines.contains(where: korean), lines.contains(where: { !korean($0) && latin($0) }) else { return lines }
+        return lines.filter { korean($0) || !latin($0) }
     }
 
     /// Syllables as one run of words: extender dashes gone, a verse number

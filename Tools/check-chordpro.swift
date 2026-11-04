@@ -143,6 +143,16 @@ struct CheckChordPro {
         expect(ScoreChart.sectionMark("A", inMargin: true), "A", "A in the margin is a part")
         expect(ScoreChart.sectionMark("B2", inMargin: true), "B2", "B2 in the margin")
         expect(ScoreChart.sectionMark("E", inMargin: true), nil, "past D, a letter is a chord even in the margin")
+        // A chart in two languages is sung in Korean: under a staff with
+        // both, the English rows are left out; English alone stays.
+        func row(_ words: [String]) -> [ScoreChart.Word] {
+            words.enumerated().map { ScoreChart.Word(text: $0.element, box: CGRect(x: 0.1 * Double($0.offset), y: 0.5, width: 0.02, height: 0.02)) }
+        }
+        let english = row(["I", "have", "de-", "ci-", "ded"]), korean = row(["주", "님", "뜻", "대", "로"])
+        expect(ScoreChart.sungLines([english, row(["Though", "none", "go"]), korean, row(["세", "상", "등"])]).count, 2,
+               "two English rows over two Korean: the Korean two are the verses")
+        expect(ScoreChart.sungLines([english]).count, 1, "English alone under a staff is sung")
+        expect(ScoreChart.sungLines([korean, row(["5", "주"])]).count, 2, "Korean rows are all kept")
         // As Vision reads them small or boxed (주님 뜻대로, 하나님의 나라,
         // 우리는 주의 백성이오니).
         expect(ScoreChart.sectionMark("Pre- Chorus"), "Pre-Chorus", "Pre- Chorus, read in two")
