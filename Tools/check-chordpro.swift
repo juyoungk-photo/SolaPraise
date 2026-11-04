@@ -167,6 +167,23 @@ struct CheckChordPro {
         expect(ScoreChart.sectionMark("Sending"), nil, "sending is no ending")
         expect(ScoreChart.sectionMark("Chorale"), nil, "two letters from chorus is not chorus")
 
+        // A drawn line given back its own width stays one row. These are
+        // 주심 Verse 2's 「세상 등지고 … 십자가」 as an iPhone drew them, gaps
+        // 9 × 1.35: summed, a hair over 255.3, and 십자가 fell onto 보네.
+        let gap: CGFloat = 9 * 1.35
+        let 십자가: [CGFloat] = [32, 48, 28.85, 29.85, 8.85, 47]
+        let drawn = 십자가.reduce(0, +) + gap * CGFloat(십자가.count - 1)
+        expect(ChordProSheet.rows(십자가, width: drawn, spacing: gap), [0, 0, 0, 0, 0, 0],
+               "a line at its own width is one row")
+        let 신실하신: [CGFloat] = [32, 47, 8.85, 63]
+        expect(ChordProSheet.rows(신실하신, width: 신실하신.reduce(0, +) + gap * 3, spacing: gap), [0, 0, 0, 0],
+               "Chorus 1's 신실하신 line at its own width is one row")
+        // Narrower than its words, it still breaks between them.
+        expect(ChordProSheet.rows(십자가, width: drawn - 20, spacing: gap), [0, 0, 0, 0, 0, 1],
+               "a line too wide breaks before its last word")
+        expect(ChordProSheet.rows([400, 30], width: 300, spacing: gap), [0, 1],
+               "a word wider than the line has a row to itself")
+
         if failures == 0 {
             print("all chordpro checks passed")
         } else {
