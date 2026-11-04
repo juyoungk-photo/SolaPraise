@@ -37,11 +37,15 @@
 //        Sources/Chords/SteadyChord.swift Sources/Chords/ChordFileAnalysis.swift \
 //        Sources/Chords/FormSuggestion.swift Sources/Team/SongForm.swift \
 //        Tools/bench-chord-audio.swift -o /tmp/bench-chord-audio
-//      /tmp/bench-chord-audio <audio-bench dir> <gt-chordpro dir> [-v] [--tune] [--apple]
+//      /tmp/bench-chord-audio <audio-bench dir> <gt-chordpro dir> [-v] [--tune] [--apple] [--form]
 //
 //  --apple scores what the app found in the iOS 27 simulator on Music
 //  Understanding's beats, bars and key (`<name>.ios.json`, written by
 //  AudioBenchRunner with -uiTestAudioBench <this folder>), beside ours.
+//
+//  --form prints the 진행 suggested each way and, where the form actually
+//  sung is known (`<name>.form.txt`, "I@0:00 V1@0:23 …", read from the
+//  recording's lyrics), how much of the song each names rightly.
 //
 
 import AVFoundation
@@ -307,6 +311,14 @@ struct BenchChordAudio {
             }
         }
 
+        if !formSums.isEmpty {
+            print("\n진행, 부른 것과 일치 (정답 있는 곡)")
+            for k in ["반복", "악보", "합침"] {
+                guard let v = formSums[k] else { continue }
+                print("  \(k)  \(pct(v.reduce(0, +) / Double(v.count)))  (\(v.count)곡: \(v.map(pct).joined(separator: " ")))")
+            }
+        }
+
         if !sums.isEmpty {
             print("\n평균 (\(sums["key"]!.count)곡)")
             for k in sums.keys.sorted() {
@@ -428,5 +440,50 @@ struct BenchChordAudio {
         print("  진행(합침)  \(both?.form.text ?? "—")")
         print("              \(line(both))")
         print("              \(line(guided))")
+
+        // Against the form actually sung, where one is known (<name>.form.txt,
+        // from the lyrics): the share of the song each suggestion names with
+        // the right kind of part — V, C, B, IT… — verse numbers aside.
+        guard let truth = readForm(file.deletingPathExtension().appendingPathExtension("form.txt"),
+                                   duration: ours.duration) else { return }
+        print("  정답       \(truth.map(\.name).joined(separator: " "))")
+        for (label, s) in [("반복", apple), ("악보", guided), ("합침", both)] {
+            guard let s else { continue }
+            let got = s.parts.map { ($0.name, $0.range) }
+            let share = agreement(got, truth, duration: ours.duration)
+            print("  일치(\(label))  \(pct(share))")
+            formSums[label, default: []].append(share)
+        }
+    }
+
+    nonisolated(unsafe) static var formSums: [String: [Double]] = [:]
+
+    /// "I@0:00 V1@0:23 C@0:47 …", each part running to the next.
+    static func readForm(_ url: URL, duration: Double) -> [(name: String, range: Range<Double>)]? {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let marks: [(String, Double)] = text.split(whereSeparator: \.isWhitespace).compactMap { token in
+            let bits = token.split(separator: "@")
+            guard bits.count == 2 else { return nil }
+            let clock = bits[1].split(separator: ":").compactMap { Double($0) }
+            guard clock.count == 2 else { return nil }
+            return (String(bits[0]), clock[0] * 60 + clock[1])
+        }
+        guard !marks.isEmpty else { return nil }
+        return marks.enumerated().map { i, mark in
+            (mark.0, mark.1..<(i + 1 < marks.count ? marks[i + 1].1 : duration))
+        }
+    }
+
+    /// Seconds named with the same kind of part, over the song's length.
+    static func agreement(_ got: [(String, ClosedRange<Double>)], _ truth: [(name: String, range: Range<Double>)],
+                          duration: Double) -> Double {
+        func kind(_ name: String) -> String { name.filter(\.isLetter) }
+        var same = 0.0
+        for g in got {
+            for t in truth where kind(g.0) == kind(t.name) {
+                same += max(0, min(g.1.upperBound, t.range.upperBound) - max(g.1.lowerBound, t.range.lowerBound))
+            }
+        }
+        return duration > 0 ? same / duration : 0
     }
 }
