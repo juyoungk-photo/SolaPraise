@@ -156,6 +156,7 @@ struct CheckChordPro {
         // As Vision reads them small or boxed (주님 뜻대로, 하나님의 나라,
         // 우리는 주의 백성이오니).
         expect(ScoreChart.sectionMark("Pre- Chorus"), "Pre-Chorus", "Pre- Chorus, read in two")
+        expect(ScoreChart.sectionMark("Pre - Chorus"), "Pre-Chorus", "Pre - Chorus, read in three")
         expect(ScoreChart.sectionMark("Choru"), "Chorus", "Choru, the box taking its s")
         expect(ScoreChart.sectionMark("Crorus"), "Chorus", "Crorus")
         expect(ScoreChart.sectionMark("(Pre-Chonus]"), "Pre-Chorus", "Pre-Chonus")

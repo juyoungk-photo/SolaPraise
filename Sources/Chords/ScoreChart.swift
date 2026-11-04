@@ -1057,9 +1057,10 @@ enum ScoreChart {
                 let inMargin = box.maxX < staff.minX + 0.05
                 let text = candidate.string
                 let tokens = text.split(whereSeparator: \.isWhitespace)
-                // The longest run of one or two words from `start` that is a mark.
+                // The longest run of up to three words from `start` that is a mark:
+                // 「Pre - Chorus」, its dash read apart.
                 func mark(at start: Int) -> (label: String, count: Int)? {
-                    for count in [2, 1] where start + count <= tokens.count {
+                    for count in [3, 2, 1] where start + count <= tokens.count {
                         let words = tokens[start..<start + count].joined(separator: " ")
                         if let label = sectionMark(words, inMargin: inMargin && tokens.count == count) { return (label, count) }
                     }
