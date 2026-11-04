@@ -248,7 +248,9 @@ struct ScoreChartView: View {
         }
 
         func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-            let placed = arrange(subviews, width: bounds.width)
+            // Rows as they were sized: the bounds are the width this line
+            // asked for, and breaking again at it must not find one more.
+            let placed = arrange(subviews, width: proposal.width ?? bounds.width)
             for (index, origin) in placed.origins.enumerated() {
                 subviews[index].place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y),
                                       proposal: .unspecified)
@@ -256,19 +258,20 @@ struct ScoreChartView: View {
         }
 
         private func arrange(_ subviews: Subviews, width: CGFloat) -> (origins: [CGPoint], size: CGSize) {
+            let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+            let rows = ChordProSheet.rows(sizes.map(\.width), width: width, spacing: spacing)
             var origins: [CGPoint] = []
             var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, widest: CGFloat = 0
-            for subview in subviews {
-                let size = subview.sizeThatFits(.unspecified)
-                if x > 0, x + size.width > width {
+            for (index, size) in sizes.enumerated() {
+                if index > 0, rows[index] != rows[index - 1] {
                     x = 0
                     y += lineHeight + lineSpacing
                     lineHeight = 0
                 }
                 origins.append(CGPoint(x: x, y: y))
+                widest = max(widest, x + size.width)
                 x += size.width + spacing
                 lineHeight = max(lineHeight, size.height)
-                widest = max(widest, x - spacing)
             }
             return (origins, CGSize(width: min(widest, width), height: y + lineHeight))
         }

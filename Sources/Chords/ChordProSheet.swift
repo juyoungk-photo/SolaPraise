@@ -421,6 +421,26 @@ enum ChordProSheet {
         return lines.reversed()
     }
 
+    /// The row each word of a drawn line goes on, words `widths` wide with
+    /// `spacing` between: a new row only when the next word does not fit.
+    /// A line `layout` fitted stays one row when given back its own width —
+    /// its gaps (9 × 1.35) sum a hair over that width in floating point,
+    /// and its last word used to drop onto the next line's first.
+    static func rows(_ widths: [CGFloat], width: CGFloat, spacing: CGFloat) -> [Int] {
+        let slack: CGFloat = 0.5
+        var rows: [Int] = []
+        var row = 0, x: CGFloat = 0
+        for wide in widths {
+            if x > 0, x + wide > width + slack {
+                row += 1
+                x = 0
+            }
+            rows.append(row)
+            x += wide + spacing
+        }
+        return rows
+    }
+
     /// A section's lines laid out again for another width — the 코드표 on
     /// an iPad, or at a larger size.
     static func reflow(_ section: Section, width: CGFloat, measure: Measure) -> Section {
