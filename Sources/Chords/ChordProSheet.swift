@@ -134,6 +134,14 @@ enum ChordProSheet {
             return layout(paragraph(used, verse: verse, chord: chord), width: width, measure: measure)
         }
 
+        // Parts as the chart marks them — 「Verse」, 「Chorus」, 「Bridge」 over
+        // the bar each starts — when it marks them: the printer's own word
+        // for where a part begins, and its name (user, 2026-11-03).
+        if let firstMark = bars.firstIndex(where: { $0.bar.mark != nil }) {
+            return Song(title: title, key: key,
+                        sections: marked(bars, from: firstMark, lines: lines))
+        }
+
         var sections: [Section] = []
         let multi = parts.indices.filter { parts[$0].verses > 1 }
         guard let first = multi.first, let last = multi.last else {
@@ -177,6 +185,45 @@ enum ChordProSheet {
             }
         }
         return Song(title: title, key: key, sections: sections)
+    }
+
+    /// The song cut at its marks. Bars before the first mark go as they
+    /// are, unnamed. A marked part with several verses under it is written
+    /// out once per verse — 「Verse 1」, 「Verse 2」 — as the hymn path does.
+    private static func marked(_ bars: [Placed], from firstMark: Int,
+                               lines: ([Int], Int) -> [Line]) -> [Section] {
+        var sections: [Section] = []
+        if firstMark > 0 {
+            let before = lines(Array(0..<firstMark), 0)
+            if !before.isEmpty { sections.append(Section(kind: .plain, lines: before)) }
+        }
+        let starts = bars.indices.filter { bars[$0].bar.mark != nil }
+        for (k, start) in starts.enumerated() {
+            let indices = Array(start..<(k + 1 < starts.count ? starts[k + 1] : bars.count))
+            let label = bars[start].bar.mark!
+            // As many verses as half its bars have: a pickup of the next
+            // part's first words under an intro's last bar is not a second
+            // intro (거룩하신 전능의 주, 「Intro & Outro」).
+            let counts = indices.map { bars[$0].verses }
+            let verses = max(1, (1...max(1, counts.max() ?? 1)).last { v in counts.filter { $0 >= v }.count * 2 >= counts.count } ?? 1)
+            for verse in 0..<verses {
+                let mine = lines(indices, verse)
+                guard !mine.isEmpty else { continue }
+                let numbered = verses > 1 && !label.contains(where: \.isNumber)
+                sections.append(Section(kind: kind(ofMark: label),
+                                        label: numbered ? "\(label) \(verse + 1)" : label, lines: mine))
+            }
+        }
+        return sections
+    }
+
+    /// A verse or a chorus, as ChordPro files them; anything else — a
+    /// bridge, an interlude — a part of its own, named.
+    static func kind(ofMark label: String) -> Section.Kind {
+        let lower = label.lowercased()
+        if lower.hasPrefix("verse") || lower.hasSuffix("절") { return .verse }
+        if lower.hasPrefix("chorus") || lower.hasPrefix("refrain") || label.hasPrefix("후렴") { return .chorus }
+        return .plain
     }
 
     /// How many verses are sung under a bar — 0 for chords only.
@@ -420,7 +467,7 @@ enum ChordProSheet {
             case .chorusAgain:
                 out.append("{chorus: \(section.label ?? "")}")
                 continue
-            case .plain: break
+            case .plain: if let label = section.label { out.append("{comment: \(label)}") }
             }
             for line in section.lines { out.append(text(line)) }
             switch section.kind {

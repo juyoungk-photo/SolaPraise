@@ -36,8 +36,10 @@
 //        Sources/Chords/ScoreChordText.swift Sources/Chords/BeatChords.swift \
 //        Sources/Chords/SteadyChord.swift Sources/Chords/ChordFileAnalysis.swift \
 //        Sources/Chords/FormSuggestion.swift Sources/Team/SongForm.swift \
+//        Sources/Chords/ScoreRecognition.swift Sources/Chords/ChordGlyphs.swift Sources/Chords/ScoreChart.swift \
+//        Sources/Chords/LyricSpacing.swift Sources/Chords/ChordProSheet.swift Sources/Chords/RecordingForm.swift \
 //        Tools/bench-chord-audio.swift -o /tmp/bench-chord-audio
-//      /tmp/bench-chord-audio <audio-bench dir> <gt-chordpro dir> [-v] [--tune] [--apple] [--form]
+//      /tmp/bench-chord-audio <audio-bench dir> <gt-chordpro dir> [-v] [--tune] [--apple] [--form [--read-chart]]
 //
 //  --apple scores what the app found in the iOS 27 simulator on Music
 //  Understanding's beats, bars and key (`<name>.ios.json`, written by
@@ -49,6 +51,7 @@
 //
 
 import AVFoundation
+import AppKit
 import Foundation
 
 let names = Chord.sharpNames
@@ -144,6 +147,17 @@ func readChartSections(_ url: URL) -> [FormSuggestion.ChartSection] {
         }
     }
     return out
+}
+
+/// The chart's parts read off its page as the app reads them: chords
+/// found, the page read into bars and lines, the marks over them
+/// (ScoreChart.sectionMarks), then the 코드표 (ChordProSheet).
+func readChartImage(_ url: URL) -> [FormSuggestion.ChartSection] {
+    guard let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }
+    let found = ScoreRecognition.chords(in: image)
+    let systems = ScoreChart.read(image, chords: found.map { ScoreChart.ChordMark(id: $0.id, box: $0.box) })
+    let names = Dictionary(found.map { ($0.id, $0.original) }, uniquingKeysWith: { a, _ in a })
+    return RecordingForm.chart(from: ChordProSheet.song(systems: systems, chord: { names[$0] }))
 }
 
 /// What SpeechTranscriber heard, `<name>.lyrics.tsv`: 「start\tend\twords」.
@@ -298,8 +312,12 @@ struct BenchChordAudio {
             kept.append((analysis.beats, analysis.key, chart, shift, analysis.duration, bar))
             if args.contains("--apple") { compareWithApple(file, name: name, ours: analysis, chart: chart, shift: shift) }
             if args.contains("--form") {
+                // The chart's parts as typed into the ground truth, or — with
+                // --read-chart — as the app reads them off the page itself.
+                let image = gtDir.deletingLastPathComponent().appendingPathComponent(chartName + ".jpg")
                 suggestForm(file, ours: analysis,
-                            chart: readChartSections(gtDir.appendingPathComponent(chartName + ".txt")))
+                            chart: args.contains("--read-chart") ? readChartImage(image)
+                                : readChartSections(gtDir.appendingPathComponent(chartName + ".txt")))
             }
 
             if verbose {

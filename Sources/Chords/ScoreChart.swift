@@ -42,8 +42,9 @@ enum ScoreChart {
     /// chords placed by where their note is, cells keep their place.
     /// 4: the lyrics as the 가사 reader read them, the hand's corrections
     /// laid over them, when the stand has them. 5: a held syllable's box
-    /// on the syllable, not its dash.
-    static let version = 5
+    /// on the syllable, not its dash. 6: the marks of the song's parts —
+    /// 「Verse」, 「Chorus」, 「후렴」 — over the bars they start.
+    static let version = 6
 
     struct ChordMark {
         let id: UUID
@@ -82,6 +83,9 @@ enum ScoreChart {
         var repeatEnd = false
         /// The bar note by note, for laying lyrics out as lines.
         var cells: [Cell] = []
+        /// The part of the song this bar starts, as printed over it:
+        /// 「Verse 1」, 「Chorus」, 「후렴」, 「A」 (`sectionMark`).
+        var mark: String? = nil
 
         var hasChord: Bool { segments.contains { $0.chord != nil } }
     }
@@ -104,6 +108,7 @@ enum ScoreChart {
         // A syllable's width on this page, for placing chords over them.
         let widths = words.filter { isKorean($0.text) }.map(\.box.width).sorted()
         let typical: CGFloat? = widths.isEmpty ? nil : widths[widths.count / 2]
+        let marks = sectionMarks(in: image, staves: staves.map(\.staff))
 
         return staves.enumerated().map { index, staff in
             let gap = staff.staff.height / 4
@@ -173,6 +178,13 @@ enum ScoreChart {
             if bars.isEmpty {
                 bars = [Bar(segments: segments(chords: mine, words: lines),
                             cells: cells(chords: mine, words: lines, typical: typical))]
+            }
+            // A part's mark on the bar it stands over: the last bar that
+            // starts at or before it — the first, for one in the margin.
+            let starts = Array(edges.dropLast().suffix(bars.count))
+            for mark in marks where mark.staff == index {
+                let bar = starts.lastIndex { $0 <= mark.x + gapX } ?? 0
+                if bars[bar].mark == nil { bars[bar].mark = mark.label }
             }
             return System(bars: bars, verses: lines.count)
         }
@@ -931,6 +943,70 @@ enum ScoreChart {
             return token.dropFirst().allSatisfy { $0.isNumber || "ABCDEFGabdgijmnosuSMU#♯b♭It$?/+-°ø()".contains($0) }
         }.count
         return chordLike * 2 >= tokens.count
+    }
+
+    /// A part's mark as the 코드표 names the part — 「Verse 2」, 「Chorus」,
+    /// 「Pre-Chorus」, 「후렴」, 「1절」, 「간주」 — or nil. The whole text must
+    /// be the mark, so a lyric that holds 「절」 or 「bridge」 is not one; a
+    /// road-map mark (D.S., Coda, Fine) says where to go, not what part
+    /// this is, and is none. A letter alone — a boxed 「A」 — is a mark
+    /// only `inMargin`, left of where any chord could stand: over the
+    /// staff it is the chord A.
+    static func sectionMark(_ text: String, inMargin: Bool = false) -> String? {
+        let cleaned = text.trimmingCharacters(in: CharacterSet(charactersIn: " []()【】<>:.,|"))
+        let words = #"(?i)^(verse|chorus|pre[- ]?chorus|bridge|intro|interlude|instrumental|outro|ending|tag|refrain)\s*(\d?)$"#
+        if let match = cleaned.range(of: words, options: .regularExpression), match == cleaned.startIndex..<cleaned.endIndex {
+            let number = cleaned.filter(\.isNumber)
+            let word = cleaned.filter { !$0.isNumber }.trimmingCharacters(in: .whitespaces).lowercased()
+            let name = word.hasPrefix("pre") ? "Pre-Chorus" : word.prefix(1).uppercased() + word.dropFirst()
+            return number.isEmpty ? name : "\(name) \(number)"
+        }
+        let korean = #"^(\d\s*절|후렴|간주|전주|후주|브릿지|브리지|엔딩|태그|프리\s*코러스)\s*\d?$"#
+        if cleaned.range(of: korean, options: .regularExpression) != nil {
+            return cleaned.replacingOccurrences(of: " ", with: "")
+        }
+        if inMargin, cleaned.range(of: #"^[A-D]\s*\d?$"#, options: .regularExpression) != nil {
+            return cleaned
+        }
+        return nil
+    }
+
+    /// The marks of the song's parts on a page, each with the staff it
+    /// heads and where across the page it starts. Read staff by staff, in
+    /// the band over each — below the staff before it, left half of the
+    /// page, where a printer puts them: read off the whole page, Vision on
+    /// iOS left out the boxed 「Verse」 and 「Chorus」 of 거룩하신 전능의 주
+    /// that the Mac's read, and a band read alone is text twice the size
+    /// to it. A mark is the whole line Vision reads, or the start of one it
+    /// ran on into the chords after it — never inside a line of lyrics.
+    static func sectionMarks(in image: CGImage, staves: [CGRect]) -> [(staff: Int, x: CGFloat, label: String)] {
+        let width = CGFloat(image.width), height = CGFloat(image.height)
+        var out: [(staff: Int, x: CGFloat, label: String)] = []
+        for (index, staff) in staves.enumerated() {
+            let gap = staff.height / 4
+            let top = max(index > 0 ? staves[index - 1].maxY + gap : 0, staff.minY - gap * 14)
+            let band = CGRect(x: 0, y: top, width: 0.5, height: staff.minY - top)
+            guard band.height > gap,
+                  let piece = image.cropping(to: CGRect(x: 0, y: band.minY * height,
+                                                         width: band.width * width, height: band.height * height).integral)
+            else { continue }
+            for observation in recognisedLines(in: piece) {
+                guard let candidate = observation.topCandidates(1).first else { continue }
+                let local = flipped(observation.boundingBox)
+                let box = CGRect(x: local.minX * band.width, y: band.minY + local.minY * band.height,
+                                 width: local.width * band.width, height: local.height * band.height)
+                // Left of the staff, or over its clef: where no chord stands.
+                let inMargin = box.maxX < staff.minX + 0.05
+                let tokens = candidate.string.split(whereSeparator: \.isWhitespace).map(String.init)
+                // The longest run of leading words that is a mark.
+                let label = (1...min(2, max(tokens.count, 1))).reversed().lazy.compactMap { count -> String? in
+                    guard tokens.count >= count else { return nil }
+                    return sectionMark(tokens.prefix(count).joined(separator: " "), inMargin: inMargin && tokens.count == count)
+                }.first
+                if let label { out.append((index, box.minX, label)) }
+            }
+        }
+        return out
     }
 
     /// A mark of the song's shape or its road map, not a line of lyrics:
