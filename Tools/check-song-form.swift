@@ -36,11 +36,25 @@ struct CheckSongForm {
         expect(SongForm.parse("전주 1절 후렴 2절 후렴 브릿지 후렴 후주")?.text, "I V1 C V2 C B C O", "Korean names")
         expect(SongForm.parse("후렴 2절")?.text, "C V2", "「2절」 after 후렴 is verse 2, not chorus 2")
         expect(SongForm.parse("Intro, Verse 1, Pre-Chorus, Chorus x2, Bridge, Outro")?.text,
-               "I V1 PC C C B O", "English words, commas, x2")
-        expect(SongForm.parse("V1-C-V2-C×3")?.text, "V1 C V2 C C C", "dashes and ×3")
+               "I V1 PC C×2 B O", "English words, commas, x2")
+        expect(SongForm.parse("V1-C-V2-C×3")?.text, "V1 C V2 C×3", "dashes and ×3")
         expect(SongForm.parse("v1 c b c tag")?.text, "V1 C B C T", "lower case and tag")
         expect(SongForm.parse("간주 후 후렴")?.text, "IT C", "a word between parts is skipped")
         expect(SongForm.parse("반복 없음")?.text, nil, "nothing that reads as a part")
+
+        // A leader's own words on the parts (user, 2026-11-04).
+        expect(SongForm.parse("I(8마디) V(도돌이) PC C | I(8마디, key 그대로) V(도돌이) PC×2 C×2 T×2")?.text,
+               "I(8마디) V(도돌이) PC C | I(8마디, key 그대로) V(도돌이) PC×2 C×2 T×2", "notes, repeats and a second round, kept as written")
+        expect(SongForm.parse("C x2")?.played.joined(separator: " "), "C C", "C×2 is played twice")
+        expect(SongForm.parse("V (도돌이) – PreC – C x2 – Tag x2")?.text, "V(도돌이) PC C×2 T×2",
+               "as written on the chart: PreC is the pre-chorus, not pre and C")
+        expect(SongForm.parse("C(ending 크게)")?.text, "C(ending 크게)", "a word in a note is not read as a part")
+        expect(SongForm.parse("| V1 C")?.text, "V1 C", "a round mark before any part is dropped")
+        expect(SongForm.cleanNote("크게 · 다같이\n(박수)"), "크게, 다같이 박수", "a note keeps no 「·」, line break or bracket")
+        let noted = SongForm.notes(SongForm.parse("I(8마디) V1 C×2"), in: "헌신찬양")
+        expect(noted, "헌신찬양 · 진행: I(8마디) V1 C×2", "written with its notes")
+        expect(SongForm.read(notes: noted).form?.text, "I(8마디) V1 C×2", "and read back whole")
+        expect(SongForm.parse("I(8마디)")?.parts.first?.spoken, "전주, 8마디", "spoken with its note")
 
         // The Notes cell.
         let offering = "헌금송 · 헌금기도: 홍길동 형제님"

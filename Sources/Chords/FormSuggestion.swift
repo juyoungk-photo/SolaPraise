@@ -181,7 +181,7 @@ enum FormSuggestion {
             return ["A": "V", "B": "C", "C": "B"][String(letter)]
         }
         guard let parsed = SongForm.parse(trimmed), parsed.parts.count == 1 else { return nil }
-        return parsed.parts[0]
+        return parsed.parts[0].name
     }
 
     /// The recording followed through its chart, as a player follows a

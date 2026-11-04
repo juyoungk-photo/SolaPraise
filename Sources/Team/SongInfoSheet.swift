@@ -42,6 +42,9 @@ struct SongInfoSheet: View {
     @State private var prayer = ""
     /// The 진행 as typed or tapped together; read through SongForm.parse.
     @State private var formText = ""
+    /// The part whose note is being written, and the note as typed.
+    @State private var noting: Int?
+    @State private var noteDraft = ""
     @State private var working = false
     @State private var failure: String?
 
@@ -179,40 +182,30 @@ struct SongInfoSheet: View {
 
     /// 진행: the parts as played, tapped together from the palette or
     /// typed — 「1절 후렴 2절」 reads as well as 「V1 C V2」. A part in the
-    /// line is taken out with a tap.
+    /// line is tapped for its note (「8마디」, 「도돌이」), how many times it
+    /// goes round, a new round from it, or to take it out.
     private var formSection: some View {
         Section {
             if let parts = form?.parts {
                 ChipFlow(spacing: 6, lineSpacing: 6) {
                     ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-                        Button {
-                            var left = parts
-                            left.remove(at: index)
-                            formText = SongForm(parts: left).text
-                        } label: {
-                            Text(part)
-                                .font(.body.monospaced().weight(.semibold))
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                .background(Capsule().fill(Color.accentColor.opacity(0.18)))
+                        if part.newRound, index > 0 {
+                            Text("|").font(.title3.weight(.light)).foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(SongForm.name(of: part)) 빼기")
+                        partMenu(part, at: index)
                     }
                 }
-                .disabled(!canEdit)
             }
             if canEdit {
                 ChipFlow(spacing: 6, lineSpacing: 6) {
                     ForEach(SongForm.palette, id: \.self) { part in
-                        Button("+ \(part)") {
-                            formText = SongForm(parts: (form?.parts ?? []) + [part]).text
-                        }
-                        .font(.callout.monospaced())
-                        .buttonStyle(.bordered)
-                        .accessibilityLabel("\(SongForm.name(of: part)) 넣기")
+                        Button("+ \(part)") { editParts { $0.append(SongForm.Part(part)) } }
+                            .font(.callout.monospaced())
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("\(SongForm.name(of: part)) 넣기")
                     }
                 }
-                TextField("예: I V1 C V2 C B C C O", text: $formText)
+                TextField("예: I(8마디) V1 C×2 | V2 C", text: $formText)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
                 if let onSuggestForm {
@@ -223,11 +216,62 @@ struct SongInfoSheet: View {
             Text("진행")
         } footer: {
             if canEdit {
-                Text("팀 시트 메모에 「진행: V1 C V2 C B C」로 적히고, 악보 위와 콘티 PDF에 나옵니다. 넣은 칸을 누르면 빠집니다.\nI 전주 · V 절 · PC 프리코러스 · C 후렴 · B 브릿지 · IT 간주 · T 태그 · O 후주")
+                Text("팀 시트 메모에 「진행: I(8마디) V1 C×2」로 적히고, 악보 위(연주 모드도)와 콘티 PDF에 나옵니다. 넣은 칸을 누르면 메모·반복·빼기. 직접 쓸 때는 괄호 안이 메모, 「|」가 다시 처음부터입니다.\nI 전주 · V 절 · PC 프리코러스 · C 후렴 · B 브릿지 · IT 간주 · T 태그 · O 후주")
             } else {
                 Text("I 전주 · V 절 · PC 프리코러스 · C 후렴 · B 브릿지 · IT 간주 · T 태그 · O 후주")
             }
         }
+        .alert("메모", isPresented: Binding(get: { noting != nil }, set: { if !$0 { noting = nil } })) {
+            TextField("예: 8마디, 도돌이, key 그대로", text: $noteDraft)
+            Button("확인") {
+                if let index = noting { editParts { $0[index].note = SongForm.cleanNote(noteDraft) } }
+                noting = nil
+            }
+            Button("취소", role: .cancel) { noting = nil }
+        } message: {
+            Text(noting.flatMap { form?.parts.indices.contains($0) == true ? form?.parts[$0].spoken : nil } ?? "")
+        }
+    }
+
+    /// A part in the line: its letter, ×N, its note under it — tapped, what
+    /// can be done to it.
+    private func partMenu(_ part: SongForm.Part, at index: Int) -> some View {
+        Menu {
+            Button("메모…", systemImage: "text.bubble") {
+                noteDraft = part.note ?? ""
+                noting = index
+            }
+            Picker("반복", selection: Binding(get: { part.times }, set: { times in editParts { $0[index].times = times } })) {
+                Text("한 번").tag(1)
+                ForEach(2...4, id: \.self) { Text("×\($0)").tag($0) }
+            }
+            if index > 0 {
+                Toggle("여기서 다시 처음부터 ( | )", isOn: Binding(get: { part.newRound },
+                                                           set: { on in editParts { $0[index].newRound = on } }))
+            }
+            Button("빼기", systemImage: "minus.circle", role: .destructive) { editParts { $0.remove(at: index) } }
+        } label: {
+            VStack(spacing: 1) {
+                Text(part.name + (part.times > 1 ? "×\(part.times)" : ""))
+                    .font(.body.monospaced().weight(.semibold))
+                if let note = part.note {
+                    Text(note).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.18)))
+        }
+        .buttonStyle(.plain)
+        .disabled(!canEdit)
+        .accessibilityLabel(part.spoken)
+    }
+
+    /// The 진행 changed part by part, written back as its text.
+    private func editParts(_ change: (inout [SongForm.Part]) -> Void) {
+        var parts = form?.parts ?? []
+        change(&parts)
+        if let first = parts.indices.first { parts[first].newRound = false }
+        formText = SongForm(parts: parts).text
     }
 
     private func fill() {

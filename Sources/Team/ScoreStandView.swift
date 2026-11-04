@@ -94,9 +94,20 @@ struct ScoreStandView: View {
     /// Each song's corner line on the whole-set PDF, by song as written:
     /// 「2026/10/18 주일2부 - 1. 곡」 (ContiCaption).
     var setCaptions: [String: String] = [:]
-    /// What a song's chart carries besides — the 헌금송's prayer and call —
-    /// by song as written: shown above its page, and printed with it.
-    var notices: [String: String] = [:]
+    /// What a song's chart carries besides — the 헌금송's prayer and call,
+    /// the 진행 — by song as written: shown above its page, and printed
+    /// with it.
+    var givenNotices: [String: String] = [:]
+    /// The notices as shown and printed here: without the 진행 when this
+    /// device has it turned off (「진행 끄기」).
+    var notices: [String: String] {
+        showsForm ? givenNotices : givenNotices.compactMapValues(SongForm.withoutForm)
+    }
+    /// 곡 정보 for a song, from the stand: its 진행 written where it is
+    /// read. Given the song and how to close it; nil where it cannot be.
+    var songInfo: ((String, @escaping () -> Void) -> AnyView?)?
+    @AppStorage(SongForm.showsKey) private var showsForm = true
+    @State private var infoSong: StandSong?
     /// Names the whole-set PDF: 「10월 12일 주일예배」.
     var setTitle: String?
 
@@ -283,6 +294,7 @@ struct ScoreStandView: View {
          versions: [String: [ScoreStandItem]] = [:], nextSetName: (() -> String)? = nil, exportOnOpen: Bool = false,
          setCaptions: [String: String] = [:],
          notices: [String: String] = [:],
+         songInfo: ((String, @escaping () -> Void) -> AnyView?)? = nil,
          contiScope: String? = nil,
          removeVersion: ((ScoreStandItem) async -> String?)? = nil,
          shareChoice: ((ScoreStandItem) async -> String?)? = nil,
@@ -302,7 +314,8 @@ struct ScoreStandView: View {
         self.nextSetName = nextSetName
         self.exportOnOpen = exportOnOpen
         self.setCaptions = setCaptions
-        self.notices = notices
+        self.givenNotices = notices
+        self.songInfo = songInfo
         self.setTitle = setTitle
         _index = State(initialValue: max(0, min(startAt, items.count - 1)))
     }
@@ -615,6 +628,9 @@ struct ScoreStandView: View {
         }
         .sheet(item: $checkingLyrics) { item in
             LyricCheckSheet(systems: model.charts[item.id] ?? [], song: item.song)
+        }
+        .sheet(item: $infoSong) { song in
+            songInfo?(song.id) { infoSong = nil }
         }
         .alert("악보", isPresented: .constant(model.note != nil)) {
             Button("확인") {
@@ -947,7 +963,7 @@ struct ScoreStandView: View {
     /// Read out from a stand mid-service: large — the call in body text and
     /// the name in a headline were too small to read at a music stand's
     /// distance. Who prays stands out on a line of its own.
-    private func noticeCard(_ notice: String) -> some View {
+    private func noticeCard(_ notice: String, song: String? = nil) -> some View {
         // The 진행, last when there is one, is drawn as its parts: a band
         // reads 「V1 C V2 C B C」 at a glance, not a sentence.
         var lines = notice.components(separatedBy: "\n")
@@ -980,7 +996,7 @@ struct ScoreStandView: View {
             }
             // Before the call: the band reads the road map, the leader the
             // words — and a long call pushed it under the player bar.
-            if let form { formRow(form, wide: wide) }
+            if let form { formRow(form, wide: wide, song: song) }
             if lines.count > 1 {
                 Text(lines.dropFirst().joined(separator: "\n"))
                     .font(.system(size: wide ? 24 : 20))
@@ -995,24 +1011,57 @@ struct ScoreStandView: View {
     }
 
     /// 「진행」 and the parts in order, each a tile large enough to read
-    /// from the stand.
-    private func formRow(_ form: SongForm, wide: Bool) -> some View {
-        HStack(alignment: .center, spacing: 10) {
+    /// from the stand, its note under it; 「|」 where the song goes round
+    /// again. Outside 연주 모드 a tap offers 곡 정보, to change it, and to
+    /// turn the 진행 off on this device — on the stand and in its PDFs.
+    /// In 연주 모드 a tap is the page's.
+    private func formRow(_ form: SongForm, wide: Bool, song: String?) -> some View {
+        let row = HStack(alignment: .center, spacing: 10) {
             Text(SongForm.label)
                 .font(.system(size: wide ? 20 : 17, weight: .medium))
                 .foregroundStyle(.white.opacity(0.7))
             ChipFlow(spacing: wide ? 8 : 6, lineSpacing: 6) {
-                ForEach(Array(form.parts.enumerated()), id: \.offset) { _, part in
-                    Text(part)
-                        .font(.system(size: wide ? 26 : 21, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, wide ? 10 : 8).padding(.vertical, wide ? 4 : 3)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.35)))
+                ForEach(Array(form.parts.enumerated()), id: \.offset) { index, part in
+                    if part.newRound, index > 0 {
+                        Text("|")
+                            .font(.system(size: wide ? 28 : 23, weight: .light))
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    VStack(spacing: 1) {
+                        Text(part.name + (part.times > 1 ? "×\(part.times)" : ""))
+                            .font(.system(size: wide ? 26 : 21, weight: .bold, design: .monospaced))
+                        if let note = part.note {
+                            Text(note)
+                                .font(.system(size: wide ? 15 : 13, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, wide ? 10 : 8).padding(.vertical, wide ? 4 : 3)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.35)))
                 }
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("진행 " + form.parts.map(SongForm.name(of:)).joined(separator: ", "))
+        .accessibilityLabel("진행 " + form.parts.map(\.spoken).joined(separator: ", "))
+        // The same menu in every mode, only deaf in 연주 모드: swapped for
+        // the bare row as the mode changed under it, the menu took 곡 정보
+        // down with it as it opened.
+        return Menu {
+            if let song, songInfo?(song, {}) != nil {
+                Button("진행 고치기 — 곡 정보", systemImage: "pencil") {
+                    // Once the menu has gone: asked for as it closes, the
+                    // sheet does not come up.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { infoSong = StandSong(id: song) }
+                }
+            }
+            Button("이 기기에서 진행 끄기", systemImage: "eye.slash") { showsForm = false }
+        } label: { row }
+        .menuOrder(.fixed)
+        .buttonStyle(.plain)
+        .allowsHitTesting(!fullPage)
     }
 
     /// The key the page is showing: the printed one under 원본, else the
@@ -1411,12 +1460,12 @@ struct ScoreStandView: View {
                     // the page it sat under the bars that float there.
                     let notice = editing ? nil : notices[item.song]
                     if let notice, !fits {
-                        noticeCard(notice)
+                        noticeCard(notice, song: item.song)
                     }
                     ForEach(Array(state.pages.enumerated()), id: \.offset) { pageIndex, page in
                         VStack(spacing: 10) {
                         if fits, pageIndex == 0, let notice {
-                            noticeCard(notice)
+                            noticeCard(notice, song: item.song)
                                 // Clear of the header bar, in every mode alike:
                                 // the page does not move when the bars go.
                                 .padding(.top, 84)
@@ -1707,7 +1756,7 @@ struct ScoreStandView: View {
                 .font(.callout)
                 .foregroundStyle(.white.opacity(0.5))
             if let notice = notices[song.song] {
-                noticeCard(notice)
+                noticeCard(notice, song: song.song)
                     .frame(maxWidth: 560)
                     .padding(.top, 12)
             }
@@ -2032,6 +2081,7 @@ struct ScoreStandView: View {
         let state = model.states[item.id]
         return StandShareMenu(model: model, item: item, isReady: state?.isReady == true,
                               notice: notices[item.song],
+                              showsForm: givenNotices.values.contains(where: SongForm.hasForm) ? $showsForm : nil,
                               setLabel: items.count > 1
                                   ? (setFileName.map { "새 콘티 \($0) — 지금 악보·키로" } ?? "콘티 전체 \(items.count)곡 — 한 파일로")
                                   : nil,
@@ -4502,6 +4552,8 @@ private struct StandShareMenu: View {
     let item: ScoreStandItem
     let isReady: Bool
     let notice: String?
+    /// 진행 on the stand and in these PDFs, where a song has one.
+    let showsForm: Binding<Bool>?
     /// The whole 콘티 as one file, when there is more than one song.
     let setLabel: String?
     let exportSet: () async -> Void
@@ -4547,12 +4599,24 @@ private struct StandShareMenu: View {
                     Label(setLabel, systemImage: "doc.on.doc")
                 }
             }
+            if let showsForm {
+                Section("이 기기") {
+                    Toggle(isOn: showsForm) {
+                        Label("진행 보이기 — 악보와 PDF", systemImage: "list.number")
+                    }
+                }
+            }
         } label: { shareLabel }
         .menuOrder(.fixed)
         .disabled(model.isExporting)
         .accessibilityLabel("저장·공유")
 
     }
+}
+
+/// A song 곡 정보 is open for from the stand.
+struct StandSong: Identifiable {
+    let id: String
 }
 
 // MARK: - A 콘티 put up (ContiManifest)

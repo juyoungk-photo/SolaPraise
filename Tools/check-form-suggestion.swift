@@ -86,7 +86,7 @@ struct CheckFormSuggestion {
         // Nobody singing anywhere known: every part is taken as sung.
         let unknown = FormSuggestion.suggest(chords: chords, bars: bars, duration: time,
                                              sections: Array(sections.dropFirst()), vocals: [])
-        expect(unknown?.form.parts.first, "V1", "no voice data: the first part is the verse")
+        expect(unknown?.form.parts.first?.name, "V1", "no voice data: the first part is the verse")
 
         // Followed through the chart, on each beat's sound: the hymn played
         // a tone up from its chart (in E, the chart in D), four beats a bar.

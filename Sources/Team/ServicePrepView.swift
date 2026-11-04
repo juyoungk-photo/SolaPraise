@@ -1077,6 +1077,30 @@ struct ServicePrepView: View {
             onCancel: { songInfo = nil })
     }
 
+    /// 곡 정보 opened from the stand, over it — 「진행 고치기」 where the
+    /// 진행 is read. Only for whoever can change the song.
+    private func standSongInfo(_ service: TeamService) -> (String, @escaping () -> Void) -> AnyView? {
+        { song, dismiss in
+            guard canEditSongs,
+                  let item = team.plan(for: service).first(where: { $0.kind == .song && PlanSongTitle.sameSong($0.title, song) })
+            else { return nil }
+            return AnyView(SongInfoSheet(
+                item: item,
+                churchPrayer: team.churchNote(for: service)?.offeringPrayer,
+                canEdit: true,
+                onSuggestForm: { url, report in await suggestForm(url, for: item, in: service, report: report) },
+                onSave: { title, key, role, form in
+                    guard let sheetId else { return "팀 시트가 연결되어 있지 않습니다." }
+                    let failure = await team.editPlanSong(item, in: service, title: title,
+                                                          key: key.isEmpty ? nil : key, role: role,
+                                                          form: .some(form), sheetId: sheetId)
+                    if failure == nil { dismiss() }
+                    return failure
+                },
+                onCancel: dismiss))
+        }
+    }
+
     /// 「녹음에서 진행 제안」: the song's chart, as chosen for this service,
     /// read into its 코드표 the way the stand reads it (and kept on the
     /// device the same way), then the recording followed through it.
@@ -2283,6 +2307,7 @@ struct ServicePrepView: View {
                        exportOnOpen: makingConti,
                        setCaptions: contiCaptions(service),
                        notices: offeringNotices(service),
+                       songInfo: standSongInfo(service),
                        contiScope: ContiChoice.scope(service),
                        removeVersion: removeVersion,
                        shareChoice: sheetId == nil || team.isReadOnly ? nil : { item in
@@ -2314,6 +2339,7 @@ struct ServicePrepView: View {
                        setTitle: PlanSongTitle.split(entry.song).title,
                        versions: versions.filter { $0.key == entry.song },
                        notices: offeringNotices(entry.service),
+                       songInfo: standSongInfo(entry.service),
                        contiScope: scope,
                        removeVersion: removeVersion,
                        shareChoice: sheetId == nil || team.isReadOnly ? nil : { item in
