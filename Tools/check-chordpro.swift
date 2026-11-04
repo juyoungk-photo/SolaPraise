@@ -143,6 +143,18 @@ struct CheckChordPro {
         expect(ScoreChart.sectionMark("A", inMargin: true), "A", "A in the margin is a part")
         expect(ScoreChart.sectionMark("B2", inMargin: true), "B2", "B2 in the margin")
         expect(ScoreChart.sectionMark("E", inMargin: true), nil, "past D, a letter is a chord even in the margin")
+        // As Vision reads them small or boxed (주님 뜻대로, 하나님의 나라,
+        // 우리는 주의 백성이오니).
+        expect(ScoreChart.sectionMark("Pre- Chorus"), "Pre-Chorus", "Pre- Chorus, read in two")
+        expect(ScoreChart.sectionMark("Choru"), "Chorus", "Choru, the box taking its s")
+        expect(ScoreChart.sectionMark("Crorus"), "Chorus", "Crorus")
+        expect(ScoreChart.sectionMark("(Pre-Chonus]"), "Pre-Chorus", "Pre-Chonus")
+        expect(ScoreChart.sectionMark("lntro"), "Intro", "lntro, an l for the I")
+        expect(ScoreChart.sectionMark("Verse 3"), "Verse 3", "Verse 3")
+        expect(ScoreChart.sectionMark("Versa"), nil, "versa is a word, not a misread verse")
+        expect(ScoreChart.sectionMark("Bride"), nil, "bride is a word, not a misread bridge")
+        expect(ScoreChart.sectionMark("Sending"), nil, "sending is no ending")
+        expect(ScoreChart.sectionMark("Chorale"), nil, "two letters from chorus is not chorus")
 
         if failures == 0 {
             print("all chordpro checks passed")
