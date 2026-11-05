@@ -205,7 +205,9 @@ struct ScoreStandView: View {
     /// 연주 모드 at the page's own size: swipes are read here, not scrolled —
     /// sideways a page on or back (and on into the next song), up or down
     /// the key a semitone. Buttons are hard to press while playing. Zoomed
-    /// in, a swipe pans the page instead.
+    /// in, a swipe pans the page instead. The 코드표 is read down, longer
+    /// than any screen, so one finger up or down scrolls it there: the key
+    /// is KeyNudge's, or a song read through changed key on the way.
     private var swipeTurns: Bool { fullPage && !editing && !drawing && zoom <= 1 }
     private var showsChrome: Bool { !fullPage || editing }
     /// A phone's header and bottom bars, as last measured while shown: the
@@ -444,6 +446,7 @@ struct ScoreStandView: View {
             let turns = abs(dx) > width * 0.3 || (abs(speed) > 500 && (speed < 0) == (dx < 0))
             if turns, canTurn(step) { slide(step) } else { settleSwipe() }
         case .vertical?:
+            guard !showsChartFor(item) else { return }
             let step = keyStep(dy)
             guard step != 0 else { dropKeyCard(); return }
             Task {
@@ -475,7 +478,7 @@ struct ScoreStandView: View {
         case .horizontal?:
             swipeShift = canTurn(dx < 0 ? 1 : -1) ? dx : dx * 0.25
         case .vertical?:
-            guard let item else { return }
+            guard let item, !showsChartFor(item) else { return }
             let step = keyStep(dy)
             let card = KeyCard(name: keyCardName(item, stepped: step), step: step)
             if keyCard != card { withAnimation(.easeOut(duration: 0.12)) { keyCard = card } }

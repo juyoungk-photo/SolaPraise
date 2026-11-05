@@ -429,6 +429,17 @@ enum ChordProSheet {
         return out
     }
 
+    static let columnGap: CGFloat = 28
+
+    /// How many columns of sections a 코드표 this wide takes, its words at
+    /// `size` times their first size: two where each still holds what a
+    /// phone's line holds, about 19 syllables. An iPad on its side at the
+    /// first size, or upright with the words made smaller; a phone upright
+    /// never.
+    static func columns(width: CGFloat, size: CGFloat) -> Int {
+        width >= 2 * 340 * size + columnGap ? 2 : 1
+    }
+
     /// A line's width as the 코드표 draws it at its first size, from
     /// typical glyph widths — for when no screen measures it.
     static func estimatedWidth(_ words: [Word]) -> CGFloat {

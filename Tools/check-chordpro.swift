@@ -164,6 +164,13 @@ struct CheckChordPro {
         expect(ScoreChart.sectionMark("Verse 3"), "Verse 3", "Verse 3")
         expect(ScoreChart.sectionMark("Versa"), nil, "versa is a word, not a misread verse")
         expect(ScoreChart.sectionMark("Bride"), nil, "bride is a word, not a misread bridge")
+        // One column or two, for the width and the size of the words.
+        expect(ChordProSheet.columns(width: 370, size: 1), 1, "a phone upright: one column")
+        expect(ChordProSheet.columns(width: 802, size: 1.4), 1, "an iPad upright at the first size: one")
+        expect(ChordProSheet.columns(width: 1162, size: 1.4), 2, "an iPad on its side: two")
+        expect(ChordProSheet.columns(width: 802, size: 1.05), 2, "upright, the words made smaller: two")
+        expect(ChordProSheet.columns(width: 1162, size: 2), 1, "on its side, the words made large: one")
+
         expect(ScoreChart.sectionMark("Sending"), nil, "sending is no ending")
         expect(ScoreChart.sectionMark("Chorale"), nil, "two letters from chorus is not chorus")
 

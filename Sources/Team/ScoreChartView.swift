@@ -18,7 +18,8 @@
 //  was read from.
 //
 //  Same on both devices; each breaks the lines at phrases for the width
-//  it has (ChordProSheet.reflow) — a phone sooner, an iPad later.
+//  it has (ChordProSheet.reflow) — a phone sooner, an iPad later — and a
+//  screen with the width for two columns sets the sections side by side.
 //
 
 import SwiftUI
@@ -55,11 +56,22 @@ struct ScoreChartView: View {
                         .font(labelFont)
                         .foregroundStyle(.white.opacity(0.5))
                 }
-                ForEach(Array(song.sections.enumerated()), id: \.offset) { _, section in
-                    sectionView(width > 0
-                                ? ChordProSheet.reflow(section, width: lineLimit - (section.kind == .chorus ? 14 : 0),
-                                                       measure: lineWidth)
-                                : section)
+                // Across, then down: the eye goes on to the next section
+                // beside this one and the page never has to scroll back up,
+                // as it would for a column read to its foot.
+                let columns = ChordProSheet.columns(width: width, size: scale * deviceScale)
+                let room = (width - ChordProSheet.columnGap * CGFloat(columns - 1)) / CGFloat(columns)
+                ForEach(Array(stride(from: 0, to: song.sections.count, by: columns)), id: \.self) { start in
+                    HStack(alignment: .top, spacing: ChordProSheet.columnGap) {
+                        ForEach(start..<min(start + columns, song.sections.count), id: \.self) { index in
+                            // A share of the width, not a width of its
+                            // own: a column set to a size holds the scroll
+                            // view at it, and an iPad turned back upright
+                            // stayed as wide as it had been on its side.
+                            laidOut(song.sections[index], room: room)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                 }
                 Text(onEditLine == nil
                      ? "악보에서 읽은 코드와 가사입니다. 틀린 글자가 있을 수 있으니 악보와 함께 확인하세요."
@@ -75,10 +87,21 @@ struct ScoreChartView: View {
         }
     }
 
-    /// How long a line may run: the screen's width, but no more than a
-    /// phrase or two — on an iPad a line the width of the screen ran three
-    /// phrases together, and the eye lost its place coming back.
-    private var lineLimit: CGFloat { min(width, 480 * scale * deviceScale) }
+    /// A section broken for the room it has, once that has been measured.
+    @ViewBuilder
+    private func laidOut(_ section: ChordProSheet.Section, room: CGFloat) -> some View {
+        sectionView(width > 0
+                    ? ChordProSheet.reflow(section, width: lineLimit(room) - (section.kind == .chorus ? 14 : 0),
+                                           measure: lineWidth)
+                    : section)
+    }
+
+    /// How long a line may run: the room there is, but no more than about
+    /// 33 syllables — a line longer still ran three phrases together, and
+    /// the eye lost its place coming back. The limit is that many syllables
+    /// at whatever size they are: it was short of an iPad's width, breaking
+    /// lines early with the screen's right side empty.
+    private func lineLimit(_ room: CGFloat) -> CGFloat { min(room, 600 * scale * deviceScale) }
 
     /// A line of these words as drawn here: each piece as wide as its
     /// syllables or its chord, the gaps between words, the repeat marks.

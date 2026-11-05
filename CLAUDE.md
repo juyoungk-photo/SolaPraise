@@ -63,6 +63,8 @@ found by the user rather than by me:
   (and past the last page, the next song); up or down steps the key a
   semitone. Two fingers scroll a page taller than the screen. Outside 연주
   모드, swiping scrolls as usual.
+  The 코드표 is the exception: it is read down, so one finger up or down
+  scrolls it even in 연주 모드, and its key is the buttons'.
 - **Nothing heavy starts by itself in 연주 모드.** A chart not yet read
   shows as printed; reading chords or a 코드표 waits until asked.
 
