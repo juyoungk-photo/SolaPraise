@@ -823,6 +823,22 @@ struct WatchScreen: View {
 
     private var actionButtons: some View {
         HStack(spacing: 10) {
+            // Deciding a song belongs on Sunday happens while listening
+            // to it, so the action lives next to the player — and first: as
+            // the sixth button it sat past the edge of an iPhone, in a row
+            // that shows no sign of scrolling, and read as missing.
+            if showsChordButton, let current {
+                AddToServiceMenu(
+                    title: searchTitle(current),
+                    videoId: current.id,
+                    key: existingSheet(forVideo: current.id)?.keyLabel,
+                    channel: current.channelTitle
+                ) {
+                    Label("콘티에 추가", systemImage: "calendar.badge.plus")
+                }
+                .buttonStyle(.bordered)
+            }
+
             Button {
                 addTarget = current
             } label: {
@@ -895,20 +911,6 @@ struct WatchScreen: View {
                 .tint(detection.audio.isWritingFile ? .red : .accentColor)
             }
 
-            // Deciding a song belongs on Sunday happens while listening
-            // to it, so the action lives next to the player.
-            if showsChordButton, let current {
-                AddToServiceMenu(
-                    title: searchTitle(current),
-                    videoId: current.id,
-                    key: existingSheet(forVideo: current.id)?.keyLabel,
-                    channel: current.channelTitle
-                ) {
-                    Label("콘티에 추가", systemImage: "calendar.badge.plus")
-                }
-                .buttonStyle(.bordered)
-            }
-
             // 코드 is for 찬양. A QT or a psalm reading has nothing to
             // detect, and the button only invited a pointless wait there.
             // It is also still under development — see DevGate.
@@ -954,7 +956,7 @@ struct WatchScreen: View {
             // the passage it is working through is named in the title. Any
             // book, not just the Psalms — 모닝워십 walks 사사기 for weeks.
             if let passage = current.flatMap({ ScriptureReference.passage(in: $0.title) }) {
-                ScripturePanel(passage: passage)
+                ScripturePanel(passage: passage, openOutside: openKeepingSong)
             }
 
             // The team's charts for this song first, then any the app made

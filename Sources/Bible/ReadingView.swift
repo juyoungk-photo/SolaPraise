@@ -30,6 +30,8 @@ struct ReadingView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         header.id("top")
+                        OfficialBibleLinks(passage: .init(koreanBook: "시편", englishBook: "Psalm",
+                                                          chapter: daily.chapter, verses: nil))
                         body(for: chapterData)
                         attribution
                     }

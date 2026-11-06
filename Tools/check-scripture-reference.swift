@@ -53,6 +53,57 @@ struct CheckScriptureReference {
         psalm("시편 200편", nil)
         psalm("찬양 모음", nil)
 
+        // 개역개정 and 새번역 by link: a wrong address opens the wrong page, or
+        // none, with nothing in the app to say so.
+        func page(_ title: String, _ bible: ScriptureReference.OfficialBible, _ want: String?) {
+            let got = ScriptureReference.passage(in: title)?.page(in: bible)?.absoluteString
+            let full = want.map { "https://bible.bskorea.or.kr/bible/\(bible.rawValue)/\($0)" }
+            let ok = got == full
+            print("\(ok ? "ok  " : "FAIL") \(title) \(bible.name) → \(got ?? "없음")")
+            if !ok { failures += 1 }
+        }
+        page("사사기 9:46–57", .revised, "JDG.9.46-JDG.9.57")
+        page("주일 설교 (삿 6:11-24)", .newStandard, "JDG.6.11-JDG.6.24")
+        page("요한일서 4:7", .revised, "1JN.4.7-1JN.4.7")
+        page("시편 116편", .newStandard, "PSA.116")
+        page("아가 2장", .revised, "SNG.2")
+        page("찬양 모음", .revised, nil)
+
+        // The verses of a reference: what is cut from the bundled chapter.
+        func range(_ title: String, _ want: ClosedRange<Int>?) {
+            let got = ScriptureReference.passage(in: title)?.verseRange
+            let ok = got == want
+            print("\(ok ? "ok  " : "FAIL") \(title) 절 → \(got.map { "\($0)" } ?? "장 전체")")
+            if !ok { failures += 1 }
+        }
+        range("사사기 9:46–57", 46...57)
+        range("요한일서 4:7", 7...7)
+        range("사무엘상 17장", nil)
+        range("시편 116편", nil)
+
+        // Every book has its code. The codes themselves were opened once on
+        // the site, 66 of 66 the right book (2026-11-06).
+        let everyBook = [
+            "창세기","출애굽기","레위기","민수기","신명기","여호수아","사사기","룻기","사무엘상","사무엘하",
+            "열왕기상","열왕기하","역대상","역대하","에스라","느헤미야","에스더","욥기","시편","잠언",
+            "전도서","아가","이사야","예레미야","예레미야애가","에스겔","다니엘","호세아","요엘","아모스",
+            "오바댜","요나","미가","나훔","하박국","스바냐","학개","스가랴","말라기",
+            "마태복음","마가복음","누가복음","요한복음","사도행전","로마서","고린도전서","고린도후서",
+            "갈라디아서","에베소서","빌립보서","골로새서","데살로니가전서","데살로니가후서","디모데전서",
+            "디모데후서","디도서","빌레몬서","히브리서","야고보서","베드로전서","베드로후서",
+            "요한일서","요한이서","요한삼서","유다서","요한계시록"
+        ]
+        var codes = Set<String>()
+        for book in everyBook {
+            guard let url = ScriptureReference.passage(in: "\(book) 1장")?.page(in: .revised) else {
+                print("FAIL \(book): 주소 없음"); failures += 1; continue
+            }
+            codes.insert(url.lastPathComponent)
+        }
+        let allDifferent = codes.count == 66
+        print("\(allDifferent ? "ok  " : "FAIL") 66권이 서로 다른 주소: \(codes.count)")
+        if !allDifferent { failures += 1 }
+
         if failures > 0 { print("\(failures) failed"); exit(1) }
         print("all scripture reference checks passed")
     }

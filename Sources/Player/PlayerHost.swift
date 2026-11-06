@@ -123,7 +123,7 @@ final class PlayerHost: ObservableObject {
                         return
                     }
                     let playing = self.coordinator.state == .playing || self.coordinator.state == .buffering
-                    if playing {
+                    if playing || self.coordinator.isBuildingPage {
                         withTransaction(still) { self.mode = .full }
                     } else {
                         self.close()
@@ -521,6 +521,13 @@ struct PlayerStage: View {
     @State private var handedOver = false
     /// How far the pull in progress has come down.
     @State private var pull: CGFloat = 0
+    /// A pull handed over and held where it was left, until PiP has the
+    /// video or has refused it.
+    @State private var holdingPull = false
+    /// A finger is on the pull. Reset by SwiftUI however the gesture ends —
+    /// `onEnded` does not run for one the system cancelled, an app switch
+    /// mid-pull, and that pull would have stayed where it was.
+    @GestureState private var isPulling = false
 
     var body: some View {
         if host.isVisible, let current = host.current {
@@ -582,7 +589,27 @@ struct PlayerStage: View {
                     .highPriorityGesture(pullDown)
                 }
             }
-            .onChange(of: host.mode) { _, _ in pull = 0 }
+            .onChange(of: host.mode) { _, _ in
+                pull = 0
+                holdingPull = false
+            }
+            .onChange(of: isPulling) { _, pulling in
+                guard !pulling, !holdingPull, pull > 0 else { return }
+                pullIsSideways = nil
+                handedOver = false
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { pull = 0 }
+            }
+            // A pull on a paused video closes the player, which takes this
+            // view away before the change above can run: the next video then
+            // opened where the last pull stopped — down in the middle of the
+            // screen, smaller, over a dimmed page — and stayed there. A player
+            // always opens with no pull on it.
+            .onAppear {
+                pull = 0
+                pullIsSideways = nil
+                handedOver = false
+                holdingPull = false
+            }
             // Hidden in PiP, not removed: PiP plays from this web view.
             // Switched in one frame — see PlayerHost's pipWatch. Hidden too
             // on its way to PiP from the 악보 stand: never seen at all.
@@ -603,6 +630,7 @@ struct PlayerStage: View {
     /// zero would swallow the taps meant for YouTube's play and pause.
     private var pullDown: some Gesture {
         DragGesture(minimumDistance: 5, coordinateSpace: .global)
+            .updating($isPulling) { _, pulling, _ in pulling = true }
             .onChanged { value in
                 if pullIsSideways == nil {
                     pullIsSideways = abs(value.translation.width) > abs(value.translation.height) * 1.5
@@ -636,6 +664,7 @@ struct PlayerStage: View {
 
     private func handOver() {
         handedOver = true
+        holdingPull = true
         host.dock()
         // Held where the finger left it while PiP takes the video — the
         // page leaves in one cut, and `pull` is reset with it (onChange of
@@ -643,6 +672,7 @@ struct PlayerStage: View {
         // animation would have finished, PiP was refused: back it goes.
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.6))
+            holdingPull = false
             if host.mode == .full, pull > 0 {
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { pull = 0 }
             }

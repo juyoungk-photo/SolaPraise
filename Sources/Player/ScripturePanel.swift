@@ -12,10 +12,48 @@
 
 import SwiftUI
 
-struct ScripturePanel: View {
-    /// Whole-chapter Psalms come from the bundle; anything else is a passage
-    /// fetched from ESV, because 개역한글 is bundled for the Psalms only.
+/// 개역개정 and 새번역, this passage, on 대한성서공회's site (OfficialBible).
+/// Above the text wherever scripture is shown, so it is not a chapter's scroll
+/// away.
+struct OfficialBibleLinks: View {
     let passage: ScriptureReference.Passage
+    var openOutside: ((URL) -> Void)? = nil
+
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("대한성서공회에서 읽기")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            ForEach(ScriptureReference.OfficialBible.allCases) { bible in
+                if let page = passage.page(in: bible) {
+                    Button {
+                        if let openOutside { openOutside(page) } else { openURL(page) }
+                    } label: {
+                        Label(bible.name, systemImage: "arrow.up.forward")
+                            .labelStyle(.titleAndIcon)
+                            .font(.caption.weight(.semibold))
+                            .fixedSize()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+}
+
+struct ScripturePanel: View {
+    /// 개역한글 comes from the bundle, any book; ESV and a third translation
+    /// are fetched.
+    let passage: ScriptureReference.Passage
+    /// How a page outside the app is opened. The player passes its own, which
+    /// carries the song into PiP first so it can be read along with.
+    var openOutside: ((URL) -> Void)? = nil
 
     @EnvironmentObject private var daily: DailyReading
     @StateObject private var store = BibleStore()
@@ -36,6 +74,8 @@ struct ScripturePanel: View {
             headerRow
 
             if isExpanded {
+                OfficialBibleLinks(passage: passage, openOutside: openOutside)
+
                 if isLoading && data == nil {
                     ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20)
                 } else if let message = errorMessage, data == nil {
@@ -50,20 +90,6 @@ struct ScripturePanel: View {
                     ScriptureAttribution(translation: data.translation)
                         .padding(.top, 2)
 
-                    // Say why there is no Korean here instead of just
-                    // showing English. Outside the Psalms the app has no
-                    // Korean text it may serve: 개역한글 is bundled for the
-                    // Psalms alone, and 새번역 and 개역개정 are licensed by
-                    // 대한성서공회 directly, through no API. Silently landing
-                    // on ESV looks like a setting stuck in the wrong place.
-                    if data.translation == .esv, !passage.isPsalms,
-                       ReadingSettings.extraVersion == nil {
-                        Text("이 본문은 영어(ESV)로만 볼 수 있습니다. 한글 개역한글은 시편만 앱에 들어 있고, 다른 번역본은 설정 → 번역본 추가에서 연결할 수 있습니다.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 2)
-                    }
                 }
             }
         }
@@ -81,10 +107,11 @@ struct ScripturePanel: View {
 
             Text(passage.display)
                 .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
 
             Spacer()
 
-            if passage.isPsalms || ReadingSettings.extraVersion != nil {
             Picker("", selection: Binding(
                 get: { shown },
                 set: { if $0.isAvailable { translation = $0 } }
@@ -97,7 +124,6 @@ struct ScripturePanel: View {
             }
             .pickerStyle(.segmented)
             .fixedSize()
-            }
 
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { isExpanded.toggle() }
@@ -132,7 +158,11 @@ struct ScripturePanel: View {
         errorMessage = nil
         defer { isLoading = false }
         do {
-            if passage.isPsalms, passage.verses == nil {
+            if shown == .krv {
+                data = BibleChapter(chapter: passage.chapter,
+                                    verses: try store.krvPassage(passage),
+                                    translation: .krv)
+            } else if passage.isPsalms, passage.verses == nil {
                 data = try await store.chapter(passage.chapter, in: shown)
             } else if shown == .extra, let version = ReadingSettings.extraVersion {
                 data = BibleChapter(
@@ -142,8 +172,6 @@ struct ScripturePanel: View {
                     translation: .extra
                 )
             } else {
-                // Everything outside the Psalms comes from a licensed source,
-                // because 개역한글 is bundled for the Psalms alone.
                 data = BibleChapter(chapter: passage.chapter,
                                     verses: try await store.esvPassage(passage.esvQuery),
                                     translation: .esv)

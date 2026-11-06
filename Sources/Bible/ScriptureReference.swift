@@ -79,7 +79,74 @@ extension ScriptureReference {
         }
 
         var isPsalms: Bool { englishBook == "Psalm" }
+
+        /// The book's code: its file in the bundle, its page on the Society's
+        /// site.
+        var bookCode: String? { ScriptureReference.bookCodes[englishBook] }
+
+        /// The verses the reference names; nil for a whole chapter.
+        var verseRange: ClosedRange<Int>? {
+            guard let verses else { return nil }
+            let ends = verses.split(separator: "-").compactMap { Int($0) }
+            guard let first = ends.first, let last = ends.last, first <= last else { return nil }
+            return first...last
+        }
+
+        /// This passage on 대한성서공회's own reading site, with its verses
+        /// marked; nil for a book the table does not know.
+        func page(in bible: OfficialBible) -> URL? {
+            guard let code = bookCode else { return nil }
+            let chapterCode = "\(code).\(chapter)"
+            var reference = chapterCode
+            if let verses {
+                let ends = verses.split(separator: "-")
+                if let first = ends.first, let last = ends.last {
+                    reference = "\(chapterCode).\(first)-\(chapterCode).\(last)"
+                }
+            }
+            return URL(string: "https://bible.bskorea.or.kr/bible/\(bible.rawValue)/\(reference)")
+        }
     }
+
+    /// 개역개정 and 새번역, read on 대한성서공회's site.
+    ///
+    /// Linked, not shown here. The Society owns both, publishes no API, and
+    /// asks a licence for text served in an app (₩1,000,000 a year and up,
+    /// by translation and downloads); its FAQ says a link to its reading site
+    /// is free. So none of their text may ever be fetched, kept or drawn by
+    /// this app, and a link stays a link until a licence says otherwise.
+    /// See bskorea.or.kr's 저작권 FAQ and 허가조건 및 사용료.
+    enum OfficialBible: String, CaseIterable, Identifiable {
+        case revised = "NKRV"
+        case newStandard = "RNKSV"
+
+        var id: String { rawValue }
+
+        var name: String {
+            switch self {
+            case .revised: return "개역개정"
+            case .newStandard: return "새번역"
+            }
+        }
+    }
+
+    /// The book codes, by the English name `books` maps to.
+    private static let bookCodes: [String: String] = [
+        "Genesis":"GEN","Exodus":"EXO","Leviticus":"LEV","Numbers":"NUM","Deuteronomy":"DEU",
+        "Joshua":"JOS","Judges":"JDG","Ruth":"RUT","1 Samuel":"1SA","2 Samuel":"2SA",
+        "1 Kings":"1KI","2 Kings":"2KI","1 Chronicles":"1CH","2 Chronicles":"2CH","Ezra":"EZR",
+        "Nehemiah":"NEH","Esther":"EST","Job":"JOB","Psalm":"PSA","Proverbs":"PRO",
+        "Ecclesiastes":"ECC","Song of Solomon":"SNG","Isaiah":"ISA","Jeremiah":"JER",
+        "Lamentations":"LAM","Ezekiel":"EZK","Daniel":"DAN","Hosea":"HOS","Joel":"JOL",
+        "Amos":"AMO","Obadiah":"OBA","Jonah":"JON","Micah":"MIC","Nahum":"NAM",
+        "Habakkuk":"HAB","Zephaniah":"ZEP","Haggai":"HAG","Zechariah":"ZEC","Malachi":"MAL",
+        "Matthew":"MAT","Mark":"MRK","Luke":"LUK","John":"JHN","Acts":"ACT","Romans":"ROM",
+        "1 Corinthians":"1CO","2 Corinthians":"2CO","Galatians":"GAL","Ephesians":"EPH",
+        "Philippians":"PHP","Colossians":"COL","1 Thessalonians":"1TH","2 Thessalonians":"2TH",
+        "1 Timothy":"1TI","2 Timothy":"2TI","Titus":"TIT","Philemon":"PHM","Hebrews":"HEB",
+        "James":"JAS","1 Peter":"1PE","2 Peter":"2PE","1 John":"1JN","2 John":"2JN",
+        "3 John":"3JN","Jude":"JUD","Revelation":"REV"
+    ]
 
     /// Korean book names as the church actually writes them, mapped to what
     /// Crossway's API expects.

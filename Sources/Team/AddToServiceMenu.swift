@@ -24,19 +24,46 @@ struct AddToServiceMenu<Label: View>: View {
 
     var body: some View {
         let services = team.services.filter { !$0.isPast && !$0.isRehearsal }.prefix(8)
-        if !services.isEmpty, TeamSheetSource.current != nil {
+        // There whenever the app has a team, whatever has been read so far.
+        // It used to vanish until the sheet had been read, which on a device
+        // not yet past the 예배 tab was a button that simply did not exist.
+        if TeamSheetSource.current != nil {
             Menu {
-                ForEach(Array(services)) { service in
-                    Button {
-                        Task { await add(to: service) }
-                    } label: {
-                        Text(service.date.formatted(.dateTime.month().day().weekday())
-                             + " " + service.title)
+                if !services.isEmpty {
+                    ForEach(Array(services)) { service in
+                        Button {
+                            Task { await add(to: service) }
+                        } label: {
+                            Text(service.date.formatted(.dateTime.month().day().weekday())
+                                 + " " + service.title)
+                        }
+                    }
+                } else if team.isLoading {
+                    Text("예배 일정을 읽는 중…")
+                } else if !team.services.isEmpty {
+                    Text("다가오는 예배가 없습니다")
+                } else {
+                    Button("예배 일정 불러오기", systemImage: "arrow.clockwise") {
+                        Task { await readServices() }
+                    }
+                    if team.isGuest || !team.canRead {
+                        Button("로그인", systemImage: "person.crop.circle") {
+                            _ = team.ensureAccount("콘티에 곡을 넣으려면")
+                        }
                     }
                 }
             } label: {
                 label
             }
+        }
+    }
+
+    private func readServices() async {
+        guard let sheetId = TeamSheetSource.current else { return }
+        await team.load(sheetId: sheetId)
+        if team.services.isEmpty {
+            Toast.shared.show("예배 일정을 읽지 못했습니다 — 예배 탭에서 확인하세요",
+                              symbol: "exclamationmark.triangle.fill", tint: .orange)
         }
     }
 
