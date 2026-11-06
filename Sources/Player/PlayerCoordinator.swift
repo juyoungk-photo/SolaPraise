@@ -133,6 +133,16 @@ final class PlayerCoordinator: NSObject, ObservableObject {
     /// Set when PiP was started by leaving the app, so returning can put
     /// the video back where it was. A PiP the viewer started stays.
     private var startedForLeaving = false
+    /// Out of PiP was asked for and the video has not said it is back.
+    /// Kept until it does: WebKit can ignore the request — see
+    /// replaceWebViewStuckInPictureInPicture.
+    private var exitPending = false
+    private var exitWatch: Task<Void, Never>?
+    /// Where to pick up in a replaced web view, once its player is ready.
+    private var resumeAt: Double?
+    /// Counts the web views this player has had. FocusPlayerView is
+    /// identified by it, so a replaced one is built anew.
+    @Published private(set) var webViewGeneration = 0
 
     /// Builds the player document, or returns the one already running.
     func hostedWebView() -> WKWebView {
@@ -526,6 +536,9 @@ final class PlayerCoordinator: NSObject, ObservableObject {
         canPictureInPicture = false
         isPictureInPicture = false
         backgroundPause?.cancel()
+        exitWatch?.cancel()
+        exitPending = false
+        resumeAt = nil
     }
 }
 
@@ -654,6 +667,69 @@ extension PlayerCoordinator {
         webView.evaluateJavaScript(
             "var v = document.querySelector('video'); if (v) { v.webkitSetPresentationMode('\(mode)'); } true;",
             in: frame, in: .page) { _ in }
+        exitWatch?.cancel()
+        exitPending = !on
+        if !on { watchForStuckExit() }
+    }
+
+    /// Two seconds is long past the system's own animation back, which is
+    /// under one; a request that lands is never touched by this.
+    private func watchForStuckExit() {
+        exitWatch = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled, self.exitPending else { return }
+            // Away again meanwhile: looked at again on return (didReturn).
+            guard UIApplication.shared.applicationState == .active else { return }
+            guard self.isPictureInPicture else {
+                self.exitPending = false
+                return
+            }
+            self.replaceWebViewStuckInPictureInPicture()
+        }
+    }
+
+    /// The one way out once WebKit will not let go of the video.
+    ///
+    /// PiP asked for on the way out of the app (willLeave) may never start:
+    /// seen on the iPad simulator, every few times out, rotated or not — iOS
+    /// held the request until the app next left, and no
+    /// `enterpictureinpicture` came. Until it does, WebKit keeps a window
+    /// of its own over the whole app, with the video in it, and takes every
+    /// touch — and drops the request to come back, so `webkitPresentationMode`
+    /// stays 'picture-in-picture'. Without this the player page stayed hidden
+    /// for good (mode .pip) behind a video band that was really that window,
+    /// and nothing in the app could be pressed.
+    ///
+    /// Asking again, webkitExitFullscreen, closeAllMediaPresentations and
+    /// taking the <video>'s source away were all tried on a stuck player:
+    /// none closes that window. It goes with the web view. The song comes
+    /// back where it was, with a moment's break in the sound — this is why
+    /// it is the last resort, and the document is otherwise never rebuilt.
+    private func replaceWebViewStuckInPictureInPicture() {
+        guard let videoId = loadedVideoId, webView != nil else { return }
+        #if DEBUG
+        print("[FocusPlayer] PiP would not end — replacing the web view")
+        #endif
+        exitPending = false
+        resumeAt = currentTime
+        webView?.configuration.userContentController
+            .removeScriptMessageHandler(forName: Self.messageName)
+        webView?.stopLoading()
+        webView = nil
+        documentReady = false
+        mediaFrame = nil
+        canPictureInPicture = false
+        // Here rather than from the view's make: the view takes this one
+        // (hostedWebView), and present() sees the song already loaded.
+        _ = hostedWebView()
+        serve(videoId: videoId)
+        webViewGeneration += 1
+        // While `state` still says playing: PlayerHost brings the page back.
+        isPictureInPicture = false
+        state = .unstarted
+        isReady = false
+        currentTime = 0
+        watchForSilentFailure(videoId: videoId)
     }
 
     /// Leaving the app: into PiP if a song is playing, otherwise paused.
@@ -744,8 +820,9 @@ extension PlayerCoordinator {
 
     private func didReturn() {
         backgroundPause?.cancel()
-        if startedForLeaving {
+        if startedForLeaving || exitPending {
             startedForLeaving = false
+            exitPending = false
             if isPictureInPicture { setPictureInPicture(false) }
         }
     }
@@ -847,6 +924,10 @@ extension PlayerCoordinator: WKScriptMessageHandler {
             documentReady = true
             noteAlive()
             if let d = body["duration"] as? Double { duration = d }
+            if let resumeAt {
+                self.resumeAt = nil
+                seek(to: resumeAt)
+            }
 
         case "state":
             let raw = (body["state"] as? Int) ?? -1
@@ -905,6 +986,7 @@ extension PlayerCoordinator: WKScriptMessageHandler {
 
         case "pip":
             isPictureInPicture = (body["mode"] as? String) == "picture-in-picture"
+            if !isPictureInPicture { exitPending = false }
             #if DEBUG
             print("[FocusPlayer] pip \(isPictureInPicture) \(CACurrentMediaTime())")
             #endif
