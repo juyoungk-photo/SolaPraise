@@ -52,7 +52,7 @@ struct WorshipFilterRow: View {
                 }
                 Button(action: addTopic) {
                     Label("주제", systemImage: "plus")
-                        .font(.caption2.weight(.medium))
+                        .font(.dense(.caption2).weight(.medium))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -89,7 +89,7 @@ struct WorshipFilterRow: View {
             }
             // Plain on 곡, the usual; filled when it is set to something
             // else, so a feed of only long sets says why.
-            .font(.caption2.weight(.medium))
+            .font(.dense(.caption2).weight(.medium))
             .foregroundStyle(length == .song ? Color.primary : Color.white)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)

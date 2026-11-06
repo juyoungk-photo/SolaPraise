@@ -16,6 +16,9 @@
 #  App Store installs one. The iOS bundle copied on its own does not open
 #  ("incorrect executable format").
 #
+#  macOS asks about the developer on a new build's first launch, and the
+#  app shows no window until that is answered.
+#
 #  Run:
 #      Tools/install-mac.sh
 #
@@ -55,3 +58,4 @@ ln -s Wrapper/SolaPraise.app "$TARGET/WrappedBundle"
 
 open "$TARGET"
 echo "Installed $TARGET ($(git rev-parse --short HEAD))"
+echo "If no window appears, look for a macOS prompt about the developer."

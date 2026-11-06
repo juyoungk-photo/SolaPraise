@@ -114,7 +114,7 @@ struct WorshipFeedView: View {
                     SongLibraryView(onSearch: { searchText = $0 })
                 }
                 .sheet(item: $addTarget) { AddToPlaylistSheet(video: $0) }
-                .refreshable { await refresh() }
+                .feedRefreshable { await refresh() }
                 .task { await refreshIfNeeded() }
                 #if DEBUG
                 .onAppear { if let query = DebugHarness.searchQuery { searchText = query } }
@@ -146,7 +146,7 @@ struct WorshipFeedView: View {
                 Label("\(quota.searchesRemaining)", systemImage: "magnifyingglass")
                     // Toolbars default Labels to icon-only, which hides the count.
                     .labelStyle(.titleAndIcon)
-                    .font(.caption.monospacedDigit())
+                    .font(.dense(.caption).monospacedDigit())
                     .foregroundStyle(quota.canSearch ? Color.secondary : Color.orange)
                     .fixedSize()
                     .accessibilityLabel("\(quota.searchesRemaining) of \(QuotaLedger.dailySearchLimit) searches left today")
@@ -270,15 +270,15 @@ struct WorshipFeedView: View {
                 Button { playSet(next.songs, from: 0) } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "music.note.list")
-                            .font(.caption)
+                            .font(.dense(.caption))
                             .foregroundStyle(.tint)
                         VStack(alignment: .leading, spacing: 1) {
                             Text("이번 주 찬양")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.dense(.subheadline).weight(.semibold))
                                 .foregroundStyle(Color.primary)
                             Text(RosterMessage.day(next.service.date) + " " + next.service.title
                                  + " · \(next.songs.count)곡")
-                                .font(.caption)
+                                .font(.dense(.caption))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 8)
@@ -298,14 +298,14 @@ struct WorshipFeedView: View {
                             Button { playSet(next.songs, from: index) } label: {
                                 HStack(spacing: 5) {
                                     Text("\(index + 1)")
-                                        .font(.caption2.monospacedDigit().weight(.bold))
+                                        .font(.dense(.caption2).monospacedDigit().weight(.bold))
                                         .foregroundStyle(.tint)
                                     Text(PlanSongTitle.split(song.title).title)
-                                        .font(.caption)
+                                        .font(.dense(.caption))
                                         .lineLimit(1)
                                     if let key = song.key, !key.isEmpty {
                                         Text(key)
-                                            .font(.caption2.weight(.semibold))
+                                            .font(.dense(.caption2).weight(.semibold))
                                             .foregroundStyle(.secondary)
                                     }
                                 }
@@ -351,7 +351,7 @@ struct WorshipFeedView: View {
                     if !pinnedPlaylists.isEmpty || !pinnedVideos.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Label("고정됨", systemImage: "pin.fill")
-                                .font(.footnote.weight(.semibold))
+                                .font(.dense(.footnote).weight(.semibold))
                                 .foregroundStyle(.secondary)
 
                             ForEach(pinnedPlaylists) { playlist in
@@ -373,6 +373,9 @@ struct WorshipFeedView: View {
                                         }
                                     }
                                     PlaylistPinButton(playlist: playlist, purpose: .worship) {
+                                        try? modelContext.save()
+                                    }
+                                    PlaylistMoveButton(playlist: playlist, to: .word) {
                                         try? modelContext.save()
                                     }
                                 }
@@ -401,7 +404,7 @@ struct WorshipFeedView: View {
                                 .contextMenu {
                                     pinToggle(video)
                                     SheetMusicMenu(title: video.title, channel: video.channelTitle) {
-                                        Label("공식 악보 찾기",
+                                        Label("악보 검색",
                                               systemImage: "doc.text.magnifyingglass")
                                     }
                                     AudioSourceMenu(title: video.title,
@@ -452,13 +455,13 @@ struct WorshipFeedView: View {
                         Text(channelFilter == nil && topicFilter == nil
                              ? "아직 불러온 영상이 없습니다. 아래로 당겨 새로고침하세요."
                              : "이 필터에 해당하는 영상이 없습니다.")
-                            .font(.footnote)
+                            .font(.dense(.footnote))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 16)
                     }
 
                 if let message = feed.errorMessage {
-                    Text(message).font(.caption).foregroundStyle(.orange)
+                    Text(message).font(.dense(.caption)).foregroundStyle(.orange)
                         .padding(.horizontal, 16)
                 }
 
@@ -506,7 +509,7 @@ struct WorshipFeedView: View {
                     }
                 } else {
                     Text("내 채널과 주제에는 「\(trimmedSearch)」이(가) 없습니다.")
-                        .font(.footnote)
+                        .font(.dense(.footnote))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 16)
                 }
@@ -540,10 +543,10 @@ struct WorshipFeedView: View {
                                 .lineLimit(1)
                             Spacer()
                             Text("오늘 \(quota.searchesRemaining)회 남음")
-                                .font(.caption.monospacedDigit())
+                                .font(.dense(.caption).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
-                        .font(.subheadline)
+                        .font(.dense(.subheadline))
                     }
                     .buttonStyle(.bordered)
                     .disabled(isSearching || !quota.canSearch || trimmedSearch.isEmpty)
@@ -556,7 +559,7 @@ struct WorshipFeedView: View {
             }
             if let searchError {
                 Text(searchError)
-                    .font(.caption)
+                    .font(.dense(.caption))
                     .foregroundStyle(.orange)
                     .padding(.horizontal, 16)
             }
@@ -774,6 +777,9 @@ struct WorshipFeedView: View {
 
     private func refreshIfNeeded() async {
         guard !channels.isEmpty || !topics.isEmpty else { return }
+        let added = channels.map(\.addedAt) + topics.map(\.createdAt)
+        guard FeedRefreshPolicy.isDue(last: FeedStore.lastFetched(.worship),
+                                      newestAddition: added.max()) else { return }
         await refresh()
     }
 
@@ -797,10 +803,10 @@ private struct TopicSection: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("From “\(topic.label)”")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.dense(.subheadline).weight(.semibold))
                 Spacer()
                 Text("\(videos.count)")
-                    .font(.caption.monospacedDigit())
+                    .font(.dense(.caption).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 16)
@@ -826,9 +832,9 @@ private struct ResultSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text(title).font(.subheadline.weight(.semibold))
+                Text(title).font(.dense(.subheadline).weight(.semibold))
                 Text(subtitle)
-                    .font(.caption2)
+                    .font(.dense(.caption2))
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 16)
@@ -851,9 +857,9 @@ private struct ResultSection: View {
                 HStack(spacing: 10) {
                     Thumbnail(url: video.thumbnailURL, width: 88, height: 50)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(video.title).font(.footnote).lineLimit(2)
+                        Text(video.title).font(.dense(.footnote)).lineLimit(2)
                         if let channel = video.channelTitle {
-                            Text(channel).font(.caption2).foregroundStyle(.secondary)
+                            Text(channel).font(.dense(.caption2)).foregroundStyle(.secondary)
                         }
                     }
                     Spacer(minLength: 0)
@@ -887,22 +893,40 @@ private struct VersionGroup<First: View, Others: View>: View {
                 Button {
                     withAnimation(.snappy(duration: 0.25)) { open.toggle() }
                 } label: {
-                    HStack(spacing: 4) {
+                    // A filled button, not a caption: as small text under
+                    // the row it was missed, and the other versions with it.
+                    HStack(spacing: 5) {
                         Image(systemName: "square.stack")
+                            .foregroundStyle(.tint)
                         Text(open ? "버전 접기" : "다른 버전 \(count - 1)개")
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 8, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.tint)
                             .rotationEffect(.degrees(open ? 180 : 0))
                     }
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.tint)
-                    .padding(.leading, 16 + 88 + 10)
+                    .font(.dense(.footnote).weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.18)))
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .padding(.leading, 16 + 88 + 10)
                 if open {
+                    // Indented, on a card with a rule down its edge: what
+                    // belongs to the song above, not the next results.
                     VStack(alignment: .leading, spacing: 8) { others }
-                        .padding(.vertical, 6)
-                        .background(Color.primary.opacity(0.04))
+                        .padding(.vertical, 8)
+                        .background(Color.primary.opacity(0.04),
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Color.accentColor.opacity(0.5))
+                                .frame(width: 3)
+                                .padding(.vertical, 8)
+                        }
+                        .padding(.leading, 28)
+                        .padding(.trailing, 12)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
@@ -920,9 +944,9 @@ private struct RemoteResultSection: View {
         let groups = SongGroups.group(results, title: \.title, channel: { $0.snippet?.channelTitle })
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text("YouTube 전체 검색 결과").font(.subheadline.weight(.semibold))
+                Text("YouTube 전체 검색 결과").font(.dense(.subheadline).weight(.semibold))
                 Text(groups.count == results.count ? "\(results.count)개" : "\(groups.count)곡 · 영상 \(results.count)개")
-                    .font(.caption2)
+                    .font(.dense(.caption2))
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 16)
@@ -943,9 +967,9 @@ private struct RemoteResultSection: View {
                 HStack(spacing: 10) {
                     Thumbnail(url: result.snippet?.thumbnails?.best, width: 88, height: 50)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(result.title).font(.footnote).lineLimit(2)
+                        Text(result.title).font(.dense(.footnote)).lineLimit(2)
                         if let channel = result.snippet?.channelTitle {
-                            Text(channel).font(.caption2).foregroundStyle(.secondary)
+                            Text(channel).font(.dense(.caption2)).foregroundStyle(.secondary)
                         }
                         // Publish date, length and views — the three
                         // things that separate one upload of a song
@@ -964,7 +988,7 @@ private struct RemoteResultSection: View {
                                 Text(WatchScreen.compactCount(views)).monospacedDigit()
                             }
                         }
-                        .font(.caption2)
+                        .font(.dense(.caption2))
                         .foregroundStyle(.tertiary)
                     }
                     Spacer(minLength: 0)

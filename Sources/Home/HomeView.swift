@@ -273,7 +273,7 @@ struct HomeView: View {
             .fullScreenCover(isPresented: $showReading) {
                 ReadingView { showReading = false }
             }
-            .refreshable { await refreshFeeds() }
+            .feedRefreshable { await refreshFeeds() }
             .task {
                 seedDefaultsIfEmpty()
                 removeObsoleteSearchCards()
@@ -357,21 +357,18 @@ struct HomeView: View {
     @ViewBuilder
     private func cardView(_ card: HomeCard) -> some View {
         ZStack(alignment: .topTrailing) {
-            // The search card's subtitle is the count left, which only it
-            // observes.
-            QuotaCount { quota in
-                HomeCardView(
-                    card: card,
-                    subtitle: card.kind == .search ? "\(quota.searchesRemaining)회 남음" : subtitle(for: card),
-                    thumbnailURL: thumbnail(for: card),
-                    isRead: card.kind == .reading ? daily.isCurrentRead : false,
-                    // Only the 시편 card steps. 시편 듣기 reads the same
-                    // `daily.chapter`, so it follows along without a second pair
-                    // of buttons competing for the same value.
-                    // 시편 steps its chapter, which is the same thing as its
-                    // day. A channel card steps through that channel's episodes.
-                    onStep: stepper(for: card)
-                )
+            // The search card's subtitle is the count left, and only it
+            // observes the ledger. Every card used to: each API call of a
+            // feed refresh worked out every card again, on whichever tab
+            // was showing.
+            Group {
+                if card.kind == .search {
+                    QuotaCount { quota in
+                        cardFace(card, subtitle: "\(quota.searchesRemaining)회 남음")
+                    }
+                } else {
+                    cardFace(card, subtitle: subtitle(for: card))
+                }
             }
             // A tap gesture rather than a Button. Wrapping the card in
             // `Button { } label: { }` inside this nesting — ZStack in an
@@ -401,6 +398,21 @@ struct HomeView: View {
                 .padding(8)
             }
         }
+    }
+
+    private func cardFace(_ card: HomeCard, subtitle: String?) -> some View {
+        HomeCardView(
+            card: card,
+            subtitle: subtitle,
+            thumbnailURL: thumbnail(for: card),
+            isRead: card.kind == .reading ? daily.isCurrentRead : false,
+            // Only the 시편 card steps. 시편 듣기 reads the same
+            // `daily.chapter`, so it follows along without a second pair
+            // of buttons competing for the same value.
+            // 시편 steps its chapter, which is the same thing as its
+            // day. A channel card steps through that channel's episodes.
+            onStep: stepper(for: card)
+        )
     }
 
     /// Only 오늘의 시편 carries the arrows; everything else follows the day

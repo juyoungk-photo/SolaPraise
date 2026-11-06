@@ -188,6 +188,7 @@ enum DefaultChannels {
 
         seedPlaylists(context: context, defaults: defaults)
         seedPinnedVideos(context: context, defaults: defaults)
+        refilePreachingSeries(context: context, defaults: defaults)
 
         guard added > 0 else { return }
         defaults.set(Array(seeded), forKey: seededKey)
@@ -230,6 +231,21 @@ enum DefaultChannels {
 
         guard added > 0 else { return }
         defaults.set(Array(seeded), forKey: key)
+        try? context.save()
+    }
+
+    /// R.T. 켄달's series is preaching, and it was pinned under 찬양 from a
+    /// home card. Once per device, so moving it back with 찬양으로 옮기기 stays.
+    @MainActor
+    private static func refilePreachingSeries(context: ModelContext, defaults: UserDefaults) {
+        let key = "playlists.refiledKendall"
+        guard !defaults.bool(forKey: key) else { return }
+        defaults.set(true, forKey: key)
+        let playlists = (try? context.fetch(FetchDescriptor<CachedPlaylist>())) ?? []
+        for playlist in playlists where playlist.purposeRaw == Purpose.worship.rawValue
+            && (playlist.title.contains("켄달") || playlist.title.localizedCaseInsensitiveContains("Kendall")) {
+            playlist.purposeRaw = Purpose.word.rawValue
+        }
         try? context.save()
     }
 

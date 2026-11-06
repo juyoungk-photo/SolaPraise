@@ -20,13 +20,17 @@ enum FeedGrid {
     /// 230 is upscaling. 165 is the narrowest that still fits two lines of a
     /// Korean title without truncating most of it, and it puts 5 across a
     /// portrait iPad rather than 4 oversized ones.
-    static let idealCardWidth: CGFloat = 165
+    ///
+    /// Wider on a Mac, where the text is larger (Font.dense): two lines of
+    /// it no longer fit in 165.
+    static let idealCardWidth: CGFloat = MacSupport.isMac ? 215 : 165
+    private static let widestCard: CGFloat = MacSupport.isMac ? 300 : 230
     static let spacing: CGFloat = 12
 
     /// Adaptive columns: 2 on a phone, 3–5 across iPad sizes and split views,
     /// decided by the space actually available rather than by device type —
     /// an iPad in a narrow split view deserves the phone layout.
     static var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: idealCardWidth, maximum: 230), spacing: spacing)]
+        [GridItem(.adaptive(minimum: idealCardWidth, maximum: widestCard), spacing: spacing)]
     }
 }

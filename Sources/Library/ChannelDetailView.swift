@@ -68,7 +68,7 @@ struct ChannelDetailView: View {
                     .padding(.top, 40)
                 } else if !videos.isEmpty {
                     Text("최근 영상")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.dense(.subheadline).weight(.semibold))
                         .padding(.horizontal, 16)
 
                     LazyVGrid(columns: columns, spacing: 16) {
@@ -83,12 +83,12 @@ struct ChannelDetailView: View {
                 if isLoadingPlaylist {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("불러오는 중…").font(.caption).foregroundStyle(.secondary)
+                        Text("불러오는 중…").font(.dense(.caption)).foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, 16)
                 }
                 if let errorMessage {
-                    Text(errorMessage).font(.caption).foregroundStyle(.orange)
+                    Text(errorMessage).font(.dense(.caption)).foregroundStyle(.orange)
                         .padding(.horizontal, 16)
                 }
 
@@ -129,7 +129,7 @@ struct ChannelDetailView: View {
                 }
             }
         }
-        .refreshable { await refresh() }
+        .feedRefreshable { await refresh() }
         .task { if videos.isEmpty { await refresh() } }
         .task(id: channelManager.isSignedIn || auth.isSignedIn) {
             managesChannel = SharedListPublisher.knownManagedChannels.contains(channel.youtubeChannelId)
@@ -174,15 +174,15 @@ struct ChannelDetailView: View {
             } label: {
                 HStack(spacing: 6) {
                     Text("재생목록")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.dense(.subheadline).weight(.semibold))
                     Text("\(playlists.count)")
-                        .font(.caption.monospacedDigit())
+                        .font(.dense(.caption).monospacedDigit())
                         .foregroundStyle(.secondary)
                     Spacer()
                     if playlists.count > Self.playlistPreviewCount {
-                        Text("전체 보기").font(.caption)
+                        Text("전체 보기").font(.dense(.caption))
                     }
-                    Image(systemName: "chevron.right").font(.caption2)
+                    Image(systemName: "chevron.right").font(.dense(.caption2))
                 }
                 .foregroundStyle(Color.primary)
                 .padding(.horizontal, 16)
@@ -192,7 +192,7 @@ struct ChannelDetailView: View {
             if !years.isEmpty { yearChips }
             if let year, gridPlaylists.isEmpty {
                 Text("\(String(year))년 재생목록이 없습니다.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.dense(.caption)).foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
             }
 
@@ -325,7 +325,7 @@ struct PlaylistBar: View {
 
     private func badge(_ text: String, _ color: Color) -> some View {
         Text(text)
-            .font(.caption2.weight(.semibold))
+            .font(.dense(.caption2).weight(.semibold))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(Capsule().fill(color.opacity(0.18)))
@@ -337,11 +337,11 @@ struct PlaylistBar: View {
             Image(systemName: playlist.isCollaborative
                   ? "person.2.fill"
                   : (playlist.isPinned ? "pin.fill" : "list.bullet.rectangle.portrait"))
-                .font(.caption)
+                .font(.dense(.caption))
                 .foregroundStyle(.tint)
 
             Text(playlist.title)
-                .font(.subheadline)
+                .font(.dense(.subheadline))
                 .lineLimit(1)
                 .foregroundStyle(Color.primary)
 
@@ -365,12 +365,12 @@ struct PlaylistBar: View {
             // reads as an empty playlist.
             if playlist.itemCount > 0 {
                 Text("\(playlist.itemCount)")
-                    .font(.caption.monospacedDigit())
+                    .font(.dense(.caption).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
 
             Image(systemName: "play.circle.fill")
-                .font(.body)
+                .font(.dense(.body))
                 .foregroundStyle(.tint)
         }
         .padding(.horizontal, 12)
@@ -397,16 +397,16 @@ struct ChannelPlaylistRow: View {
                 HStack(spacing: 4) {
                     if playlist.isPinned {
                         Image(systemName: "pin.fill")
-                            .font(.caption2)
+                            .font(.dense(.caption2))
                             .foregroundStyle(.tint)
                     }
                     Text(playlist.title)
-                        .font(.footnote)
+                        .font(.dense(.footnote))
                         .lineLimit(2)
                         .foregroundStyle(Color.primary)
                 }
                 Text("^[\(playlist.itemCount) video](inflect: true)")
-                    .font(.caption2)
+                    .font(.dense(.caption2))
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
@@ -473,7 +473,7 @@ struct ChannelPlaylistsView: View {
                             togglePin(playlist)
                         } label: {
                             Image(systemName: playlist.isPinned ? "pin.fill" : "pin")
-                                .font(.body)
+                                .font(.dense(.body))
                                 .foregroundStyle(playlist.isPinned ? Color.accentColor : Color.secondary)
                                 .frame(width: 36, height: 36)
                                 .contentShape(Rectangle())
@@ -548,10 +548,10 @@ struct PlaylistCard: View {
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     HStack(spacing: 3) {
-                        Image(systemName: "list.bullet").font(.caption2)
+                        Image(systemName: "list.bullet").font(.dense(.caption2))
                         Text(playlist.itemCount > 0 ? "재생목록 · \(playlist.itemCount)" : "재생목록")
                     }
-                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .font(.dense(.caption2).weight(.semibold).monospacedDigit())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 4))
@@ -560,10 +560,10 @@ struct PlaylistCard: View {
             }
             HStack(spacing: 4) {
                 if playlist.isPinned {
-                    Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.tint)
+                    Image(systemName: "pin.fill").font(.dense(.caption2)).foregroundStyle(.tint)
                 }
                 Text(playlist.title)
-                    .font(.subheadline)
+                    .font(.dense(.subheadline))
                     .lineLimit(2)
                     .foregroundStyle(Color.primary)
             }
@@ -594,12 +594,12 @@ struct SharedListPublishCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle(isOn: $isOn) {
                 Label("멤버에게 자동 공유", systemImage: "person.2.wave.2")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.dense(.subheadline).weight(.semibold))
             }
             Text("이 채널을 관리하는 계정이면, 일부 공개 재생목록과 새로 올라온 영상을 교회 공유 폴더의 「관심 채널」 시트에 올립니다. "
                  + "목록은 교회 암호로 암호화되어, 폴더 링크만으로는 읽을 수 없습니다. 멤버는 같은 암호를 한 번 입력합니다. "
                  + "앱을 열 때마다(한 시간에 한 번까지) 새 영상을 더합니다. 비공개 영상은 올리지 않습니다.")
-                .font(.caption)
+                .font(.dense(.caption))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             // Whose eyes the channel is read through: only an account that
@@ -607,15 +607,15 @@ struct SharedListPublishCard: View {
             HStack {
                 if manager.isSignedIn {
                     Label("채널 관리 계정 \(manager.email ?? "")", systemImage: "person.badge.key")
-                        .font(.caption)
+                        .font(.dense(.caption))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
                     Button("해제") { manager.signOut() }
-                        .font(.caption)
+                        .font(.dense(.caption))
                 } else {
                     Label(auth.email.map { "YouTube 계정 \($0)" } ?? "", systemImage: "person.badge.key")
-                        .font(.caption)
+                        .font(.dense(.caption))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
@@ -624,10 +624,10 @@ struct SharedListPublishCard: View {
             if hasPassword {
                 HStack {
                     Label("교회 암호가 이 기기에 저장되어 있습니다", systemImage: "lock.fill")
-                        .font(.caption)
+                        .font(.dense(.caption))
                     Spacer()
                     Button("바꾸기") { hasPassword = false }
-                        .font(.caption)
+                        .font(.dense(.caption))
                 }
             } else {
                 HStack {
@@ -647,7 +647,7 @@ struct SharedListPublishCard: View {
                 ProgressView().controlSize(.small)
             } else if let outcome {
                 Text(outcome.message)
-                    .font(.caption)
+                    .font(.dense(.caption))
                     .foregroundStyle(isProblem(outcome) ? Color.orange : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -702,9 +702,9 @@ struct ChurchPasswordCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("교회 멤버 암호", systemImage: "lock")
-                .font(.subheadline.weight(.semibold))
+                .font(.dense(.subheadline).weight(.semibold))
             Text("교회가 일부 공개 예배 목록을 암호로 잠가 두었습니다. 교회에서 받은 암호를 한 번 입력하면 이 기기에서 계속 보입니다.")
-                .font(.caption)
+                .font(.dense(.caption))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -721,7 +721,7 @@ struct ChurchPasswordCard: View {
             }
             if wrong {
                 Text("암호가 맞지 않습니다.")
-                    .font(.caption)
+                    .font(.dense(.caption))
                     .foregroundStyle(.orange)
             }
         }

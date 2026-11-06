@@ -15,6 +15,7 @@
 //  so text and cards read small, more so on a display running a scaled
 //  resolution. The window is scaled back up here rather than the fonts and
 //  cards one by one, so sheets and everything else presented in it come too.
+//  The densest screens are a little larger again (Font.dense).
 //
 
 import SwiftUI
@@ -27,6 +28,25 @@ enum MacSupport {
     /// 1.3 undoes the 77%: a point on screen as large as a point elsewhere on the Mac.
     static let defaultScale = 1.3
     static let scales = [1.0, 1.15, 1.3, 1.5]
+}
+
+// MARK: - Text
+
+extension Font {
+    /// A text style for a dense screen, a little larger on a Mac: 찬양's cards
+    /// and the 재생목록 rows are set in footnotes and captions, which still
+    /// read small there once the window is scaled. Sizes rather than
+    /// `.dynamicTypeSize`, which a Mac ignores: the rows did not change at all.
+    static func dense(_ style: Font.TextStyle) -> Font {
+        guard MacSupport.isMac else { return .system(style) }
+        switch style {
+        case .caption2: return .system(size: 14)
+        case .caption: return .system(size: 15)
+        case .footnote: return .system(size: 16)
+        case .subheadline: return .system(size: 18)
+        default: return .system(size: 20)
+        }
+    }
 }
 
 // MARK: - Search

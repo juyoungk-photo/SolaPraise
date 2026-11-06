@@ -141,7 +141,7 @@ struct PlaylistLibraryView: View {
                         Spacer()
                         Button { showAddChannel = true } label: {
                             Label("추가", systemImage: "plus")
-                                .font(.caption)
+                                .font(.dense(.caption))
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.mini)
@@ -215,7 +215,7 @@ struct PlaylistLibraryView: View {
                                 if let key = song.detectedKey { Text(key) }
                                 if song.hasLyrics { Text("· 가사") }
                             }
-                            .font(.caption)
+                            .font(.dense(.caption))
                             .foregroundStyle(.secondary)
                         }
                     }
@@ -249,12 +249,12 @@ struct PlaylistLibraryView: View {
                         ProgressView().controlSize(.small)
                         Text("불러오는 중…")
                     }
-                    .font(.subheadline)
+                    .font(.dense(.subheadline))
                     .foregroundStyle(.secondary)
                 } else if let message = state.errorMessage, state.value == nil {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(message)
-                            .font(.subheadline)
+                            .font(.dense(.subheadline))
                             .foregroundStyle(.secondary)
                         Button("다시 시도") { Task { await load() } }
                             .buttonStyle(.bordered)
@@ -263,7 +263,7 @@ struct PlaylistLibraryView: View {
                     .padding(.vertical, 2)
                 } else if state.value?.isEmpty ?? false {
                     Text("YouTube에서 만든 재생목록이 여기에 보입니다.")
-                        .font(.subheadline)
+                        .font(.dense(.subheadline))
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(state.value ?? []) { playlist in
@@ -286,7 +286,7 @@ struct PlaylistLibraryView: View {
                         // Another of your accounts' playlists, without a
                         // trip to 설정.
                         Button("변경") { Task { await auth.switchAccount() } }
-                            .font(.caption)
+                            .font(.dense(.caption))
                             .buttonStyle(.borderless)
                             .textCase(nil)
                     }
@@ -303,7 +303,7 @@ struct PlaylistLibraryView: View {
     private var signInRow: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("내 YouTube 재생목록을 보고 편집하려면 YouTube 계정이 필요합니다.")
-                .font(.subheadline)
+                .font(.dense(.subheadline))
                 .foregroundStyle(.secondary)
             AccountSignInButton(role: .youtube, prominent: true) { await auth.signIn() }
         }
@@ -328,7 +328,7 @@ struct PlaylistLibraryView: View {
                     .foregroundStyle(Color.accentColor)
             }
             Text(channel.shortTitle)
-                .font(.caption.weight(.medium))
+                .font(.dense(.caption).weight(.medium))
                 .foregroundStyle(Color.primary)
                 .lineLimit(1)
         }
@@ -369,7 +369,7 @@ private struct PlaylistRow: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(playlist.title)
-                    .font(.body)
+                    .font(.dense(.body))
                     .lineLimit(2)
 
                 HStack(spacing: 6) {
@@ -378,7 +378,7 @@ private struct PlaylistRow: View {
                     Label(playlist.privacy.label, systemImage: playlist.privacy.symbolName)
                         .labelStyle(.titleAndIcon)
                 }
-                .font(.caption)
+                .font(.dense(.caption))
                 .foregroundStyle(.secondary)
             }
         }

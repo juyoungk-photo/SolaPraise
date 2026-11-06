@@ -2,9 +2,9 @@
 //  SheetMusicMenu.swift
 //  SolaPraise
 //
-//  The 악보 찾기 menu, shared by every screen that names a song — and
-//  shaped by the song: its team's own links and store first, then searches
-//  that carry the title and the team rather than the raw upload title.
+//  The 악보 검색 menu, shared by every screen that names a song — and
+//  shaped by the song: searches that carry the title and the team rather
+//  than the raw upload title, its team's own links, then the stores.
 //
 
 import SwiftUI
@@ -53,28 +53,21 @@ struct SheetMusicLinks: View {
         return nil
     }
 
-    /// Top to bottom: 악보 검색 for this song, then the official chart when
-    /// there is one, then the big English-language catalogues. The search
-    /// is what is used most; the catalogues rarely carry Korean songs.
+    /// Top to bottom: the search for this song, which is what is used most;
+    /// the team's own links; then everywhere that sells charts, in one place
+    /// — the team's own store first, and only that team's.
     var body: some View {
         let plan = SheetMusicSources.plan(title: title, channel: channel)
         Section("「\(plan.song)」 \(plan.context)") {
             Button {
                 if let url = plan.searchURL { openURL(url) }
             } label: {
-                Label("악보 검색", systemImage: "magnifyingglass")
+                Label("웹에서 검색", systemImage: "magnifyingglass")
             }
             Button {
                 if let url = plan.imageSearchURL { openURL(url) }
             } label: {
-                Label("악보 이미지 (큰 사이즈)", systemImage: "photo")
-            }
-            ForEach(SheetMusicSources.shops) { shop in
-                Button {
-                    if let url = plan.url(for: shop) { openURL(url) }
-                } label: {
-                    Text(shop.name)
-                }
+                Label("이미지로 검색 (큰 사이즈)", systemImage: "photo")
             }
         }
         if !published.isEmpty {
@@ -84,18 +77,14 @@ struct SheetMusicLinks: View {
                 }
             }
         }
-        if let publisher = plan.publisher {
-            Section("\(publisher.name) 공식 악보") {
+        Section("악보 스토어") {
+            if let publisher = plan.publisher {
                 Button {
                     if let url = plan.url(for: publisher.store) { openURL(url) }
                 } label: {
-                    Label(publisher.store.name, systemImage: "checkmark.seal")
+                    Label("\(publisher.store.name) · 공식", systemImage: "checkmark.seal")
                 }
             }
-        }
-        // The big catalogues, searched on their own pages — English title
-        // when the upload carries one.
-        Section("악보 스토어") {
             ForEach(SheetMusicSources.stores) { store in
                 Button {
                     if let url = plan.url(for: store) { openURL(url) }

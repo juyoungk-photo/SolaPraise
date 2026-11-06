@@ -14,6 +14,16 @@ import Foundation
 import SwiftData
 import SwiftUI
 
+extension View {
+    /// `.refreshable` with the fetch outside its task. SwiftUI cancels that
+    /// task when the screen redraws, and a fetch redraws it (isRefreshing): on
+    /// a pull every channel failed as cancelled the moment it began, and the
+    /// feed quietly stayed as it was.
+    func feedRefreshable(_ fetch: @escaping () async -> Void) -> some View {
+        refreshable { await Task { await fetch() }.value }
+    }
+}
+
 @MainActor
 final class FeedStore: ObservableObject {
 
@@ -23,6 +33,16 @@ final class FeedStore: ObservableObject {
 
     private let rss: YouTubeRSSClient
     private static let lastRefreshKey = "feed.lastRefreshedAt"
+
+    /// When a feed was last fetched, by purpose: a fetch of 말씀 says nothing
+    /// about 찬양. A fetch of everything counts for each.
+    static func lastFetched(_ purpose: Purpose) -> Date? {
+        UserDefaults.standard.object(forKey: fetchedKey(purpose)) as? Date
+    }
+
+    private static func fetchedKey(_ purpose: Purpose) -> String {
+        "feed.lastFetchedAt." + purpose.rawValue
+    }
 
     init(rss: YouTubeRSSClient = YouTubeRSSClient()) {
         self.rss = rss
@@ -139,9 +159,19 @@ final class FeedStore: ObservableObject {
         await fillMissingPlaylistDetails(context: context, client: client)
         if let client { await addSharedListChannels(context: context, client: client) }
 
-        let now = Date()
-        lastRefreshedAt = now
-        UserDefaults.standard.set(now, forKey: Self.lastRefreshKey)
+        // A fetch cut short by leaving the tab, or one no channel answered,
+        // is not a fetch: it says nothing to 「Refreshed」 or to the next
+        // arrival, which tries again. One dead channel among the rest still
+        // counts, or it would hold the feed open forever.
+        guard !Task.isCancelled else { return }
+        if failures.count < channels.count {
+            let now = Date()
+            lastRefreshedAt = now
+            UserDefaults.standard.set(now, forKey: Self.lastRefreshKey)
+            for fetched in purpose.map({ [$0] }) ?? Purpose.allCases {
+                UserDefaults.standard.set(now, forKey: Self.fetchedKey(fetched))
+            }
+        }
 
         if !failures.isEmpty {
             errorMessage = "Couldn't refresh: \(failures.joined(separator: ", "))"

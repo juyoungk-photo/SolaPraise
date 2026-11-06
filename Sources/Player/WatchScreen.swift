@@ -348,7 +348,7 @@ struct WatchScreen: View {
 
                 HStack(spacing: 8) {
                     Text("재생목록 \(queue.count)곡")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.dense(.subheadline).weight(.semibold))
                     // Order and take out, as 순서 추가 및 조정 does — beside
                     // the count it is about, not off at the far edge.
                     if queue.count > 1 {
@@ -357,7 +357,7 @@ struct WatchScreen: View {
                                 Image(systemName: "arrow.up.arrow.down")
                                 Text("관리")
                             }
-                            .font(.caption.weight(.semibold))
+                            .font(.dense(.caption).weight(.semibold))
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(Capsule().fill(Color.accentColor.opacity(0.15)))
                         }
@@ -385,7 +385,7 @@ struct WatchScreen: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                            .font(.caption)
+                            .font(.dense(.caption))
                             .frame(width: 22)
 
                             VideoMetaRow(video: item, thumbnailWidth: 72)
@@ -403,7 +403,7 @@ struct WatchScreen: View {
                                 let chart = charts(for: item.title, videoId: item.id).first
                                 Button { standChart = chart.map { var chart = $0; chart.videoId = item.id; return chart } } label: {
                                     Image(systemName: "music.note.list")
-                                        .font(.footnote.weight(chart == nil ? .regular : .semibold))
+                                        .font(.dense(.footnote).weight(chart == nil ? .regular : .semibold))
                                         .foregroundStyle(chart == nil ? Color.secondary.opacity(0.35) : Color.accentColor)
                                         .frame(width: 36, height: 40)
                                         .contentShape(Rectangle())

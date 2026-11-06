@@ -158,7 +158,7 @@ struct LeadSheetView: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 SheetMusicMenu(title: song.title) {
-                    Label("공식 악보 찾기", systemImage: "doc.text.magnifyingglass")
+                    Label("악보 검색", systemImage: "doc.text.magnifyingglass")
                 }
 
                 AudioSourceMenu(title: song.title) {

@@ -32,22 +32,6 @@ enum SheetMusicSources {
         /// scoped to it, which only finds what a search engine indexed.
         var searchPage: String? = nil
         var id: String { name }
-
-        /// A site-scoped search rather than each shop's own query format,
-        /// which differ and change. This keeps working when they redesign.
-        func url(for title: String) -> URL? {
-            let cleaned = SheetMusicSources.clean(title)
-            let query: String
-            if let domain {
-                query = "\(cleaned) 악보 site:\(domain)"
-            } else {
-                query = "\(cleaned) 악보"
-            }
-            guard let encoded = query.addingPercentEncoding(
-                withAllowedCharacters: .urlQueryAllowed
-            ) else { return nil }
-            return URL(string: "https://www.google.com/search?q=\(encoded)")
-        }
     }
 
     // MARK: - Per song
@@ -73,23 +57,20 @@ enum SheetMusicSources {
                   marks: ["markers", "마커스"])
     ]
 
-    /// The large catalogues — licensed charts for most worship songs in
-    /// use, searched by their own search pages. SongSelect is CCLI's, which
-    /// a church holding a CCLI license may print from.
+    /// Everywhere that sells charts: the Korean shops, which carry most of
+    /// what a Korean team sings, then the large catalogues, searched by their
+    /// own pages. SongSelect is CCLI's, which a church holding a CCLI license
+    /// may print from.
     static let stores: [Source] = [
+        Source(name: "악보통", detail: "한국 CCM 악보", domain: "akbotong.com"),
+        Source(name: "마피아니스트", detail: "파트별 악보", domain: "mapianist.com"),
+        Source(name: "악보바다", detail: "찬양 악보", domain: "akbobada.com"),
         Source(name: "SongSelect (CCLI)", detail: "교회 라이선스로 출력 가능한 공식 악보",
                domain: "songselect.ccli.com",
                searchPage: "https://songselect.ccli.com/search/results?search={q}"),
         Source(name: "PraiseCharts", detail: "영어 찬양 공식 악보",
                domain: "praisecharts.com",
                searchPage: "https://www.praisecharts.com/search?q={q}")
-    ]
-
-    /// Sheet-music sites that carry many teams' charts.
-    static let shops: [Source] = [
-        Source(name: "악보통", detail: "한국 CCM 악보", domain: "akbotong.com"),
-        Source(name: "마피아니스트", detail: "파트별 악보", domain: "mapianist.com"),
-        Source(name: "악보바다", detail: "찬양 악보", domain: "akbobada.com")
     ]
 
     /// The team a song is from, by its channel or its title.
@@ -125,7 +106,7 @@ enum SheetMusicSources {
             return publisher?.name ?? team ?? ""
         }
 
-        /// The open web, with the song's details: 「악보 검색」.
+        /// The open web, with the song's details: 「웹에서 검색」.
         var searchURL: URL? { search("\(song) \(context) 악보", domain: nil) }
 
         /// The same search in Google Images, large images only. A chart

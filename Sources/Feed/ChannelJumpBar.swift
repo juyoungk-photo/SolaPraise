@@ -170,3 +170,29 @@ struct PlaylistPinButton: View {
         }
     }
 }
+
+/// Files a playlist on the other tab, pinned as it was.
+///
+/// A playlist comes to a tab from wherever it was added — a home card, a
+/// channel's page — and one on the wrong tab could only be taken down and
+/// added again.
+struct PlaylistMoveButton: View {
+    let playlist: CachedPlaylist
+    let purpose: Purpose
+    let save: () -> Void
+
+    init(playlist: CachedPlaylist, to purpose: Purpose, save: @escaping () -> Void) {
+        self.playlist = playlist
+        self.purpose = purpose
+        self.save = save
+    }
+
+    var body: some View {
+        Button {
+            playlist.purposeRaw = purpose.rawValue
+            save()
+        } label: {
+            Label("\(purpose.title)으로 옮기기", systemImage: purpose.symbolName)
+        }
+    }
+}

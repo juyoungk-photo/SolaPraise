@@ -94,7 +94,7 @@ struct WordFeedView: View {
                         }
                 }
             }
-            .refreshable { await refresh() }
+            .feedRefreshable { await refresh() }
             .task {
                 #if DEBUG
                 print("[SolaPraise] WordFeed channels=\(channels.count) allChannels=\(allChannels.count) videos=\(allVideos.count)")
@@ -140,6 +140,14 @@ struct WordFeedView: View {
                                 PlaylistBar(playlist: playlist)
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                PlaylistPinButton(playlist: playlist, purpose: .word) {
+                                    try? modelContext.save()
+                                }
+                                PlaylistMoveButton(playlist: playlist, to: .worship) {
+                                    try? modelContext.save()
+                                }
+                            }
                         }
                     }
                     .padding(.horizontal, 16)

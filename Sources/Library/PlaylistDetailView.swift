@@ -174,14 +174,14 @@ struct PlaylistDetailView: View {
         if let removed {
             HStack(spacing: 10) {
                 Image(systemName: "trash")
-                    .font(.footnote)
+                    .font(.dense(.footnote))
                     .foregroundStyle(.secondary)
                 Text("삭제됨 · \(removed.item.title)")
-                    .font(.footnote)
+                    .font(.dense(.footnote))
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Button("되돌리기") { Task { await undoRemoval() } }
-                    .font(.footnote.weight(.semibold))
+                    .font(.dense(.footnote).weight(.semibold))
                     .disabled(isUndoing)
                 if isUndoing { ProgressView().controlSize(.mini) }
             }
@@ -323,7 +323,7 @@ private struct PlaylistItemRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Text("\(index)")
-                .font(.caption.monospacedDigit())
+                .font(.dense(.caption).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(minWidth: 22, alignment: .trailing)
 
@@ -331,7 +331,7 @@ private struct PlaylistItemRow: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.title)
-                    .font(.subheadline)
+                    .font(.dense(.subheadline))
                     .lineLimit(2)
                     .foregroundStyle(item.isUnavailable ? .secondary : .primary)
 
@@ -344,7 +344,7 @@ private struct PlaylistItemRow: View {
                         Text(ISO8601Duration.format(durationSeconds)).monospacedDigit()
                     }
                 }
-                .font(.caption)
+                .font(.dense(.caption))
                 .foregroundStyle(.secondary)
             }
 

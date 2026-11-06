@@ -42,7 +42,7 @@ private struct ThumbnailBox<Overlay: View>: View {
 
 private struct DurationBadge: View {
     let label: String
-    var font: Font = .caption2
+    var font: Font = .dense(.caption2)
 
     var body: some View {
         Text(label)
@@ -75,7 +75,7 @@ struct VideoCard: View {
                         // to know a song had been worked out already was to
                         // open it and work it out again.
                         Image(systemName: "music.quarternote.3")
-                            .font(.caption2.weight(.semibold))
+                            .font(.dense(.caption2).weight(.semibold))
                             .foregroundStyle(.white)
                             .padding(5)
                             .background(Color.accentColor, in: Circle())
@@ -87,7 +87,7 @@ struct VideoCard: View {
             }
 
             Text(video.title)
-                .font(.footnote)
+                .font(.dense(.footnote))
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .foregroundStyle(.primary)
@@ -106,7 +106,7 @@ struct VideoCard: View {
                     Text(WatchScreen.compactCount(views)).monospacedDigit()
                 }
             }
-            .font(.caption2)
+            .font(.dense(.caption2))
             .foregroundStyle(.secondary)
             .lineLimit(1)
         }
@@ -159,7 +159,7 @@ struct PinnedVideoCard: View {
                         .foregroundStyle(.tertiary)
                 }
             }
-            .font(.caption)
+            .font(.dense(.caption))
             .foregroundStyle(.secondary)
         }
         .frame(maxWidth: maxWidth, alignment: .leading)
@@ -180,14 +180,14 @@ struct FeedEndMarker: View {
             HStack(spacing: 10) {
                 Rectangle().fill(.quaternary).frame(height: 1)
                 Text(text)
-                    .font(.footnote)
+                    .font(.dense(.footnote))
                     .foregroundStyle(.secondary)
                     .fixedSize()
                 Rectangle().fill(.quaternary).frame(height: 1)
             }
             if let refreshedAt {
                 Text("Refreshed \(refreshedAt.formatted(date: .omitted, time: .shortened))")
-                    .font(.caption2)
+                    .font(.dense(.caption2))
                     .foregroundStyle(.tertiary)
             }
         }
@@ -211,18 +211,19 @@ struct VideoMetaRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
+            let wide = thumbnailWidth * (MacSupport.isMac ? 1.3 : 1)
             Thumbnail(url: video.thumbnailURL,
-                      width: thumbnailWidth,
-                      height: thumbnailWidth * 9 / 16)
+                      width: wide,
+                      height: wide * 9 / 16)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(video.title)
-                    .font(.footnote)
+                    .font(.dense(.footnote))
                     .lineLimit(2)
                     .foregroundStyle(Color.primary)
 
                 if let channel = video.channelTitle {
-                    Text(channel).font(.caption2).foregroundStyle(.secondary)
+                    Text(channel).font(.dense(.caption2)).foregroundStyle(.secondary)
                 }
 
                 HStack(spacing: 5) {
@@ -238,7 +239,7 @@ struct VideoMetaRow: View {
                         Text("조회 \(WatchScreen.compactCount(views))").monospacedDigit()
                     }
                 }
-                .font(.caption2)
+                .font(.dense(.caption2))
                 .foregroundStyle(.tertiary)
             }
 
@@ -264,7 +265,7 @@ struct PinnedSetBar: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(video.title)
-                    .font(.footnote)
+                    .font(.dense(.footnote))
                     .lineLimit(2)
                     .foregroundStyle(Color.primary)
                 HStack(spacing: 5) {
@@ -276,7 +277,7 @@ struct PinnedSetBar: View {
                         Text(label).monospacedDigit()
                     }
                 }
-                .font(.caption2)
+                .font(.dense(.caption2))
                 .foregroundStyle(.secondary)
             }
 

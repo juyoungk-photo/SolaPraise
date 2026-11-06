@@ -60,12 +60,22 @@ struct CheckSheetMusic {
               SheetMusicSources.englishTitle(in: "주님께 영광 높이 드리세 / GLORY TO THE LORD MOST HIGH - 피아워십") == "GLORY TO THE LORD MOST HIGH")
         check("「Live Clip」 is not a title",
               SheetMusicSources.englishTitle(in: "날 찾으신 주의 은혜 | ANOINTING CLIP") == nil)
+        // One list of stores: a shop in two sections of the menu was how the
+        // menu grew, and a team's own store is added above it, never in it.
+        let domains = SheetMusicSources.stores.compactMap(\.domain)
+        check("no store is listed twice", Set(domains).count == SheetMusicSources.stores.count, "\(domains)")
+        check("the Korean shops are stores", ["악보통", "마피아니스트", "악보바다"].allSatisfy { name in
+            SheetMusicSources.stores.contains { $0.name == name }
+        })
+        check("a team's own store is not in the list too",
+              SheetMusicSources.publishers.allSatisfy { !domains.contains($0.store.domain ?? "") })
+        let songSelect = SheetMusicSources.stores.first { $0.name.hasPrefix("SongSelect") }!
         let select = SheetMusicSources.plan(title: "주님 뜻대로 살기로 했네 No Turning Back | 더라이트 워십 Live", channel: nil)
         check("SongSelect is searched with the English title",
-              decoded(select.url(for: SheetMusicSources.stores[0])) == "https://songselect.ccli.com/search/results?search=No Turning Back",
-              "got \(decoded(select.url(for: SheetMusicSources.stores[0])))")
+              decoded(select.url(for: songSelect)) == "https://songselect.ccli.com/search/results?search=No Turning Back",
+              "got \(decoded(select.url(for: songSelect)))")
         check("…and with the Korean one when there is none",
-              decoded(anointing.url(for: SheetMusicSources.stores[0])).hasSuffix("search=날 찾으신 주의 은혜"))
+              decoded(anointing.url(for: songSelect)).hasSuffix("search=날 찾으신 주의 은혜"))
 
         // The 악보 검색 query: the song and what tells it apart, nothing more.
         // Real upload titles that came out as the whole title, as the team
