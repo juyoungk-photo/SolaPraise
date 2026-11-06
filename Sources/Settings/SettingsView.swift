@@ -46,6 +46,7 @@ struct SettingsView: View {
     @StateObject private var feed = FeedStore()
     @StateObject private var archive = ServiceArchive()
     @AppStorage(TeamNotifications.enabledKey) private var teamNotifications = false
+    @AppStorage(MacSupport.scaleKey) private var macScale = MacSupport.defaultScale
     @State private var refreshNote: String?
     @State private var editingName = false
     @State private var channelEditing: EditMode = .inactive
@@ -118,6 +119,20 @@ struct SettingsView: View {
                             Text(TeamSheetSource.current == nil ? "연결 안 됨" : "연결됨")
                         } label: {
                             Label("팀 시트", systemImage: "tablecells")
+                        }
+                    }
+                }
+
+                // On a Mac only: an iPad or iPhone has no such setting to make,
+                // since only a Mac draws the app at 77% (MacSupport).
+                if MacSupport.isMac {
+                    Section("이 Mac") {
+                        Picker(selection: $macScale) {
+                            ForEach(MacSupport.scales, id: \.self) { scale in
+                                Text("\(Int((scale * 100).rounded()))%").tag(scale)
+                            }
+                        } label: {
+                            Label("화면 크기", systemImage: "textformat.size")
                         }
                     }
                 }

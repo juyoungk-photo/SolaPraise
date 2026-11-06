@@ -81,6 +81,7 @@ struct SolaPraiseApp: App {
     var body: some Scene {
         WindowGroup {
             rootView
+                .background { if MacSupport.isMac { MacWindowScale() } }
                 .overlay { ToastOverlay() }
                 .overlay(alignment: .top) { MorningPlaybackBanner().padding(.top, 8) }
                 .animation(.default, value: morning.phase)

@@ -144,7 +144,7 @@ struct PlayHistoryView: View {
             }
         }
         .listStyle(.plain)
-        .searchable(text: $searchText, prompt: "제목·채널 검색")
+        .appSearchable(text: $searchText, prompt: "제목·채널 검색")
         .task { lookUpOlderChannels() }
         .navigationTitle("재생 기록")
         .navigationBarTitleDisplayMode(.inline)

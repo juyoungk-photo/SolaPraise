@@ -96,14 +96,14 @@ struct WorshipFeedView: View {
                 // .navigationBarDrawer(.always) keeps the field pinned; the
                 // default placement lets it scroll away, so it vanished as
                 // soon as you moved down to a channel.
-                .searchable(
+                .appSearchable(
                     text: $searchText,
-                    placement: .navigationBarDrawer(displayMode: .always),
-                    prompt: "찬양·곡 검색"
+                    prompt: "찬양·곡 검색",
+                    drawer: true,
+                    suggestions: suggestions,
+                    onSubmit: { Task { await runRemoteSearch() } }
                 )
-                .searchSuggestions { suggestionRows }
                 .task(id: poolKey) { buildCompletionPool() }
-                .onSubmit(of: .search) { Task { await runRemoteSearch() } }
                 .onChange(of: searchText) { _, newValue in
                     if newValue.isEmpty { remoteResults = []; searchError = nil }
                 }
@@ -169,27 +169,15 @@ struct WorshipFeedView: View {
     /// when it was last sung (SongCompletion). Nothing typed: the searches
     /// made before. A song reached is not completed again, so the results
     /// below are not covered by a list of longer titles.
-    @ViewBuilder
-    private var suggestionRows: some View {
+    private var suggestions: [SearchSuggestion] {
         if trimmedSearch.isEmpty {
-            ForEach(history.entries, id: \.self) { query in
-                Label(query, systemImage: "clock.arrow.circlepath")
-                    .searchCompletion(query)
-            }
-        } else if !completionTitles.contains(String(String.UnicodeScalarView(SongCompletion.letters(trimmedSearch)))) {
-            ForEach(SongCompletion.suggest(trimmedSearch, from: completionPool), id: \.text) { found in
-                HStack(spacing: 8) {
-                    Label(found.text, systemImage: Self.symbol(found.source))
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    if let detail = found.detail {
-                        Text(detail)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .searchCompletion(found.text)
-            }
+            return history.entries.map { SearchSuggestion(text: $0, symbol: "clock.arrow.circlepath") }
+        }
+        guard !completionTitles.contains(String(String.UnicodeScalarView(SongCompletion.letters(trimmedSearch)))) else {
+            return []
+        }
+        return SongCompletion.suggest(trimmedSearch, from: completionPool).map {
+            SearchSuggestion(text: $0.text, symbol: Self.symbol($0.source), detail: $0.detail)
         }
     }
 

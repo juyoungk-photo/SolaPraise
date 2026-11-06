@@ -498,11 +498,7 @@ struct ChannelPlaylistsView: View {
             }
         }
         .listStyle(.plain)
-        .searchable(
-            text: $searchText,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "재생목록 검색"
-        )
+        .appSearchable(text: $searchText, prompt: "재생목록 검색", drawer: true)
         .navigationTitle(channel.shortTitle)
         .navigationBarTitleDisplayMode(.inline)
     }

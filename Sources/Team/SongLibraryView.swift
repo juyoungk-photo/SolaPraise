@@ -48,7 +48,7 @@ struct SongLibraryView: View {
             .navigationTitle("키별 찬양 목록")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "곡 · 아티스트 · 태그")
+            .appSearchable(text: $search, prompt: "곡 · 아티스트 · 태그", drawer: true)
             .refreshable { await library.load() }
             .sheet(isPresented: $importing) { SongLibraryImportSheet(library: library) }
             .sheet(item: $editing) { song in
