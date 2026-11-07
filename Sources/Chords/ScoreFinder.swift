@@ -103,29 +103,47 @@ enum ScoreFinder {
     static let largestImageScript = """
     (function () {
       var vw = window.innerWidth, vh = window.innerHeight;
-      function shown(el) {
+      function shown(el, view) {
         for (var e = el; e && e.nodeType === 1; e = e.parentElement) {
-          var s = window.getComputedStyle(e);
+          var s = view.getComputedStyle(e);
           if (s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity) < 0.2) return false;
         }
         return true;
       }
       var best = null, bestSeen = 0;
-      var imgs = document.images;
-      for (var i = 0; i < imgs.length; i++) {
-        var img = imgs[i];
-        if (!img.naturalWidth) continue;
-        var r = img.getBoundingClientRect();
-        var w = Math.min(r.right, vw) - Math.max(r.left, 0);
-        var h = Math.min(r.bottom, vh) - Math.max(r.top, 0);
-        if (w < 120 || h < 120) continue;
-        if (!shown(img)) continue;
-        // Under the finger where it shows: not another picture on top.
-        var top = document.elementFromPoint(Math.max(r.left, 0) + w / 2, Math.max(r.top, 0) + h / 2);
-        if (top && top !== img && top.tagName === 'IMG') continue;
-        var seen = w * h;
-        if (seen > bestSeen) { bestSeen = seen; best = img; }
+      // The page, and the frames of its own inside it, each where it
+      // stands on the screen: a Naver post is a frame on an iPad.
+      function look(doc, ox, oy) {
+        var imgs = doc.images;
+        for (var i = 0; i < imgs.length; i++) {
+          var img = imgs[i];
+          if (!img.naturalWidth) continue;
+          // A link's preview of another post: another song's chart, and
+          // on a Naver post often the largest picture in view.
+          if (/oglink/.test(img.className || '')) continue;
+          var r = img.getBoundingClientRect();
+          var left = r.left + ox, top = r.top + oy;
+          var w = Math.min(left + r.width, vw) - Math.max(left, 0);
+          var h = Math.min(top + r.height, vh) - Math.max(top, 0);
+          if (w < 120 || h < 120) continue;
+          if (!shown(img, doc.defaultView)) continue;
+          // Under the finger where it shows: not another picture on top.
+          var over = doc.elementFromPoint(Math.max(left, 0) + w / 2 - ox, Math.max(top, 0) + h / 2 - oy);
+          if (over && over !== img && over.tagName === 'IMG') continue;
+          var seen = w * h;
+          if (seen > bestSeen) { bestSeen = seen; best = img; }
+        }
+        var frames = doc.querySelectorAll('iframe, frame');
+        for (var f = 0; f < frames.length; f++) {
+          try {
+            var inner = frames[f].contentDocument;
+            if (!inner || !inner.images) continue;
+            var fr = frames[f].getBoundingClientRect();
+            look(inner, ox + fr.left, oy + fr.top);
+          } catch (e) {}
+        }
       }
+      look(document, 0, 0);
       if (!best) return null;
       return { src: best.currentSrc || best.src, w: best.naturalWidth, h: best.naturalHeight };
     })()
@@ -325,17 +343,53 @@ struct ScoreFinderView: View {
 
     /// Every large picture on the page, in page order: a blog's charts,
     /// without what surrounds them.
+    ///
+    /// Inside the page's own frames too: a Naver blog, opened as on a Mac
+    /// (as an iPad opens it), is a frame around the post, and the page
+    /// around it held no pictures at all (2026-11-07). And a picture not
+    /// yet scrolled to is taken from where the full one waits: until then a
+    /// blog shows an 80-pixel blur, too small to count, and on a phone only
+    /// the charts already in view were found.
     static let largeImagesScript = """
     (function () {
-      var out = [], seen = {};
-      var imgs = document.images;
-      for (var i = 0; i < imgs.length; i++) {
-        var img = imgs[i], src = img.currentSrc || img.src;
-        if (!src || seen[src]) continue;
-        if ((img.naturalWidth || 0) < 400 || (img.naturalHeight || 0) < 300) continue;
-        seen[src] = true;
-        out.push(src);
-        if (out.length >= 24) break;
+      function docs(d, list) {
+        list.push(d);
+        var frames = d.querySelectorAll('iframe, frame');
+        for (var i = 0; i < frames.length; i++) {
+          try { var inner = frames[i].contentDocument; if (inner && inner.images) docs(inner, list); } catch (e) {}
+        }
+        return list;
+      }
+      function waiting(img) {
+        var names = ['data-lazy-src', 'data-src', 'data-original', 'data-lazy'];
+        for (var k = 0; k < names.length; k++) {
+          var v = img.getAttribute(names[k]);
+          if (v && v.indexOf('data:') !== 0) { try { return new URL(v, img.baseURI).href; } catch (e) {} }
+        }
+        return null;
+      }
+      function told(img, name) { return parseInt(img.getAttribute('data-' + name), 10) || 0; }
+      var out = [], seen = {}, all = docs(document, []);
+      for (var d = 0; d < all.length && out.length < 24; d++) {
+        var imgs = all[d].images;
+        for (var i = 0; i < imgs.length; i++) {
+          var img = imgs[i];
+          // A link's preview of another post: another song's chart.
+          if (/oglink/.test(img.className || '')) continue;
+          var src = img.currentSrc || img.src, w = img.naturalWidth || 0, h = img.naturalHeight || 0;
+          var late = w < 400 ? waiting(img) : null;
+          if (late) {
+            var r = img.getBoundingClientRect();
+            src = late;
+            w = told(img, 'width') || r.width;
+            h = told(img, 'height') || r.height;
+          }
+          if (!src || seen[src]) continue;
+          if (w < 400 || h < 300) continue;
+          seen[src] = true;
+          out.push(src);
+          if (out.length >= 24) break;
+        }
       }
       return out;
     })()
