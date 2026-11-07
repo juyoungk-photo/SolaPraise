@@ -43,8 +43,9 @@ enum ScoreChart {
     /// 4: the lyrics as the 가사 reader read them, the hand's corrections
     /// laid over them, when the stand has them. 5: a held syllable's box
     /// on the syllable, not its dash. 6: the marks of the song's parts —
-    /// 「Verse」, 「Chorus」, 「후렴」 — over the bars they start.
-    static let version = 8
+    /// 「Verse」, 「Chorus」, 「후렴」 — over the bars they start. 9: a
+    /// small ♭ glued to its letter read as a flat (ChordGlyphs).
+    static let version = 9
 
     struct ChordMark {
         let id: UUID

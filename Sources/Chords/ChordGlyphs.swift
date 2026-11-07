@@ -820,6 +820,15 @@ extension ChordGlyphs {
                 guard ScoreChordText.parse(text) != nil else { return nil }
                 confidence = conf
             }
+            // 「B♭」 with its small ♭ glued to the letter: one blob, which
+            // the engine reads as the letter alone — or the ♭ as an l,
+            // which the repair makes a ♯. Only a lone letter, and only a
+            // blob shaped so (hasGluedFlat), so nothing else is touched.
+            if body.count == 1, text.count <= 2, let root = text.first, "ABCDEFG".contains(root),
+               text.count == 1 || text.hasSuffix("#"), hasGluedFlat(body[0].component, width: width) {
+                if debug { print("  glued flat: 「\(text)」 → 「\(root)b」") }
+                text = "\(root)b"
+            }
             // Spelled as the grammar has it: 「EbmaJ7」 is Ebmaj7.
             if let parsed = ScoreChordText.parse(text) { text = ScoreChordText.transpose(parsed, by: 0) }
             return Reading(text: text,
@@ -955,6 +964,27 @@ extension ChordGlyphs {
             start = bound + 1
         }
         return pieces.isEmpty ? [c] : pieces
+    }
+
+    /// A small ♭ glued to the right of its letter — 「B♭」 printed small and
+    /// tight, one blob on a scan, which the text engine read as 「B」
+    /// (2026-11-07). Its bowl stands out past the letter's upper right in
+    /// the middle rows, and not at the foot: a letter's own right side
+    /// does neither, an 「m」 glued on reaches the foot, a raised 7 the top.
+    static func hasGluedFlat(_ c: Component, width stripWidth: Int) -> Bool {
+        let h = c.height, w = c.width
+        guard h >= 8, CGFloat(w) >= CGFloat(h) * 1.05 else { return false }
+        var right = [Int](repeating: -1, count: h)
+        for p in c.points {
+            let x = p % stripWidth - c.minX, y = p / stripWidth - c.minY
+            if y >= 0, y < h, x > right[y] { right[y] = x }
+        }
+        func reach(_ rows: Range<Int>) -> Int { rows.map { right[$0] }.max() ?? -1 }
+        let top = reach(0..<max(1, h * 3 / 10))
+        let middle = reach((h * 4 / 10)..<(h * 8 / 10))
+        let foot = reach((h * 9 / 10)..<h)
+        let stands = max(2, h / 8)
+        return top > 0 && middle - top >= stands && middle - foot >= stands
     }
 
     /// A ♯ inside a wider blob, found by its two thin uprights with two

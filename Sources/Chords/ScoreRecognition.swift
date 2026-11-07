@@ -20,8 +20,9 @@ enum ScoreRecognition {
     /// Raised whenever recognition changes what it finds. A chart read by
     /// an older version and never corrected by hand is read again, so an
     /// improvement reaches charts already opened — not only new ones.
-    /// 10: an optional chord keeps its brackets, 「(E7)」.
-    static let version = 10
+    /// 10: an optional chord keeps its brackets, 「(E7)」. 11: a small ♭
+    /// glued to its letter, 「B♭」 read as 「B」, is read as a flat.
+    static let version = 11
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {
@@ -290,10 +291,42 @@ enum ScoreRecognition {
             }
         }
 
+        // 「B♭」 with its small ♭ glued to the B, read by whichever pass as
+        // the letter alone — or the ♭ as an l, repaired to a ♯. The glyph
+        // reader sees it in a strip it reads; this is for the rest, read
+        // page-wide or in a strip the reader skipped (2026-11-07).
+        found = found.map { item in
+            guard let flat = gluedFlat(item, in: image) else { return item }
+            if trace { print("  glued flat: \(item.original) → \(flat)") }
+            return Found(original: flat, box: item.box, confidence: item.confidence)
+        }
+
         return found.sorted {
             abs($0.box.minY - $1.box.minY) > 0.01 ? $0.box.minY < $1.box.minY
                                                    : $0.box.minX < $1.box.minX
         }
+    }
+
+    /// A lone letter read where the ink is the letter with a ♭ glued to its
+    /// right (ChordGlyphs.hasGluedFlat): the letter with its flat, else nil.
+    private static func gluedFlat(_ item: Found, in image: CGImage) -> String? {
+        let text = item.original
+        guard (1...2).contains(text.count), let root = text.first, "ABCDEFG".contains(root),
+              text.count == 1 || text.hasSuffix("#") else { return nil }
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        let box = CGRect(x: item.box.minX * w, y: item.box.minY * h, width: item.box.width * w, height: item.box.height * h)
+        // Room round the box, more to the right, for a ♭ it left off.
+        let region = CGRect(x: box.minX - box.height * 0.2, y: box.minY - box.height * 0.2,
+                            width: box.width + box.height * 0.9, height: box.height * 1.4)
+            .integral.intersection(CGRect(x: 0, y: 0, width: w, height: h))
+        guard !region.isNull, region.width >= 8, region.height >= 8,
+              let crop = image.cropping(to: region), let gray = ChordGlyphs.grayscale(crop) else { return nil }
+        let blobs = ChordGlyphs.components(gray, width: crop.width, height: crop.height,
+                                           threshold: ChordGlyphs.threshold(gray))
+        // The letter is the largest blob: what the box was read from.
+        guard let letter = blobs.max(by: { $0.pixels < $1.pixels }), letter.height >= 8,
+              ChordGlyphs.hasGluedFlat(letter, width: crop.width) else { return nil }
+        return "\(root)b"
     }
 
     /// Chords read from the ink on each chord line that nothing covers yet.

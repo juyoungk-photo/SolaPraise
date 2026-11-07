@@ -105,6 +105,59 @@ struct CheckChordGlyphs {
                       wrong.isEmpty, wrong.joined(separator: "  "))
             }
         }
+        // 「B♭」 as a scanned chart prints it, small and tight: the ♭ glued
+        // to its B, one blob, which the text engine read as 「B」. The ink
+        // as it came off the page (2026-11-07), and the same blob with the
+        // bulge moved to the foot — an m glued on — and to the top — a
+        // raised 7 — neither of which is a ♭.
+        let gluedB: [String] = [
+            "..#####################...........",
+            "..######################..........",
+            "..########################........",
+            "..########################........",
+            ".###########################......",
+            ".###########################......",
+            ".###########################......",
+            ".#################..########......",
+            ".##########.........########......",
+            ".##########.........#########.....",
+            ".##########.........##########....",
+            ".###############....##########....",
+            ".################################.",
+            ".#################################",
+            ".#################################",
+            ".#################################",
+            ".###########..#.....##############",
+            "##########..........##############",
+            "##########...........#############",
+            "##########...........#############",
+            "############........#############.",
+            ".################...############..",
+            ".###############################..",
+            ".###############################..",
+            ".#############################....",
+            "..###########################.....",
+            "..##########################......",
+            "..##########################......",
+            "......############................"
+        ]
+        func blob(_ rows: [String]) -> ChordGlyphs.Component? {
+            let gray = rows.flatMap { $0.map { $0 == "#" ? UInt8(0) : UInt8(255) } }
+            return ChordGlyphs.components(gray, width: rows[0].count, height: rows.count, threshold: 128)
+                .max { $0.pixels < $1.pixels }
+        }
+        func moved(_ rows: [String], bulge: Range<Int>) -> [String] {
+            rows.enumerated().map { y, row in
+                var chars = Array(row)
+                for x in 29..<chars.count { chars[x] = bulge.contains(y) ? "#" : "." }
+                return String(chars)
+            }
+        }
+        check("a ♭ glued to its letter is seen", blob(gluedB).map { ChordGlyphs.hasGluedFlat($0, width: 34) } == true)
+        check("an m glued at the foot is not a ♭",
+              blob(moved(gluedB, bulge: 20..<29)).map { ChordGlyphs.hasGluedFlat($0, width: 34) } == false)
+        check("a raised 7 glued at the top is not a ♭",
+              blob(moved(gluedB, bulge: 0..<9)).map { ChordGlyphs.hasGluedFlat($0, width: 34) } == false)
         if failures == 0 { print("\nall chord glyph checks passed") } else { print("\n\(failures) failure(s)"); exit(1) }
     }
 }
