@@ -47,6 +47,9 @@ struct ScoreChartView: View {
     /// The width the words have, measured: each section's lines are broken
     /// again for it — at phrases, as wide as this screen and size allow.
     @State private var width: CGFloat = 0
+    /// The sections as last broken for that width, kept: this view's body
+    /// runs again whenever anything on the stand changes.
+    @State private var laid = Laid()
 
     var body: some View {
         ScrollView {
@@ -61,14 +64,17 @@ struct ScoreChartView: View {
                 // as it would for a column read to its foot.
                 let columns = ChordProSheet.columns(width: width, size: scale * deviceScale)
                 let room = (width - ChordProSheet.columnGap * CGFloat(columns - 1)) / CGFloat(columns)
-                ForEach(Array(stride(from: 0, to: song.sections.count, by: columns)), id: \.self) { start in
+                // Nothing before the width is measured: every word drawn
+                // unbroken, to be thrown away and drawn again a moment later.
+                let sections = width > 0 ? broken(room: room) : []
+                ForEach(Array(stride(from: 0, to: sections.count, by: columns)), id: \.self) { start in
                     HStack(alignment: .top, spacing: ChordProSheet.columnGap) {
-                        ForEach(start..<min(start + columns, song.sections.count), id: \.self) { index in
+                        ForEach(start..<min(start + columns, sections.count), id: \.self) { index in
                             // A share of the width, not a width of its
                             // own: a column set to a size holds the scroll
                             // view at it, and an iPad turned back upright
                             // stayed as wide as it had been on its side.
-                            laidOut(song.sections[index], room: room)
+                            sectionView(sections[index])
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -87,13 +93,31 @@ struct ScoreChartView: View {
         }
     }
 
-    /// A section broken for the room it has, once that has been measured.
-    @ViewBuilder
-    private func laidOut(_ section: ChordProSheet.Section, room: CGFloat) -> some View {
-        sectionView(width > 0
-                    ? ChordProSheet.reflow(section, width: lineLimit(room) - (section.kind == .chorus ? 14 : 0),
-                                           measure: lineWidth)
-                    : section)
+    /// The sections broken for the room they have, once for each song,
+    /// room and size. Finding a line's breaks tries every run of words, and
+    /// it ran on the main thread for every section whenever the stand was
+    /// redrawn — a song's turn stopped for up to a second (2026-11-06).
+    private func broken(room: CGFloat) -> [ChordProSheet.Section] {
+        let wanted = Laid.Made(sections: song.sections, room: room, size: scale * deviceScale, spacing: spacing)
+        if laid.made != wanted {
+            laid.made = wanted
+            laid.sections = song.sections.map { section in
+                ChordProSheet.reflow(section, width: lineLimit(room) - (section.kind == .chorus ? 14 : 0),
+                                     measure: lineWidth)
+            }
+        }
+        return laid.sections
+    }
+
+    private final class Laid {
+        struct Made: Equatable {
+            var sections: [ChordProSheet.Section]
+            var room: CGFloat
+            var size: CGFloat
+            var spacing: CGFloat
+        }
+        var made: Made?
+        var sections: [ChordProSheet.Section] = []
     }
 
     /// How long a line may run: the room there is, but no more than about
@@ -115,7 +139,7 @@ struct ScoreChartView: View {
             if index < words.count - 1 { total += wordGap }
         }
         let marks = (words.first?.repeatStart == true ? 1 : 0) + (words.last?.repeatEnd == true ? 1 : 0)
-        return total + CGFloat(marks) * (Self.width("𝄆", UIFont.systemFont(ofSize: lyricSize)) + 4)
+        return total + CGFloat(marks) * (Self.lyricWidth("𝄆", size: lyricSize) + 4)
     }
 
     // MARK: - Sections
@@ -216,18 +240,46 @@ struct ScoreChartView: View {
     private var chordHeight: CGFloat { chordSize * 1.25 }
 
     private func pieceWidth(_ piece: ChordProSheet.Piece, lastInWord: Bool, instrumental: Bool) -> CGFloat {
-        let words = instrumental ? 0 : Self.width(piece.text, UIFont.systemFont(ofSize: lyricSize))
+        let words = instrumental ? 0 : Self.lyricWidth(piece.text, size: lyricSize)
         guard let chord = piece.chord else { return words }
-        let rounded = UIFont.systemFont(ofSize: chordSize, weight: .bold)
-            .fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: chordSize) }
-            ?? UIFont.systemFont(ofSize: chordSize, weight: .bold)
         // Clear of the next chord by a little.
-        let needed = Self.width(chord, rounded) + 6
+        let needed = Self.chordWidth(chord, size: chordSize) + 6
         return max(words, lastInWord ? needed - wordGap : needed)
     }
 
-    private static func width(_ text: String, _ font: UIFont) -> CGFloat {
-        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    /// Text as measured in one font, kept: a song has a few dozen different
+    /// syllables and chords, and breaking its lines asks for each thousands
+    /// of times. Measuring them was the most of the time a 코드표 held the
+    /// main thread. One size at a time, the size on screen: a pinch goes
+    /// through hundreds.
+    private struct Measured {
+        let font: UIFont
+        private var widths: [String: CGFloat] = [:]
+
+        init(font: UIFont) { self.font = font }
+
+        mutating func width(_ text: String) -> CGFloat {
+            if let known = widths[text] { return known }
+            let wide = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+            widths[text] = wide
+            return wide
+        }
+    }
+
+    private static var lyricsMeasured: Measured?
+    private static var chordsMeasured: Measured?
+
+    private static func lyricWidth(_ text: String, size: CGFloat) -> CGFloat {
+        if lyricsMeasured?.font.pointSize != size { lyricsMeasured = Measured(font: .systemFont(ofSize: size)) }
+        return lyricsMeasured!.width(text)
+    }
+
+    private static func chordWidth(_ text: String, size: CGFloat) -> CGFloat {
+        if chordsMeasured?.font.pointSize != size {
+            let bold = UIFont.systemFont(ofSize: size, weight: .bold)
+            chordsMeasured = Measured(font: bold.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? bold)
+        }
+        return chordsMeasured!.width(text)
     }
 
     private func marker(_ symbol: String, chorded: Bool) -> some View {

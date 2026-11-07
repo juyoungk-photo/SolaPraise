@@ -462,6 +462,11 @@ struct ApiCheckView: View {
 /// -uiTestHitches: every frame that took more than two frames' time, and
 /// when, with the stand's own marks (`HitchLog.mark`) — to find what makes
 /// a swipe stutter. Printed to the console; nothing kept.
+///
+/// A frame gap alone does not say the app was stuck: the display link rests
+/// while nothing changes on screen, and an idle stand showed gaps of ten
+/// seconds. `[Stall]` is the main thread itself not answering, timed from
+/// another thread — that is what a freeze is.
 enum HitchLog {
     static var on: Bool { DebugHarness.args.contains("-uiTestHitches") }
     private static let start = CACurrentMediaTime()
@@ -483,6 +488,26 @@ enum HitchLog {
         let link = CADisplayLink(target: target, selector: #selector(Target.tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
+        watchMainThread()
+    }
+
+    /// Every 10 ms, a block sent to the main thread; one that takes more
+    /// than 80 ms to run is printed, with how long it took.
+    private static func watchMainThread() {
+        let started = start
+        Thread.detachNewThread {
+            while true {
+                let sent = CACurrentMediaTime()
+                let answered = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { answered.signal() }
+                answered.wait()
+                let took = CACurrentMediaTime() - sent
+                if took > 0.08 {
+                    print(String(format: "[Stall] t=%.3f main blocked %.0fms", sent - started, took * 1000))
+                }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
     }
 
     static func mark(_ what: @autoclosure () -> String) {

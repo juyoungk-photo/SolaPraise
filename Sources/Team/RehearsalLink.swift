@@ -27,6 +27,14 @@
 //  team sheet's id (never the id itself), and only those connect. The
 //  session is encrypted. Running only while a chart is open.
 //
+//  NOTHING ON THE MAIN THREAD WAITS FOR IT: an MCSession answers everything
+//  — even `connectedPeers` — on its own queue, and that queue waits about
+//  ten seconds each time it prepares a connection to a device nearby. Asked
+//  from the main thread, the stand stopped dead for those ten seconds, over
+//  and over while a device kept trying to connect: found from a stack taken
+//  in the stall, 2026-11-06. So `wire` does the asking, and the main thread
+//  works from what it last heard.
+//
 //  BEYOND THE ROOM: a `remote` transport (FirebaseRelay), when the build
 //  has one, carries the same messages to the team's stands elsewhere —
 //  the corrections, not the leader's page. Each message is taken once,
@@ -123,6 +131,10 @@ final class RehearsalLink: NSObject, ObservableObject {
     private var me: MCPeerID?
     private var instance = UUID().uuidString
     private var session: MCSession?
+    /// Where everything that can wait on the session is done.
+    private let wire = DispatchQueue(label: "com.juyoungkim.solapraise.rehearsal-link", qos: .userInitiated)
+    /// Who the session last said is connected.
+    private var connected: [MCPeerID] = []
     /// Devices invited and not yet connected, held a place for: two found
     /// at once must not both be let into the last place.
     private var invited: Set<MCPeerID> = []
@@ -143,9 +155,20 @@ final class RehearsalLink: NSObject, ObservableObject {
 
     /// The team, as a digest of the sheet id: enough to tell teams apart,
     /// nothing to read the sheet by.
+    ///
+    /// A simulator's is its own. It is built with the same sheet, and on a
+    /// Mac it advertises on the Mac's Wi-Fi with the team's own tag (seen
+    /// with dns-sd, 2026-11-06), for a real stand nearby to connect to in
+    /// the middle of a song. Simulators still find each other, to test a
+    /// room with; beyond the room it keeps them off the team's log too.
     static func teamTag(_ sheetId: String?) -> String {
         let digest = SHA256.hash(data: Data((sheetId ?? "solapraise").utf8))
-        return digest.prefix(6).map { String(format: "%02x", $0) }.joined()
+        let tag = digest.prefix(6).map { String(format: "%02x", $0) }.joined()
+        #if targetEnvironment(simulator)
+        return "sim-" + tag
+        #else
+        return tag
+        #endif
     }
 
     /// While a chart is open. Counted: two stands open, one link.
@@ -163,7 +186,7 @@ final class RehearsalLink: NSObject, ObservableObject {
         advertise(full: false)
         let browser = MCNearbyServiceBrowser(peer: peer, serviceType: Self.service)
         browser.delegate = self
-        browser.startBrowsingForPeers()
+        wire.async { browser.startBrowsingForPeers() }
         self.browser = browser
     }
 
@@ -171,13 +194,17 @@ final class RehearsalLink: NSObject, ObservableObject {
         users = max(users - 1, 0)
         guard users == 0 else { return }
         remote?.stop()
-        advertiser?.stopAdvertisingPeer()
-        browser?.stopBrowsingForPeers()
-        session?.disconnect()
-        advertiser = nil
-        browser = nil
-        session = nil
+        let (advertiser, browser, session) = (self.advertiser, self.browser, self.session)
+        wire.async {
+            advertiser?.stopAdvertisingPeer()
+            browser?.stopBrowsingForPeers()
+            session?.disconnect()
+        }
+        self.advertiser = nil
+        self.browser = nil
+        self.session = nil
         invited = []
+        connected = []
         peers = []
         roomFull = false
     }
@@ -192,24 +219,33 @@ final class RehearsalLink: NSObject, ObservableObject {
         message.sender = instance
         message.sentAt = Date()
         if FirebaseWire.relays(message.kind.rawValue) { remote?.post(message) }
-        guard let session, !session.connectedPeers.isEmpty else { return }
+        // Someone invited may be connected already, and not yet heard of.
+        guard let session, !connected.isEmpty || !invited.isEmpty else { return }
         guard let data = try? Self.encoder.encode(message) else { return }
-        try? session.send(data, toPeers: session.connectedPeers, with: .reliable)
-        #if DEBUG
-        NSLog("[Room] sent \(message.kind.rawValue) \(data.count)B to \(session.connectedPeers.count)")
-        #endif
+        let kind = message.kind.rawValue
+        wire.async {
+            let peers = session.connectedPeers
+            guard !peers.isEmpty else { return }
+            try? session.send(data, toPeers: peers, with: .reliable)
+            #if DEBUG
+            NSLog("[Room] sent \(kind) \(data.count)B to \(peers.count)")
+            #endif
+        }
     }
 
     /// Says who this is — and, when its room has eight, that it is full,
     /// so a ninth device can say why it is not joining.
     private func advertise(full: Bool) {
         guard let me else { return }
-        advertiser?.stopAdvertisingPeer()
+        let old = advertiser
         var info = ["team": team, "id": instance]
         if full { info["full"] = "1" }
         let advertiser = MCNearbyServiceAdvertiser(peer: me, discoveryInfo: info, serviceType: Self.service)
         advertiser.delegate = self
-        advertiser.startAdvertisingPeer()
+        wire.async {
+            old?.stopAdvertisingPeer()
+            advertiser.startAdvertisingPeer()
+        }
         self.advertiser = advertiser
         advertisingFull = full
     }
@@ -217,13 +253,13 @@ final class RehearsalLink: NSObject, ObservableObject {
     /// A place for one more device: this one and every other connected or
     /// on its way, fewer than eight.
     fileprivate func hasRoom(for peer: MCPeerID) -> Bool {
-        guard let session else { return false }
-        let taken = Set(session.connectedPeers).union(invited)
+        guard session != nil else { return false }
+        let taken = Set(connected).union(invited)
         return taken.contains(peer) || taken.count + 1 < Self.roomSize
     }
 
     fileprivate func isConnected(_ peer: MCPeerID) -> Bool {
-        session?.connectedPeers.contains(peer) ?? false
+        connected.contains(peer)
     }
 
     fileprivate func found(_ peer: MCPeerID, info: [String: String]?) {
@@ -234,7 +270,8 @@ final class RehearsalLink: NSObject, ObservableObject {
         // both would, and the two half-connections cancel out.
         guard instance < theirs, !isConnected(peer), hasRoom(for: peer), let session else { return }
         invited.insert(peer)
-        browser?.invitePeer(peer, to: session, withContext: Data(team.utf8), timeout: 15)
+        let (browser, context) = (browser, Data(team.utf8))
+        wire.async { browser?.invitePeer(peer, to: session, withContext: context, timeout: 15) }
     }
 
     /// Called on the main actor with each message from the room. The token
@@ -272,8 +309,19 @@ final class RehearsalLink: NSObject, ObservableObject {
         for handler in handlers.values { handler(message) }
     }
 
+    /// Asked of the session on `wire`; the answer comes back when it can
+    /// give it.
     fileprivate func refreshPeers() {
-        let connected = session?.connectedPeers ?? []
+        guard let session else { return }
+        wire.async { [weak self] in
+            let now = session.connectedPeers
+            Task { @MainActor in self?.heard(now, from: session) }
+        }
+    }
+
+    private func heard(_ now: [MCPeerID], from asked: MCSession) {
+        guard asked === session else { return }
+        connected = now
         invited.subtract(connected)
         // By name: a stand that restarted is a new peer at once, and the
         // old one lingers a few seconds before it times out — counted
@@ -320,11 +368,11 @@ extension RehearsalLink: MCNearbyServiceAdvertiserDelegate {
         Task { @MainActor in
             // Only the team, and only while there is a place.
             guard theirs == self.team, self.hasRoom(for: peerID), let session = self.session else {
-                invitationHandler(false, nil)
+                self.wire.async { invitationHandler(false, nil) }
                 return
             }
             self.invited.insert(peerID)
-            invitationHandler(true, session)
+            self.wire.async { invitationHandler(true, session) }
         }
     }
 }

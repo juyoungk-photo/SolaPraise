@@ -3137,9 +3137,15 @@ final class ScoreStandModel: ObservableObject {
 
     func loadChart(_ item: ScoreStandItem) async {
         guard charts[item.id] == nil, !chartsReading.contains(item.id),
-              let state = states[item.id], state.isReady else { return }
+              states[item.id]?.isReady == true else { return }
         chartsReading.insert(item.id)
         defer { chartsReading.remove(item.id) }
+        // The chords first, whoever asks: the read-ahead asked before they
+        // were read, and the next song's 코드표 came with no chords at all,
+        // and stayed so until the app was opened again — while its words,
+        // read with no chord rows to leave out, were kept for the page.
+        await ensureRead(item)
+        guard charts[item.id] == nil, let state = states[item.id] else { return }
         let pages = state.pages.map { page in
             (page.image.cgImage, page.chords.map { ScoreChart.ChordMark(id: $0.id, box: $0.placed) })
         }
@@ -4023,12 +4029,30 @@ final class ScoreStandModel: ObservableObject {
     func chordPro(_ item: ScoreStandItem, systems: [ScoreChart.System], state: State) -> ChordProSheet.Song {
         let originals = Dictionary(state.pages.flatMap(\.chords).map { ($0.id, $0.original) }, uniquingKeysWith: { a, _ in a })
         let shift = state.showsOriginal ? 0 : state.shift
-        let key = state.targetRoot.map { Self.name($0, flats: state.useFlats) }
-        return ChordProSheet.song(systems: systems,
-                                  chord: { id in originals[id].map { ScoreTransposer.symbol($0, by: shift, useFlats: state.useFlats) ?? $0 } },
-                                  title: item.song.isEmpty ? nil : PlanSongTitle.split(item.song).title,
-                                  key: key)
+        let flats = state.useFlats
+        let key = state.targetRoot.map { Self.name($0, flats: flats) }
+        // Kept: the stand asks again each time it is redrawn, and each time
+        // the words were spaced anew (LyricSpacing), on the main thread.
+        let made = ChordProMade(systems: systems, originals: originals, shift: shift, flats: flats, key: key, song: item.song)
+        if let kept = chordProKept[item.id], kept.made == made { return kept.sheet }
+        let sheet = ChordProSheet.song(systems: systems,
+                                       chord: { id in originals[id].map { ScoreTransposer.symbol($0, by: shift, useFlats: flats) ?? $0 } },
+                                       title: item.song.isEmpty ? nil : PlanSongTitle.split(item.song).title,
+                                       key: key)
+        chordProKept[item.id] = (made, sheet)
+        return sheet
     }
+
+    /// What a chart's chord sheet was made from.
+    private struct ChordProMade: Equatable {
+        var systems: [ScoreChart.System]
+        var originals: [UUID: String]
+        var shift: Int
+        var flats: Bool
+        var key: String?
+        var song: String
+    }
+    private var chordProKept: [String: (made: ChordProMade, sheet: ChordProSheet.Song)] = [:]
 
     private func baseName(_ item: ScoreStandItem) -> String {
         (item.song.isEmpty ? (item.attachment.name as NSString).deletingPathExtension : PlanSongTitle.split(item.song).title)
