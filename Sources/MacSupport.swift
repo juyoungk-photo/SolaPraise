@@ -24,6 +24,16 @@ import UIKit
 enum MacSupport {
     static var isMac: Bool { ProcessInfo.processInfo.isiOSAppOnMac }
 
+    /// The plain search field in place of `.searchable` (see the note above).
+    /// -uiTestMacSearch puts it on a simulator: a Mac build asks about the
+    /// developer each time, and a simulator shows the same faults.
+    static var usesOwnSearchField: Bool {
+        #if DEBUG
+        if DebugHarness.args.contains("-uiTestMacSearch") { return true }
+        #endif
+        return isMac
+    }
+
     static let scaleKey = "mac.windowScale"
     /// 1.3 undoes the 77%: a point on screen as large as a point elsewhere on the Mac.
     static let defaultScale = 1.3
@@ -69,7 +79,7 @@ extension View {
                        drawer: Bool = false,
                        suggestions: [SearchSuggestion] = [],
                        onSubmit: @escaping () -> Void = {}) -> some View {
-        if MacSupport.isMac {
+        if MacSupport.usesOwnSearchField {
             modifier(MacSearchField(text: text, prompt: prompt, suggestions: suggestions, onSubmit: onSubmit))
         } else {
             Group {
@@ -139,12 +149,18 @@ private struct MacSearchField: ViewModifier {
             .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
-            // Over what is below, as a search's suggestions lie on a device.
-            .overlay(alignment: .topLeading) {
-                if focused, !suggestions.isEmpty {
-                    suggestionList
-                        .alignmentGuide(.top) { _ in -44 }
-                }
+            // Over what is below, as a search's suggestions lie on a device:
+            // hung from a line of no height at the field's bottom, so what is
+            // being typed stays in sight above it. Alignment guides on the
+            // list itself were ignored here, and it covered the field.
+            .overlay(alignment: .bottomLeading) {
+                Color.clear
+                    .frame(height: 0)
+                    .overlay(alignment: .topLeading) {
+                        if focused, !suggestions.isEmpty {
+                            suggestionList.fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
             }
             .zIndex(1)
         }

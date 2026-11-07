@@ -214,6 +214,10 @@ struct ScoreStandView: View {
     /// room the page keeps clear of them in every mode, so it does not move
     /// when they go.
     @State private var phoneBars = PhoneBars()
+    /// The iPad's bars, which a 악보 page lies under. The 코드표 keeps their
+    /// room as its scroll's margins: its first line was under the header
+    /// with no way to scroll it out.
+    @State private var padBars = PhoneBars()
     struct PhoneBars { var top: CGFloat = 0; var bottom: CGFloat = 0 }
     /// How far apart the 코드표's lyrics sit, apart from their size.
     @AppStorage("score.chartSpacing") private var chartSpacing: Double = 1.35
@@ -794,10 +798,14 @@ struct ScoreStandView: View {
                                 VStack(spacing: 0) {
                                     Built { header(item) }
                                         .background(Color.black.opacity(0.88))
+                                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { padBars.top = $0 }
                                     Spacer(minLength: 0)
-                                    practiceRow
-                                    Built { controls(item) }
-                                        .background(Color.black.opacity(0.88))
+                                    VStack(spacing: 0) {
+                                        practiceRow
+                                        Built { controls(item) }
+                                            .background(Color.black.opacity(0.88))
+                                    }
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { padBars.bottom = $0 }
                                 }
                                 .transition(.opacity)
                             }
@@ -911,6 +919,19 @@ struct ScoreStandView: View {
             guard let lines = model.shownLyrics(item, page: 0), !lines.isEmpty else { return }
             let spot = model.correctedLyrics(item, page: 0).first ?? LyricSpot(line: 0, word: 0)
             lyricEntry = LyricEntry(page: 0, line: spot.line, word: spot.word)
+        }
+        // -uiTestAutoTurn: on through the songs and back, four seconds a
+        // song, with -uiTestHitches timing it — a turn measured on a
+        // simulator nobody swipes. By the arrows' way: the pager's own
+        // swipe is the hand's, and needs one.
+        .task {
+            guard DebugHarness.args.contains("-uiTestAutoTurn"), items.count > 1 else { return }
+            try? await Task.sleep(for: .seconds(8))
+            for step in Array(repeating: 1, count: items.count - 1) + Array(repeating: -1, count: items.count - 1) {
+                go(step)
+                try? await Task.sleep(for: .seconds(4))
+            }
+            print("[AutoTurn] done")
         }
         // -uiTestKeyStep: a semitone up, twelve seconds in — to screenshot
         // the bar off the team's key and see it keep its one line.
@@ -1802,6 +1823,8 @@ struct ScoreStandView: View {
                                scale: min(ScoreStandModel.chartScaleRange.upperBound,
                                           max(ScoreStandModel.chartScaleRange.lowerBound, model.chartScale * pinch)),
                                spacing: chartSpacing,
+                               coveredTop: sizeClass == .regular ? padBars.top : 0,
+                               coveredBottom: sizeClass == .regular ? padBars.bottom : 0,
                                onEditLine: { index in
                                    editingLyrics = LyricLine(item: item, index: index, chord: name)
                                })

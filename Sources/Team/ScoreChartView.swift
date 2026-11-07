@@ -17,9 +17,11 @@
 //  repeats (𝄆 𝄇), and 가사 고치기 on a line, which corrects the staff it
 //  was read from.
 //
-//  Same on both devices; each breaks the lines at phrases for the width
-//  it has (ChordProSheet.reflow) — a phone sooner, an iPad later — and a
-//  screen with the width for two columns sets the sections side by side.
+//  Same on both devices; each sets the bars out for the width it has
+//  (ChordProSheet.reflow, .draw) — four to a line, two on a phone where
+//  four do not fit — on columns that fill the width, the page's block in
+//  the middle of the screen, and up and down too when it is short of it.
+//  A screen with the width for two columns sets the sections side by side.
 //
 
 import SwiftUI
@@ -31,6 +33,10 @@ struct ScoreChartView: View {
     /// How much room the words get, apart from their size: 1 as first
     /// drawn, more to space words and lines further apart.
     var spacing: CGFloat = 1
+    /// What floats over the top and bottom of this view: the iPad's bars.
+    /// The first line starts clear of them, and the page is centred between.
+    var coveredTop: CGFloat = 0
+    var coveredBottom: CGFloat = 0
     /// 가사 고치기 for a staff, by its index; nil where it cannot be edited.
     var onEditLine: ((Int) -> Void)? = nil
 
@@ -44,14 +50,21 @@ struct ScoreChartView: View {
     private var lyricFont: Font { .system(size: 18 * scale * deviceScale) }
     private var labelFont: Font { .system(size: 13 * scale * deviceScale, weight: .semibold) }
 
-    /// The width the words have, measured: each section's lines are broken
-    /// again for it — at phrases, as wide as this screen and size allow.
-    @State private var width: CGFloat = 0
-    /// The sections as last broken for that width, kept: this view's body
-    /// runs again whenever anything on the stand changes.
+    /// The room the page has, measured: the bars are set out again for it.
+    @State private var room = CGSize.zero
+    /// The song as last set out for that room, kept: this view's body runs
+    /// again whenever anything on the stand changes.
     @State private var laid = Laid()
 
     var body: some View {
+        let columns = ChordProSheet.columns(width: room.width, size: scale * deviceScale)
+        let gaps = ChordProSheet.columnGap * CGFloat(columns - 1)
+        let share = (room.width - gaps) / CGFloat(columns)
+        let (sections, drawn) = setOut(share: share)
+        // The block as wide as its widest line, and not so narrow that the
+        // note under it reads as a column.
+        let widest = drawn.joined().map(\.width).max() ?? 0
+        let block = max(widest * CGFloat(columns) + gaps, min(room.width, 320))
         ScrollView {
             VStack(alignment: .leading, spacing: 22 * spacing) {
                 if let key = song.key {
@@ -62,19 +75,10 @@ struct ScoreChartView: View {
                 // Across, then down: the eye goes on to the next section
                 // beside this one and the page never has to scroll back up,
                 // as it would for a column read to its foot.
-                let columns = ChordProSheet.columns(width: width, size: scale * deviceScale)
-                let room = (width - ChordProSheet.columnGap * CGFloat(columns - 1)) / CGFloat(columns)
-                // Nothing before the width is measured: every word drawn
-                // unbroken, to be thrown away and drawn again a moment later.
-                let sections = width > 0 ? broken(room: room) : []
                 ForEach(Array(stride(from: 0, to: sections.count, by: columns)), id: \.self) { start in
                     HStack(alignment: .top, spacing: ChordProSheet.columnGap) {
                         ForEach(start..<min(start + columns, sections.count), id: \.self) { index in
-                            // A share of the width, not a width of its
-                            // own: a column set to a size holds the scroll
-                            // view at it, and an iPad turned back upright
-                            // stayed as wide as it had been on its side.
-                            sectionView(sections[index])
+                            sectionView(sections[index], lines: drawn[index])
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -85,67 +89,59 @@ struct ScoreChartView: View {
                     .font(.footnote)
                     .foregroundStyle(.white.opacity(0.45))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .frame(width: block, alignment: .leading)
+            // As wide as it is offered, whatever the block: a scroll view is
+            // as wide as what it holds, and an iPad turned back upright stayed
+            // as wide as it had been on its side.
+            .frame(minWidth: 0, maxWidth: .infinity)
             .padding(.horizontal, 16)
-            .padding(.top, 24)
-            .padding(.bottom, 12)
+            .padding(.vertical, 20)
+            // A song shorter than the screen stands in the middle of it.
+            .frame(minHeight: max(0, room.height - coveredTop - coveredBottom))
+        }
+        .contentMargins(.top, coveredTop)
+        .contentMargins(.bottom, coveredBottom)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: {
+            room = CGSize(width: max(0, $0.width - 32), height: $0.height)
         }
     }
 
-    /// The sections broken for the room they have, once for each song,
-    /// room and size. Finding a line's breaks tries every run of words, and
-    /// it ran on the main thread for every section whenever the stand was
-    /// redrawn — a song's turn stopped for up to a second (2026-11-06).
-    private func broken(room: CGFloat) -> [ChordProSheet.Section] {
-        let wanted = Laid.Made(sections: song.sections, room: room, size: scale * deviceScale, spacing: spacing)
+    /// The song set out for the room it has, once for each song, room and
+    /// size. Finding a line's breaks tries every run of bars, and it ran on
+    /// the main thread whenever the stand was redrawn: a song's turn stopped
+    /// for up to a second (2026-11-06). Nothing before the room is measured:
+    /// every word drawn unbroken, to be thrown away a moment later.
+    private func setOut(share: CGFloat) -> (sections: [ChordProSheet.Section], drawn: [[ChordProSheet.Drawn]]) {
+        guard room.width > 0 else { return ([], []) }
+        let wanted = Laid.Made(sections: song.sections, share: share, size: scale * deviceScale, spacing: spacing)
         if laid.made != wanted {
+            let metrics = self.metrics
             laid.made = wanted
             laid.sections = song.sections.map { section in
-                ChordProSheet.reflow(section, width: lineLimit(room) - (section.kind == .chorus ? 14 : 0),
-                                     measure: lineWidth)
+                ChordProSheet.reflow(section, width: share, measure: { ChordProSheet.naturalWidth($0, metrics: metrics) })
             }
+            laid.drawn = ChordProSheet.draw(laid.sections.map(\.lines), width: share,
+                                            barLimit: 170 * scale * deviceScale, metrics: metrics)
         }
-        return laid.sections
+        return (laid.sections, laid.drawn)
     }
 
     private final class Laid {
         struct Made: Equatable {
             var sections: [ChordProSheet.Section]
-            var room: CGFloat
+            var share: CGFloat
             var size: CGFloat
             var spacing: CGFloat
         }
         var made: Made?
         var sections: [ChordProSheet.Section] = []
-    }
-
-    /// How long a line may run: the room there is, but no more than about
-    /// 33 syllables — a line longer still ran three phrases together, and
-    /// the eye lost its place coming back. The limit is that many syllables
-    /// at whatever size they are: it was short of an iPad's width, breaking
-    /// lines early with the screen's right side empty.
-    private func lineLimit(_ room: CGFloat) -> CGFloat { min(room, 600 * scale * deviceScale) }
-
-    /// A line of these words as drawn here: each piece as wide as its
-    /// syllables or its chord, the gaps between words, the repeat marks.
-    private func lineWidth(_ words: [ChordProSheet.Word]) -> CGFloat {
-        let instrumental = words.allSatisfy { $0.pieces.allSatisfy { $0.text.isEmpty } }
-        var total: CGFloat = 0
-        for (index, word) in words.enumerated() {
-            for (p, piece) in word.pieces.enumerated() {
-                total += pieceWidth(piece, lastInWord: p == word.pieces.count - 1, instrumental: instrumental)
-            }
-            if index < words.count - 1 { total += wordGap }
-        }
-        let marks = (words.first?.repeatStart == true ? 1 : 0) + (words.last?.repeatEnd == true ? 1 : 0)
-        return total + CGFloat(marks) * (Self.lyricWidth("𝄆", size: lyricSize) + 4)
+        var drawn: [[ChordProSheet.Drawn]] = []
     }
 
     // MARK: - Sections
 
     @ViewBuilder
-    private func sectionView(_ section: ChordProSheet.Section) -> some View {
+    private func sectionView(_ section: ChordProSheet.Section, lines: [ChordProSheet.Drawn]) -> some View {
         switch section.kind {
         case .chorusAgain:
             // Named, not written out again — as ChordPro's {chorus}.
@@ -162,15 +158,16 @@ struct ScoreChartView: View {
                         .font(labelFont)
                         .foregroundStyle(.white.opacity(0.55))
                 }
-                ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     lineView(line)
                 }
             }
-            // The chorus set off by a bar down its side, as ChordPro prints it.
-            .padding(.leading, section.kind == .chorus ? 14 : 0)
+            // The chorus set off by a bar down its side, as ChordPro prints
+            // it — out in the margin, so its bars stand under the verse's.
             .overlay(alignment: .leading) {
                 if section.kind == .chorus {
                     RoundedRectangle(cornerRadius: 1.5).fill(Color.accentColor.opacity(0.6)).frame(width: 3)
+                        .offset(x: -10)
                 }
             }
         }
@@ -178,20 +175,46 @@ struct ScoreChartView: View {
 
     // MARK: - Lines
 
-    private func lineView(_ line: ChordProSheet.Line) -> some View {
+    private func lineView(_ drawn: ChordProSheet.Drawn) -> some View {
+        let line = drawn.line
         let chorded = line.words.contains { $0.pieces.contains { $0.chord != nil } }
-        let last = line.words.count - 1
-        return WordFlow(spacing: wordGap, lineSpacing: 6 * spacing) {
-            ForEach(Array(line.words.enumerated()), id: \.offset) { index, word in
-                // The repeat marks ride on the first and last words, so a
-                // mark never wraps onto a row of its own.
-                HStack(alignment: .bottom, spacing: 4) {
-                    if index == 0, line.repeatStart { marker("𝄆", chorded: chorded) }
-                    wordView(word, chorded: chorded, instrumental: line.isInstrumental)
-                    if index == last, line.repeatEnd { marker("𝄇", chorded: chorded) }
+        let lyricTop = chorded ? chordHeight + 1 : 0
+        let height = lyricTop + (line.isInstrumental ? 0 : lyricHeight)
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(drawn.barlines.enumerated()), id: \.offset) { _, x in
+                Rectangle()
+                    .fill(.white.opacity(0.16))
+                    .frame(width: 1, height: height)
+                    .offset(x: x)
+            }
+            ForEach(Array(drawn.items.enumerated()), id: \.offset) { _, item in
+                if let chord = item.chord {
+                    Text(chord)
+                        .font(chordFont)
+                        .foregroundStyle(Color.accentColor)
+                        .fixedSize()
+                        .frame(height: chordHeight, alignment: .bottomLeading)
+                        .offset(x: item.x)
+                }
+                if !item.text.isEmpty {
+                    Text(item.text)
+                        .font(lyricFont)
+                        .foregroundStyle(.white)
+                        .fixedSize()
+                        .offset(x: item.x, y: lyricTop)
                 }
             }
+            ForEach(Array(drawn.marks.enumerated()), id: \.offset) { _, mark in
+                Text(mark.symbol)
+                    .font(lyricFont)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .fixedSize()
+                    // On the words' row; a line of chords has only theirs.
+                    .frame(height: line.isInstrumental ? chordHeight : nil, alignment: .bottomLeading)
+                    .offset(x: mark.x, y: line.isInstrumental ? 0 : lyricTop)
+            }
         }
+        .frame(width: drawn.width, height: height, alignment: .topLeading)
         .contentShape(Rectangle())
         // Long-pressed, as text is everywhere else on iOS.
         .contextMenu {
@@ -203,52 +226,24 @@ struct ScoreChartView: View {
         }
     }
 
-    /// A word: each piece its chord over its syllables, the chord row left
-    /// out of a line that has none.
-    private func wordView(_ word: ChordProSheet.Word, chorded: Bool, instrumental: Bool) -> some View {
-        let lastPiece = word.pieces.count - 1
-        return HStack(alignment: .bottom, spacing: 0) {
-            ForEach(Array(word.pieces.enumerated()), id: \.offset) { index, piece in
-                VStack(alignment: .leading, spacing: 1) {
-                    if chorded {
-                        Text(piece.chord ?? " ")
-                            .font(chordFont)
-                            .foregroundStyle(Color.accentColor)
-                            .fixedSize()
-                            .frame(height: chordHeight, alignment: .bottomLeading)
-                    }
-                    if !instrumental {
-                        Text(piece.text.isEmpty ? " " : piece.text)
-                            .font(lyricFont)
-                            .foregroundStyle(.white)
-                            .fixedSize()
-                    }
-                }
-                // As wide as its syllables — or its chord, where that is
-                // wider: a chord over the last syllable of a word may reach
-                // into the gap before the next word, as ChordPro sheets
-                // print it, rather than pushing the word apart.
-                .frame(width: pieceWidth(piece, lastInWord: index == lastPiece, instrumental: instrumental),
-                       alignment: .leading)
-            }
-        }
-    }
-
-    private var wordGap: CGFloat { 9 * scale * deviceScale * spacing }
     private var chordSize: CGFloat { 19 * scale * deviceScale }
     private var lyricSize: CGFloat { 18 * scale * deviceScale }
     private var chordHeight: CGFloat { chordSize * 1.25 }
+    private var lyricHeight: CGFloat { ceil(UIFont.systemFont(ofSize: lyricSize).lineHeight) }
 
-    private func pieceWidth(_ piece: ChordProSheet.Piece, lastInWord: Bool, instrumental: Bool) -> CGFloat {
-        let words = instrumental ? 0 : Self.lyricWidth(piece.text, size: lyricSize)
-        guard let chord = piece.chord else { return words }
-        // Clear of the next chord by a little.
-        let needed = Self.chordWidth(chord, size: chordSize) + 6
-        return max(words, lastInWord ? needed - wordGap : needed)
+    private var metrics: ChordProSheet.Metrics {
+        let unit = scale * deviceScale
+        let lyric = lyricSize, chord = chordSize
+        return ChordProSheet.Metrics(lyric: { Self.lyricWidth($0, size: lyric) },
+                                     chord: { Self.chordWidth($0, size: chord) },
+                                     mark: Self.lyricWidth("𝄆", size: lyric),
+                                     wordGap: 6 * unit * spacing,
+                                     chordGap: 8 * unit,
+                                     barPad: 4 * unit)
     }
 
     /// Text as measured in one font, kept: a song has a few dozen different
-    /// syllables and chords, and breaking its lines asks for each thousands
+    /// syllables and chords, and setting out its bars asks for each thousands
     /// of times. Measuring them was the most of the time a 코드표 held the
     /// main thread. One size at a time, the size on screen: a pinch goes
     /// through hundreds.
@@ -280,52 +275,5 @@ struct ScoreChartView: View {
             chordsMeasured = Measured(font: bold.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? bold)
         }
         return chordsMeasured!.width(text)
-    }
-
-    private func marker(_ symbol: String, chorded: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            if chorded { Text(" ").font(chordFont) }
-            Text(symbol).font(lyricFont).foregroundStyle(.white.opacity(0.6))
-        }
-    }
-
-    /// Words left to right, a new row when the next does not fit: a line
-    /// breaks only between words.
-    private struct WordFlow: Layout {
-        var spacing: CGFloat
-        var lineSpacing: CGFloat
-
-        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-            arrange(subviews, width: proposal.width ?? .infinity).size
-        }
-
-        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-            // Rows as they were sized: the bounds are the width this line
-            // asked for, and breaking again at it must not find one more.
-            let placed = arrange(subviews, width: proposal.width ?? bounds.width)
-            for (index, origin) in placed.origins.enumerated() {
-                subviews[index].place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y),
-                                      proposal: .unspecified)
-            }
-        }
-
-        private func arrange(_ subviews: Subviews, width: CGFloat) -> (origins: [CGPoint], size: CGSize) {
-            let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-            let rows = ChordProSheet.rows(sizes.map(\.width), width: width, spacing: spacing)
-            var origins: [CGPoint] = []
-            var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, widest: CGFloat = 0
-            for (index, size) in sizes.enumerated() {
-                if index > 0, rows[index] != rows[index - 1] {
-                    x = 0
-                    y += lineHeight + lineSpacing
-                    lineHeight = 0
-                }
-                origins.append(CGPoint(x: x, y: y))
-                widest = max(widest, x + size.width)
-                x += size.width + spacing
-                lineHeight = max(lineHeight, size.height)
-            }
-            return (origins, CGSize(width: min(widest, width), height: y + lineHeight))
-        }
     }
 }

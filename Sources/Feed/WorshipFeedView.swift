@@ -156,7 +156,19 @@ struct WorshipFeedView: View {
 
     @ViewBuilder
     private var content: some View {
-        if searchText.isEmpty {
+        if MacSupport.usesOwnSearchField {
+            // Under the Mac's own field the browsing page stays, hidden, while
+            // the results lie over it. Swapped for them, its scroll view going
+            // took the keyboard with it: the first letter of a search was the
+            // only one typed. `.searchable` keeps its focus through the swap.
+            ZStack {
+                browseScroll
+                    .opacity(searchText.isEmpty ? 1 : 0)
+                    .allowsHitTesting(searchText.isEmpty)
+                    .accessibilityHidden(!searchText.isEmpty)
+                if !searchText.isEmpty { searchScroll }
+            }
+        } else if searchText.isEmpty {
             browseScroll
         } else {
             searchScroll
