@@ -55,8 +55,11 @@ enum ScoreLayout {
     }
 
     /// Smallest share of the page's chord size a replacement may shrink to
-    /// before it is allowed to run into its neighbour instead.
-    static let minimumShrink: CGFloat = 0.55
+    /// before it is allowed to run into its neighbour instead. It was 0.55,
+    /// and a chord squeezed between two others came out at half the size of
+    /// the rest — too small to read at a stand, the raised 7 smaller still
+    /// (user, 2026-11-07).
+    static let minimumShrink: CGFloat = 0.7
 
     /// The labels for one page.
     ///
@@ -72,7 +75,9 @@ enum ScoreLayout {
         let alwaysDraw = alwaysDraw || resized(scale)
         let transposing = shift % 12 != 0
         let base = max(6, chordHeight * size.height / 0.96) * scale
-        let gap = base * 0.3
+        // Room kept before the next chord: a thin space. A wider one made
+        // most chords on a busy line shrink that need not have.
+        let gap = base * 0.12
 
         // Lines, by where each chord is drawn now, left to right.
         let drawn = chords.filter {
