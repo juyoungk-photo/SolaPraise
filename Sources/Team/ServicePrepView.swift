@@ -1318,9 +1318,10 @@ struct ServicePrepView: View {
 
     /// This song's chart, one tap away and the only 악보 mark on the row:
     /// the charts put up for it, on the stand — or, when nobody has put one
-    /// up, the 코드표 the app made by listening. 📎 beside it is where
-    /// charts are added, found and taken off; 전체 악보 under the 순서 opens
-    /// the whole set.
+    /// up, the 코드표 the app made by listening. With neither, 「악보 추가」:
+    /// found on the web or put up from the phone, in one menu. 📎 beside it
+    /// is the song's files and memo; 전체 악보 under the 순서 opens the
+    /// whole set.
     ///
     /// It used to be five marks — this button, 「악보 G」 under the title,
     /// a green 「악보」 for the app's 코드표, 🔍 and a counted 📎 — which
@@ -1354,27 +1355,24 @@ struct ServicePrepView: View {
             .accessibilityLabel("\(PlanSongTitle.split(item.title).title) \(earlierOnly ? "지난 악보" : "악보") 보기"
                                 + (off.map { ", 악보는 \($0) 키" } ?? ""))
         } else {
-            // No chart yet — often, for a song just added to the 콘티.
-            searchButton(item, in: service)
+            // No chart yet — often, for a song just added to the 콘티: the
+            // next step, found or put up. Dashed, as a place still empty;
+            // a chart there is a filled chip.
+            AttachmentMenu(service: service, song: item.title, sheetId: sheetId,
+                           channel: channelTitle(forVideo: item.videoId),
+                           published: sheetLinks(forVideo: item.videoId),
+                           finds: ScoreDestination(service: service, song: item.title, key: item.key),
+                           addsChart: true, videoId: item.videoId) {
+                ChartBadge(text: isWide ? "악보 추가" : "", systemImage: "plus", tint: .accentColor, dashed: true)
+                    .frame(minHeight: Self.rowButtonHeight)
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(Color.accentColor)
+            .accessibilityLabel("\(PlanSongTitle.split(item.title).title) 악보 추가: 웹에서 찾기 또는 사진·파일 올리기")
+            .environmentObject(team)
+            .environmentObject(auth)
+            .environmentObject(planning)
         }
-    }
-
-    /// The search where the chart would be, the one found attached to this
-    /// song of this service (ScoreFinder).
-    private func searchButton(_ item: PlanItem, in service: TeamService) -> some View {
-        Menu {
-            SheetMusicLinks(title: item.title, channel: channelTitle(forVideo: item.videoId),
-                            published: sheetLinks(forVideo: item.videoId), videoId: item.videoId,
-                            destination: ScoreDestination(service: service, song: item.title, key: item.key))
-        } label: {
-            ChartBadge(text: isWide ? "악보 검색" : "", systemImage: "doc.text.magnifyingglass", tint: .secondary)
-                .frame(minHeight: Self.rowButtonHeight)
-                .contentShape(Rectangle())
-        }
-        // As written, wherever the button sits (SheetMusicMenu).
-        .menuOrder(.fixed)
-        .foregroundStyle(.secondary)
-        .accessibilityLabel("\(PlanSongTitle.split(item.title).title) 악보 검색")
     }
 
     /// The key the song's chart was last shown in, when it differs from the
@@ -1540,8 +1538,10 @@ struct ServicePrepView: View {
             // 순서 into a column of identical icons.
             //
             // Plain whatever is attached: the 악보 button beside it says
-            // whether there is a chart. This is where one is added, found
-            // on the web, or taken off.
+            // whether there is a chart. This is the song's files and memo —
+            // versions to open or take off, pages to join — so grey, not
+            // the yellow of the chip and ▶: `.secondary` there was the
+            // yellow's own lighter shade, and read as a second 악보 button.
             if item.kind == .song {
                 let madeChart = existingSheet(forTitle: item.title)
                 AttachmentMenu(service: service, song: item.title, sheetId: sheetId,
@@ -1551,7 +1551,7 @@ struct ServicePrepView: View {
                                appChart: madeChart.map { chart in { openChart = chart } }) {
                     Image(systemName: "paperclip")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .frame(minWidth: 30, minHeight: Self.rowButtonHeight)
                         .contentShape(Rectangle())
                 }
@@ -1674,7 +1674,7 @@ struct ServicePrepView: View {
                         // are what 전체 악보 and the 콘티 will use.
                         let borrowed = stand.filter { $0.earlierDay != nil }.count
                         Text(contis.isEmpty && pieces.isEmpty && borrowed == 0
-                             ? "콘티 폴더에 날짜로 시작하는 콘티 PDF를 두거나, 곡마다 📎로 악보를 올리세요."
+                             ? "콘티 폴더에 날짜로 시작하는 콘티 PDF를 두거나, 곡마다 「악보 추가」로 찾거나 올리세요."
                              : [contis.first.map { "콘티 \(($0.name as NSString).deletingPathExtension)" },
                                 pieces.isEmpty ? nil : "곡별 악보 \(pieces.count)개",
                                 borrowed == 0 ? nil : "지난 예배 악보 \(borrowed)곡"]
@@ -3770,6 +3770,8 @@ private struct ChartBadge: View {
     /// The service's own — 콘티 생성, 전체 악보 — stand larger than a
     /// song's: they act on the whole set, and are reached for first.
     var large = false
+    /// Outlined in dashes: no chart yet, a place to add one.
+    var dashed = false
 
     var body: some View {
         HStack(spacing: large ? 5 : 3) {
@@ -3780,7 +3782,13 @@ private struct ChartBadge: View {
         .lineLimit(1)
         .fixedSize()
         .padding(.horizontal, large ? 14 : (text.isEmpty ? 8 : 9)).padding(.vertical, large ? 9 : 5)
-        .background(Capsule().fill(tint.opacity(0.15)))
+        .background {
+            if dashed {
+                Capsule().strokeBorder(tint.opacity(0.7), style: StrokeStyle(lineWidth: 1.2, dash: [3, 2.5]))
+            } else {
+                Capsule().fill(tint.opacity(0.15))
+            }
+        }
     }
 }
 

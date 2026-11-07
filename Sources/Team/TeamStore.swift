@@ -2093,7 +2093,8 @@ final class TeamStore: ObservableObject {
     /// attached. Only putting a new file up requires it.
     var canAttach: Bool {
         #if DEBUG
-        if isSample { return true }
+        // Signed out (-uiTestGuest), as a guest has no Drive to put one up.
+        if isSample { return !DebugHarness.args.contains("-uiTestGuest") }
         #endif
         return drive != nil
     }

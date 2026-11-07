@@ -44,6 +44,14 @@ struct AttachmentMenu<Content: View>: View {
     var finds: ScoreDestination? = nil
     /// The 코드표 the app made by listening, when there is one.
     var appChart: (() -> Void)? = nil
+    /// For a song with no chart yet: a menu of the two ways to one — found
+    /// on the web or put up from the phone — in place of the list. Both
+    /// used to be there, but the search was its own grey chip and the
+    /// upload two rows down a list behind a clip, and the clip was not read
+    /// as 「put a chart up here」 (user, 2026-11-07).
+    var addsChart = false
+    /// The song's video, which finds its place on a 콘티 (SheetMusicLinks).
+    var videoId: String? = nil
     @ViewBuilder var label: Content
 
     /// Several at once: a song often has a chart, a lead sheet and a
@@ -94,7 +102,7 @@ struct AttachmentMenu<Content: View>: View {
         // a swipe takes it off. The menu listed every chart three times
         // (open, its Drive link, delete), which read as three kinds of
         // thing; the link is now a button on the stand.
-        Button { showsList = true } label: { label }
+        trigger
         .sheet(isPresented: $showsList) { listSheet }
         // Never disabled outright: opening an attachment needs no account
         // at all, so a member without the second grant must still be able
@@ -176,6 +184,43 @@ struct AttachmentMenu<Content: View>: View {
             Button("확인") { note = nil }
         } message: {
             Text(note ?? "")
+        }
+    }
+
+    @ViewBuilder
+    private var trigger: some View {
+        if addsChart {
+            Menu {
+                if let finds {
+                    SheetMusicLinks(title: song, channel: channel, published: published,
+                                    videoId: videoId, destination: finds)
+                }
+                Section("내 악보 올리기") {
+                    if team.canAttach {
+                        // After the menu has gone: a picker presented as it
+                        // closes does not appear.
+                        Button { later { showPhotos = true } } label: {
+                            Label("사진에서 올리기", systemImage: "photo.on.rectangle")
+                        }
+                        Button { later { showFiles = true } } label: {
+                            Label("파일에서 올리기 (PDF·이미지)", systemImage: "folder")
+                        }
+                    } else {
+                        Button {
+                            Task {
+                                await planning.signIn()
+                                team.configure(auth: auth, planning: planning)
+                            }
+                        } label: {
+                            Label("올리려면 교회 계정 연결", systemImage: "person.badge.key")
+                        }
+                    }
+                }
+            } label: { label }
+            // As written: the search first, then putting one up.
+            .menuOrder(.fixed)
+        } else {
+            Button { showsList = true } label: { label }
         }
     }
 
