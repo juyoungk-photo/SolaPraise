@@ -21,7 +21,6 @@ struct PlaylistLibraryView: View {
     @Environment(\.modelContext) private var modelContext
     @StateObject private var sharedFeed = FeedStore()
     @State private var listLocked = SharedChannelList.isLocked
-    @StateObject private var state = LoadState<[YTPlaylist]>()
     @State private var showSettings = false
     @State private var showAddChannel = false
 
@@ -80,18 +79,6 @@ struct PlaylistLibraryView: View {
             ) { result in
                 guard case .success(let urls) = result, let url = urls.first else { return }
                 runAnalysis(on: url)
-            }
-            .refreshable { await load() }
-            .task { if auth.isSignedIn, state.value == nil { await load() } }
-            // 「변경」: the list is the old account's until it is read again.
-            .onChange(of: auth.email) { _, _ in
-                state.value = nil
-                if auth.isSignedIn { Task { await load() } }
-            }
-            // Signing in from the row above has to fill the section it was
-            // standing in; nothing else here re-triggers the load.
-            .onChange(of: auth.isSignedIn) { _, signedIn in
-                if signedIn { Task { await load() } }
             }
             // Reads the church's list once, so a locked one is noticed here.
             .task {
@@ -241,45 +228,25 @@ struct PlaylistLibraryView: View {
             }
             }
 
+            // One row, opened to see the list: shown whole here, a long
+            // list of playlists pushed everything else in 보관함 down, and
+            // was read from YouTube each time the tab opened.
             Section {
-                if !auth.isSignedIn {
-                    signInRow
-                } else if state.isLoading && state.value == nil {
-                    HStack(spacing: 10) {
-                        ProgressView().controlSize(.small)
-                        Text("불러오는 중…")
+                if auth.isSignedIn {
+                    NavigationLink {
+                        MyPlaylistsView()
+                    } label: {
+                        Label("내 YouTube 재생목록", systemImage: "list.and.film")
                     }
-                    .font(.dense(.subheadline))
-                    .foregroundStyle(.secondary)
-                } else if let message = state.errorMessage, state.value == nil {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(message)
-                            .font(.dense(.subheadline))
-                            .foregroundStyle(.secondary)
-                        Button("다시 시도") { Task { await load() } }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                    }
-                    .padding(.vertical, 2)
-                } else if state.value?.isEmpty ?? false {
-                    Text("YouTube에서 만든 재생목록이 여기에 보입니다.")
-                        .font(.dense(.subheadline))
-                        .foregroundStyle(.secondary)
                 } else {
-                    ForEach(state.value ?? []) { playlist in
-                        NavigationLink {
-                            PlaylistDetailView(playlist: playlist)
-                        } label: {
-                            PlaylistRow(playlist: playlist)
-                        }
-                    }
+                    signInRow
                 }
             } header: {
                 // Whose playlists these are, as the 예배 tab says whose
-                // sheet it writes: with several Google accounts, the list
+                // sheet it writes: with several Google accounts, the row
                 // alone does not say.
                 HStack {
-                    Text("내 YouTube 재생목록")
+                    Text("YouTube")
                     Spacer()
                     if auth.isSignedIn {
                         AccountTag(use: .youtube).textCase(nil)
@@ -349,6 +316,66 @@ struct PlaylistLibraryView: View {
     private func runAnalysis(on url: URL) {
         let title = url.deletingPathExtension().lastPathComponent
         analyzer.start(url: url, title: title, context: modelContext)
+    }
+
+}
+
+// MARK: - My playlists
+
+/// 내 YouTube 재생목록, opened from its row in 보관함: read when opened,
+/// not each time the tab is.
+private struct MyPlaylistsView: View {
+    @EnvironmentObject private var auth: GoogleAuthManager
+    @Environment(\.quotaLedger) private var quota: QuotaLedger!
+    @StateObject private var state = LoadState<[YTPlaylist]>()
+
+    var body: some View {
+        List {
+            if state.isLoading && state.value == nil {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("불러오는 중…")
+                }
+                .font(.dense(.subheadline))
+                .foregroundStyle(.secondary)
+            } else if let message = state.errorMessage, state.value == nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(message)
+                        .font(.dense(.subheadline))
+                        .foregroundStyle(.secondary)
+                    Button("다시 시도") { Task { await load() } }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                .padding(.vertical, 2)
+            } else if state.value?.isEmpty ?? false {
+                Text("YouTube에서 만든 재생목록이 여기에 보입니다.")
+                    .font(.dense(.subheadline))
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(state.value ?? []) { playlist in
+                    NavigationLink {
+                        PlaylistDetailView(playlist: playlist)
+                    } label: {
+                        PlaylistRow(playlist: playlist)
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .bottomChrome()
+        .navigationTitle("내 YouTube 재생목록")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { AccountTag(use: .youtube) }
+        }
+        .refreshable { await load() }
+        .task { if state.value == nil { await load() } }
+        // 「변경」 or signing out elsewhere: the list is the old account's.
+        .onChange(of: auth.email) { _, _ in
+            state.value = nil
+            Task { await load() }
+        }
     }
 
     private func load() async {
