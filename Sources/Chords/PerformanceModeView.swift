@@ -165,8 +165,7 @@ struct PerformanceModeView: View {
     private func progression(_ list: [Chord]) -> some View {
         FlowRow(spacing: 10) {
             ForEach(Array(list.enumerated()), id: \.offset) { _, chord in
-                Text(chord.symbol(useFlats: useFlats))
-                    .font(.system(size: 34 * scale, weight: .bold, design: .rounded))
+                ChordDisplay.text(chord.symbol(useFlats: useFlats), size: 34 * scale, weight: .bold, design: .rounded)
                     .padding(.horizontal, 14 * scale)
                     .padding(.vertical, 8 * scale)
                     .background(Color.white.opacity(0.09),

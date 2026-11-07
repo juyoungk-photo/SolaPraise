@@ -118,8 +118,7 @@ struct ChordSheetView: View {
                       spacing: 10) {
                 ForEach(Array(transposedChords.enumerated()), id: \.offset) { idx, chord in
                     VStack(spacing: 2) {
-                        Text(chord.symbol(useFlats: useFlats))
-                            .font(.system(size: 26, weight: .semibold, design: .rounded))
+                        ChordDisplay.text(chord.symbol(useFlats: useFlats), size: 26, weight: .semibold, design: .rounded)
                         Text(timeString(session.chords[idx].timestamp))
                             .font(.caption2)
                             .foregroundStyle(.secondary)

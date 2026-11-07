@@ -130,7 +130,7 @@ enum ChordSheetPDF {
                     if chords.indices.contains(section.startIndex) {
                         let upper = min(section.endIndex, chords.count - 1)
                         let line = chords[section.startIndex...upper]
-                            .map { $0.asChord.transposed(by: song.semitoneShift).symbol(useFlats: useFlats) }
+                            .map { ChordDisplay.signed($0.asChord.transposed(by: song.semitoneShift).symbol(useFlats: useFlats)) }
                             .joined(separator: "   ")
                         let rect = CGRect(x: margin, y: y, width: bodyWidth, height: 200)
                         let attributed = NSAttributedString(
@@ -217,10 +217,7 @@ enum ChordSheetPDF {
         UIColor.systemGray6.setFill()
         path.fill()
 
-        let chordText = NSAttributedString(
-            string: symbol,
-            attributes: [.font: UIFont.systemFont(ofSize: 18, weight: .semibold)]
-        )
+        let chordText = ChordDisplay.attributed(symbol, font: UIFont.systemFont(ofSize: 18, weight: .semibold))
         let chordSize = chordText.size()
         chordText.draw(at: CGPoint(
             x: box.midX - chordSize.width / 2,

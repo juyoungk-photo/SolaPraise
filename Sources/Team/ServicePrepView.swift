@@ -1476,7 +1476,7 @@ struct ServicePrepView: View {
                     // a player looks for first. One text, so on a phone the
                     // key wraps with the title rather than squeezing it.
                     let key = item.key.map {
-                        Text("  \($0)").font(.subheadline.weight(.bold)).foregroundStyle(Color.accentColor)
+                        Text("  \(ChordDisplay.signed($0))").font(.subheadline.weight(.bold)).foregroundStyle(Color.accentColor)
                     } ?? Text("")
                     // What the song is for — 헌금송 and who prays, 헌신찬양 —
                     // right after the key, in the same text: a line of its
@@ -1497,7 +1497,7 @@ struct ServicePrepView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         if let key = item.key {
-                            Text(key).font(.caption.weight(.semibold)).foregroundStyle(.tint)
+                            Text(ChordDisplay.signed(key)).font(.caption.weight(.semibold)).foregroundStyle(.tint)
                         }
                         if let person = item.person {
                             Text(person).font(.caption2).foregroundStyle(.secondary)

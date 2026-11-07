@@ -128,8 +128,9 @@ enum ScoreLayout {
     /// The chord size changed from the printed one (the stand's A buttons).
     static func resized(_ scale: CGFloat) -> Bool { abs(scale - 1) > 0.001 }
 
+    /// As drawn: ♭ and ♯, the extension raised (ChordDisplay).
     static func measure(_ text: String, size: CGFloat) -> CGFloat {
-        (text as NSString).size(withAttributes: [.font: UIFont.boldSystemFont(ofSize: size)]).width
+        ChordDisplay.width(text, font: UIFont.boldSystemFont(ofSize: size))
     }
 
     /// Draws labels into a context of the page's size: every cover first,
@@ -140,10 +141,11 @@ enum ScoreLayout {
         for label in labels {
             context.setFillColor(UIColor.white.cgColor)
             context.fill(label.patch)
-            (label.text as NSString).draw(
-                at: label.textOrigin,
-                withAttributes: [.font: UIFont.boldSystemFont(ofSize: label.fontSize),
-                                 .foregroundColor: UIColor.black])
+            // Lifted by what the raised part adds above the line, so the
+            // letters sit where the printed chord's did.
+            let font = UIFont.boldSystemFont(ofSize: label.fontSize)
+            ChordDisplay.attributed(label.text, font: font, color: .black).draw(
+                at: CGPoint(x: label.textOrigin.x, y: label.textOrigin.y - ChordDisplay.rise(label.text, font: font)))
         }
     }
 }

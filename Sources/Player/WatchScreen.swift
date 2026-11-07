@@ -1420,9 +1420,8 @@ struct WatchScreen: View {
             }
             ForEach(Array(recent.enumerated()), id: \.element.id) { offset, heard in
                 let age = recent.count - 1 - offset
-                Text(heard.chord.symbol())
-                    .font(.system(size: age == 0 ? 38 : max(15, 24 - CGFloat(age) * 2),
-                                  weight: age == 0 ? .bold : .medium, design: .rounded))
+                ChordDisplay.text(heard.chord.symbol(), size: age == 0 ? 38 : max(15, 24 - CGFloat(age) * 2),
+                                  weight: age == 0 ? .bold : .medium, design: .rounded)
                     .foregroundStyle(age == 0 ? Color.primary : Color.secondary)
                     .opacity(age == 0 ? 1 : max(0.25, 0.85 - Double(age) * 0.12))
                     .lineLimit(1)

@@ -44,7 +44,6 @@ struct ScoreChartView: View {
 
     /// Larger on an iPad, which stands further away and has the width.
     private var deviceScale: CGFloat { sizeClass == .regular ? 1.4 : 1 }
-    private var chordFont: Font { .system(size: 19 * scale * deviceScale, weight: .bold, design: .rounded) }
     /// A little under the chords: Hangul at the same size reads larger
     /// than a Latin capital.
     private var lyricFont: Font { .system(size: 18 * scale * deviceScale) }
@@ -68,7 +67,7 @@ struct ScoreChartView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22 * spacing) {
                 if let key = song.key {
-                    Text("Key \(key)")
+                    Text("Key \(ChordDisplay.signed(key))")
                         .font(labelFont)
                         .foregroundStyle(.white.opacity(0.5))
                 }
@@ -189,8 +188,7 @@ struct ScoreChartView: View {
             }
             ForEach(Array(drawn.items.enumerated()), id: \.offset) { _, item in
                 if let chord = item.chord {
-                    Text(chord)
-                        .font(chordFont)
+                    ChordDisplay.text(chord, size: chordSize, weight: .bold, design: .rounded)
                         .foregroundStyle(Color.accentColor)
                         .fixedSize()
                         .frame(height: chordHeight, alignment: .bottomLeading)
@@ -249,13 +247,16 @@ struct ScoreChartView: View {
     /// through hundreds.
     private struct Measured {
         let font: UIFont
+        /// Chords as drawn: ♭ and ♯, the extension raised (ChordDisplay).
+        var chords = false
         private var widths: [String: CGFloat] = [:]
 
-        init(font: UIFont) { self.font = font }
+        init(font: UIFont, chords: Bool = false) { self.font = font; self.chords = chords }
 
         mutating func width(_ text: String) -> CGFloat {
             if let known = widths[text] { return known }
-            let wide = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+            let wide = chords ? ChordDisplay.width(text, font: font)
+                              : ceil((text as NSString).size(withAttributes: [.font: font]).width)
             widths[text] = wide
             return wide
         }
@@ -272,7 +273,8 @@ struct ScoreChartView: View {
     private static func chordWidth(_ text: String, size: CGFloat) -> CGFloat {
         if chordsMeasured?.font.pointSize != size {
             let bold = UIFont.systemFont(ofSize: size, weight: .bold)
-            chordsMeasured = Measured(font: bold.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? bold)
+            chordsMeasured = Measured(font: bold.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? bold,
+                                      chords: true)
         }
         return chordsMeasured!.width(text)
     }

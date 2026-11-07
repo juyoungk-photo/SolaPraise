@@ -28,8 +28,14 @@ struct LiveDetectView: View {
 
             Spacer()
 
-            Text(detection.currentChord?.symbol() ?? (detection.isRecording ? "듣는 중…" : "준비됨"))
-                .font(.system(size: 64, weight: .semibold, design: .rounded))
+            Group {
+                if let chord = detection.currentChord {
+                    ChordDisplay.text(chord.symbol(), size: 64, weight: .semibold, design: .rounded)
+                } else {
+                    Text(detection.isRecording ? "듣는 중…" : "준비됨")
+                        .font(.system(size: 64, weight: .semibold, design: .rounded))
+                }
+            }
                 .contentTransition(.numericText())
                 .animation(.easeOut(duration: 0.15), value: detection.currentChord)
 
@@ -88,8 +94,9 @@ struct LiveDetectView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(detection.history.suffix(12)) { detected in
-                    Text(detected.chord.symbol())
-                        .font(.subheadline.weight(.semibold).monospaced())
+                    ChordDisplay.text(detected.chord.symbol(),
+                                      size: UIFont.preferredFont(forTextStyle: .subheadline).pointSize,
+                                      weight: .semibold, design: .monospaced)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(

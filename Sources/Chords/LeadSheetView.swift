@@ -276,8 +276,9 @@ struct LeadSheetView: View {
 
         return FlowRow(spacing: 8) {
             ForEach(slice) { chord in
-                Text(chord.asChord.transposed(by: song.semitoneShift).symbol(useFlats: useFlats))
-                    .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                ChordDisplay.text(chord.asChord.transposed(by: song.semitoneShift).symbol(useFlats: useFlats),
+                                  size: UIFont.preferredFont(forTextStyle: .subheadline).pointSize,
+                                  weight: .semibold, design: .rounded)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
                     .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 6))

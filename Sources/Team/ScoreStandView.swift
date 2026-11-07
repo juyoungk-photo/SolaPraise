@@ -2462,8 +2462,7 @@ private struct ScorePageView: View {
 
     private func chordView(_ label: ScoreLayout.Label, size: CGSize) -> some View {
         let moving = dragging?.id == label.id ? dragging!.by : .zero
-        return Text(label.text)
-            .font(.system(size: label.fontSize, weight: .bold))
+        return ChordDisplay.text(label.text, size: label.fontSize, weight: .bold)
             // On the dark page, in the colour chosen for chords (색 강조).
             .foregroundStyle(dark ? (DarkTint(rawValue: chordTint) ?? .white).color : Color.black)
             .lineLimit(1)
