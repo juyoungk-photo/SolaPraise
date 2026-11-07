@@ -570,6 +570,8 @@ struct PlayerStage: View {
                     ZStack {
                         Color.black
                         FocusPlayerView(videoId: current.id, coordinator: host.coordinator)
+                            // See replaceWebViewStuckInPictureInPicture.
+                            .id(host.coordinator.webViewGeneration)
                         CoordinatorOverlays(coordinator: host.coordinator, host: host, expanded: true)
                     }
                     .frame(width: heading ? pipWidth : videoWidth, height: heading ? pipWidth * 9 / 16 : videoHeight)
