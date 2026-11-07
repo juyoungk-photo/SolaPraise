@@ -174,22 +174,111 @@ struct CheckChordPro {
         expect(ScoreChart.sectionMark("Sending"), nil, "sending is no ending")
         expect(ScoreChart.sectionMark("Chorale"), nil, "two letters from chorus is not chorus")
 
-        // A drawn line given back its own width stays one row. These are
-        // 주심 Verse 2's 「세상 등지고 … 십자가」 as an iPhone drew them, gaps
-        // 9 × 1.35: summed, a hair over 255.3, and 십자가 fell onto 보네.
-        let gap: CGFloat = 9 * 1.35
-        let 십자가: [CGFloat] = [32, 48, 28.85, 29.85, 8.85, 47]
-        let drawn = 십자가.reduce(0, +) + gap * CGFloat(십자가.count - 1)
-        expect(ChordProSheet.rows(십자가, width: drawn, spacing: gap), [0, 0, 0, 0, 0, 0],
-               "a line at its own width is one row")
-        let 신실하신: [CGFloat] = [32, 47, 8.85, 63]
-        expect(ChordProSheet.rows(신실하신, width: 신실하신.reduce(0, +) + gap * 3, spacing: gap), [0, 0, 0, 0],
-               "Chorus 1's 신실하신 line at its own width is one row")
-        // Narrower than its words, it still breaks between them.
-        expect(ChordProSheet.rows(십자가, width: drawn - 20, spacing: gap), [0, 0, 0, 0, 0, 1],
-               "a line too wide breaks before its last word")
-        expect(ChordProSheet.rows([400, 30], width: 300, spacing: gap), [0, 1],
-               "a word wider than the line has a row to itself")
+        // Lines of bars. A printed verse as printers set them, words made up:
+        // a pickup bar with no chord, then bars of two chords whose last
+        // beats lead into the next bar.
+        func at(_ x: CGFloat, _ chord: UUID?, _ syllable: String) -> ScoreChart.Cell {
+            ScoreChart.Cell(chord: chord, syllables: [syllable], at: x)
+        }
+        func bars(_ cells: [ScoreChart.Cell]...) -> ScoreChart.System {
+            ScoreChart.System(bars: cells.map { ScoreChart.Bar(segments: [], cells: $0) }, verses: 1)
+        }
+        func leading(_ x: CGFloat, _ lead: [String]) -> [ScoreChart.Cell] {
+            [at(x, c, ""), at(x + 0.03, g, "")] + lead.enumerated().map { at(x + 0.08 + CGFloat($0.offset) * 0.03, nil, $0.element) }
+        }
+        let wideEnough: CGFloat = 370
+        let printed = [
+            bars([at(0.10, nil, "하"), at(0.13, nil, "늘"), at(0.16, nil, "나")],
+                 [at(0.20, g, "라"), at(0.23, nil, "로"), at(0.28, d, "")],
+                 leading(0.40, ["바", "다", "로"]),
+                 [at(0.60, g, "가"), at(0.63, nil, "네"), at(0.68, d, "")]),
+            bars(leading(0.10, ["구", "름", "위"]),
+                 [at(0.30, c, "로"), at(0.33, nil, "다"), at(0.38, d, "")],
+                 leading(0.50, ["강", "물", "로"]),
+                 [at(0.70, g, "흐"), at(0.73, nil, "르"), at(0.76, nil, "네"), at(0.80, d, "")]),
+        ]
+        let sheet = ChordProSheet.song(systems: printed, chord: { names[$0] }, width: wideEnough)
+        let sheetLines = sheet.sections.flatMap(\.lines)
+        expect(sheetLines.map(\.bars), [4, 3], "four bars to a line, the pickup not counted, the rest at the end")
+        expect(sheetLines.map { $0.firstBar }, [1, 5], "the first line's first bar is the one after its pickup")
+        expect(sheetLines.map { $0.words.first?.pieces.first?.text }, ["하늘", "구름"],
+               "the words leading into a line's first bar start it")
+        expect(sheetLines[1].words[1].pieces.map(\.text), ["위", "로다"], "a word across the barline, split at the bar")
+        expect(sheetLines[1].words[1].pieces.map(\.bar), [4, 5], "the pickup's part in the bar before")
+        // Short of room, two bars to a line rather than an uneven three.
+        let tight = ChordProSheet.song(systems: printed, chord: { names[$0] }, width: 170)
+        expect(tight.sections.flatMap(\.lines).map(\.bars), [2, 2, 2, 1], "two to a line where four do not fit")
+
+        // Set out on columns: a bar stands under the bar above it, all of
+        // it inside the width, and no chord runs into the next.
+        let metrics = ChordProSheet.Metrics(lyric: { CGFloat($0.count) * 18 }, chord: { CGFloat($0.count) * 12 },
+                                            mark: 10, wordGap: 8, chordGap: 10, barPad: 6)
+        func drawnChecks(_ lines: [ChordProSheet.Line], width: CGFloat, _ what: String) {
+            let drawn = ChordProSheet.draw([lines], width: width, barLimit: 170, metrics: metrics)[0]
+            let full = drawn.filter { $0.line.bars == drawn[0].line.bars }
+            expect(Set(full.map(\.barlines)).count, 1, "\(what): barlines line up")
+            for line in drawn {
+                if line.width > width + 0.5 { failures += 1; print("FAIL: \(what): wider than the screen: \(line.width)") }
+                let chords = line.items.filter { $0.chord != nil }
+                for (one, next) in zip(chords, chords.dropFirst()) where next.x - one.x < CGFloat(one.chord!.count) * 12 + 10 - 0.01 {
+                    failures += 1
+                    print("FAIL: \(what): \(one.chord!) at \(one.x) too near \(next.chord!) at \(next.x)")
+                }
+                let words = line.items.filter { !$0.text.isEmpty }
+                for (one, next) in zip(words, words.dropFirst()) where next.x < one.x + CGFloat(one.text.count) * 18 - 0.01 {
+                    failures += 1
+                    print("FAIL: \(what): \(one.text) runs into \(next.text)")
+                }
+            }
+        }
+        drawnChecks(sheetLines, width: 700, "four bars, wide")
+        let narrowDrawn = ChordProSheet.song(systems: printed, chord: { names[$0] }, width: 370, measure: { ChordProSheet.naturalWidth($0, metrics: metrics) })
+        drawnChecks(narrowDrawn.sections.flatMap(\.lines), width: 370, "a phone")
+        let fills = ChordProSheet.draw([sheetLines], width: 700, barLimit: 170, metrics: metrics)[0]
+        expect(Array(fills[0].barlines.prefix(fills[1].barlines.count)), fills[1].barlines, "the short line on the same columns")
+        if (fills.first?.width ?? 0) < 600 { failures += 1; print("FAIL: columns should fill the room: \(fills[0].width)") }
+        // A part in twos fills the width, though the song's other part is in
+        // fours; a part of one line keeps the song's measure.
+        func measured(_ chords: Int, _ count: Int, from start: Int) -> [ChordProSheet.Line] {
+            let words = (0..<count).map { k in
+                ChordProSheet.Word(pieces: [ChordProSheet.Piece(chord: "G", text: String(repeating: "가", count: chords), bar: start + k)])
+            }
+            return stride(from: 0, to: count, by: count / 2).map { k in
+                ChordProSheet.Line(words: Array(words[k..<(k + count / 2)]), system: 0, firstBar: start + k, bars: count / 2)
+            }
+        }
+        let inFours = measured(1, 8, from: 0), inTwos = measured(1, 4, from: 8)
+        let mixed2 = ChordProSheet.draw([inFours, inTwos], width: 700, barLimit: 400, metrics: metrics)
+        expect(mixed2[0].map(\.width), [700, 700], "fours fill the width")
+        expect(mixed2[1].map(\.width), [700, 700], "twos fill it too")
+        let intro2 = ChordProSheet.draw([[inTwos[0]], inFours], width: 700, barLimit: 400, metrics: metrics)
+        expect(intro2[0][0].barlines, Array(intro2[1][0].barlines.prefix(3)), "a part of one line on the fours' columns")
+        let threeBars = ChordProSheet.Line(words: (0..<3).map { k in
+            ChordProSheet.Word(pieces: [ChordProSheet.Piece(chord: "G", text: String(repeating: "가", count: 18), bar: 20 + k)])
+        }, system: 0, firstBar: 20, bars: 3)
+        let oddLast = ChordProSheet.draw([[inTwos[0]], inTwos, [threeBars]], width: 700, barLimit: 400, metrics: metrics)
+        expect(oddLast[0][0].barlines, oddLast[1][0].barlines, "an intro on the verse's columns, whatever a one-line part's count")
+        // A bar too wide for the screen on its own still shows every word.
+        let huge = ChordProSheet.song(systems: [bars((0..<12).map { at(0.1 + CGFloat($0) * 0.02, $0 == 0 ? g : nil, "가\($0)") })],
+                                      chord: { names[$0] }, width: 100)
+        expect(huge.sections.flatMap(\.lines).count > 1, true, "a bar wider than the screen breaks into lines of words")
+        expect(huge.sections.flatMap(\.lines).allSatisfy { $0.firstBar == nil }, true, "and those lines are off the bars")
+
+        // Printed bars that are one bar: a stem read as a barline, and notes
+        // a staff could not finish. A narrow bar with its own chord stands.
+        let stems = [bars([at(0.10, g, "가"), at(0.20, nil, "나"), at(0.30, nil, "다")],
+                          [at(0.42, d, "앞")],
+                          [at(0.44, nil, "도"), at(0.50, nil, "보"), at(0.60, c, "이")],
+                          [at(0.70, g, "라"), at(0.78, nil, "마"), at(0.88, nil, "바")],
+                          [at(0.90, c, "")]),
+                     bars([at(0.10, nil, "선"), at(0.13, nil, "하")],
+                          [at(0.20, d, "신"), at(0.30, nil, "목"), at(0.40, nil, "자")],
+                          [at(0.45, g, "내"), at(0.55, nil, "아"), at(0.65, nil, "버")])]
+        expect(ChordProSheet.barNumbers(stems), [0, 1, 1, 2, 3, 3, 4, 5],
+               "a sliver joins its neighbour; a staff's first notes join the bar before; a chord's own bar stands")
+        // A real bar with no chord of its own is a bar.
+        let plain = [bars([at(0.10, g, "가"), at(0.25, nil, "나")], [at(0.35, nil, "다"), at(0.50, nil, "라")], [at(0.60, c, "마"), at(0.75, nil, "바")])]
+        expect(ChordProSheet.barNumbers(plain), [0, 1, 2], "a whole bar with no chord stands")
 
         if failures == 0 {
             print("all chordpro checks passed")
