@@ -63,6 +63,11 @@ found by the user rather than by me:
   (and past the last page, the next song); up or down steps the key a
   semitone. Two fingers scroll a page taller than the screen. Outside 연주
   모드, swiping scrolls as usual.
+- **The 코드표 is set out in bars:** four to a line, or eight where a phrase
+  runs that long, plus the pickup in a column of its own; two to a line
+  throughout a part that has no room for four. Bars stand under the bars
+  above them, the columns fill the width and the block is centred. Which
+  lines come out is judged by `Tools/bench-chord-chart.swift`.
 - **Nothing heavy starts by itself in 연주 모드.** A chart not yet read
   shows as printed; reading chords or a 코드표 waits until asked.
 

@@ -28,6 +28,15 @@
 //  that closes a phrase (…네, …며), at a held note or a rest, at a repeat
 //  — into lines that fit the width they are shown at (`layout`).
 //
+//  LINES ARE BARS TOO: a song is sung in fours, and a chart that keeps to
+//  it reads at a glance (user, 2026-11-06: 4 or 8 bars to a line, plus the
+//  pickup, chords by the bar). A line is as many bars as fit — four, eight
+//  where a phrase runs that long, two on a phone that has no room for four
+//  — cut at a bar, with the words that lead into the next bar carried over
+//  to start the next line. `draw` sets them on columns, so a bar stands
+//  under the bar above it. Which bars are real is judged here too: a stem
+//  read as a barline splits a bar in two (`barNumbers`).
+//
 //  Foundation only: Tools/check-chordpro.swift runs it, and
 //  Tools/bench-chord-chart.swift scores it on real charts.
 //
@@ -41,6 +50,10 @@ enum ChordProSheet {
     struct Piece: Equatable {
         var chord: String?
         var text: String
+        /// The bar of the song it is sung in (`barNumbers`).
+        var bar = 0
+        /// The bar it starts opens a repeat.
+        var repeatStart = false
     }
 
     /// One word as sung — the unit a line wraps at — with any chords that
@@ -60,8 +73,11 @@ enum ChordProSheet {
         var words: [Word]
         /// The staff its first word was read from, for 가사 고치기.
         var system: Int
-        var repeatStart = false
-        var repeatEnd = false
+        /// The first bar it stands on, and how many: pieces before that bar
+        /// are its pickup. Nil for a line that is not on bars — one bar too
+        /// wide for the screen, broken into lines of words.
+        var firstBar: Int? = nil
+        var bars = 0
         /// Chords only: an intro, an interlude.
         var isInstrumental: Bool { words.allSatisfy { $0.pieces.allSatisfy { $0.text.isEmpty } } }
     }
@@ -92,14 +108,19 @@ enum ChordProSheet {
         let system: Int
         let bar: ScoreChart.Bar
         let verses: Int
+        /// The bar of the song it belongs to: printed bars that are one bar
+        /// share a number.
+        let number: Int
     }
 
     static func song(systems: [ScoreChart.System], chord: (UUID) -> String?,
                      title: String? = nil, key: String? = nil,
                      width: CGFloat = defaultWidth, measure: Measure? = nil) -> Song {
         let measure = measure ?? estimatedWidth
-        let bars: [Placed] = systems.enumerated().flatMap { index, system in
-            system.bars.map { Placed(system: index, bar: $0, verses: verseCount($0)) }
+        let numbers = barNumbers(systems)
+        let printed = systems.enumerated().flatMap { index, system in system.bars.map { (index, $0) } }
+        let bars: [Placed] = printed.enumerated().map { k, entry in
+            Placed(system: entry.0, bar: entry.1, verses: verseCount(entry.1), number: numbers[k])
         }
         guard bars.contains(where: { $0.verses > 0 || $0.bar.cells.contains { $0.chord != nil } }) else {
             return Song(title: title, key: key, sections: [])
@@ -243,6 +264,7 @@ enum ChordProSheet {
             var syllable: String
             var held: Bool
             var system: Int
+            var bar: Int
             var barStart: Bool
             var repeatStart: Bool
             var repeatEnd: Bool
@@ -258,7 +280,7 @@ enum ChordProSheet {
                 let syllable = verse < cell.syllables.count ? cell.syllables[verse].trimmingCharacters(in: .whitespaces) : ""
                 if name == nil && syllable.isEmpty { continue }
                 slots.append(Slot(chord: name, syllable: syllable, held: cell.isHeld(verse), system: placed.system,
-                                  barStart: first, repeatStart: first && placed.bar.repeatStart, repeatEnd: false,
+                                  bar: placed.number, barStart: first, repeatStart: first && placed.bar.repeatStart, repeatEnd: false,
                                   at: cell.at))
                 first = false
             }
@@ -315,7 +337,7 @@ enum ChordProSheet {
         for (index, slot) in slots.enumerated() {
             if far.contains(index) { rested = true }
             if inWord.contains(index), let name = slot.chord, !words.isEmpty {
-                words[words.count - 1].pieces.append(Piece(chord: name, text: ""))
+                words[words.count - 1].pieces.append(Piece(chord: name, text: "", bar: slot.bar))
                 continue
             }
             let continuing = index > 0 && inWord.contains(index - 1) && !slot.syllable.isEmpty
@@ -323,11 +345,22 @@ enum ChordProSheet {
             // word of its own; a syllable that starts a word starts one.
             let startsNew = !continuing && (words.isEmpty || slot.syllable.isEmpty || slot.startsWord
                 || (words.last?.pieces.last.map { $0.text.isEmpty } ?? true))
-            if continuing, slot.chord == nil {
+            // Within a word a new bar starts a new piece: the line may be
+            // cut at that bar, and the bar drawn between the two.
+            func sing(_ slot: Slot) {
                 let last = words[words.count - 1].pieces.count - 1
-                words[words.count - 1].pieces[last].text += slot.syllable
+                if words[words.count - 1].pieces[last].bar == slot.bar {
+                    words[words.count - 1].pieces[last].text += slot.syllable
+                } else {
+                    words[words.count - 1].pieces.append(Piece(chord: nil, text: slot.syllable, bar: slot.bar,
+                                                               repeatStart: slot.repeatStart))
+                }
+            }
+            if continuing, slot.chord == nil {
+                sing(slot)
             } else if startsNew {
-                var word = Word(pieces: [Piece(chord: slot.chord, text: slot.syllable)], system: slot.system,
+                var word = Word(pieces: [Piece(chord: slot.chord, text: slot.syllable, bar: slot.bar,
+                                               repeatStart: slot.repeatStart)], system: slot.system,
                                 repeatStart: slot.repeatStart)
                 if let previous = words.last {
                     // A chord over the held end of a phrase stays with it:
@@ -345,10 +378,10 @@ enum ChordProSheet {
                 words.append(word)
                 if !slot.syllable.isEmpty { rested = false }
             } else if let name = slot.chord {
-                words[words.count - 1].pieces.append(Piece(chord: name, text: slot.syllable))
+                words[words.count - 1].pieces.append(Piece(chord: name, text: slot.syllable, bar: slot.bar,
+                                                           repeatStart: slot.repeatStart))
             } else {
-                let last = words[words.count - 1].pieces.count - 1
-                words[words.count - 1].pieces[last].text += slot.syllable
+                sing(slot)
             }
             if slot.repeatEnd { words[words.count - 1].repeatEnd = true }
             if slot.held || slot.syllable.isEmpty { rested = true }
@@ -381,11 +414,164 @@ enum ChordProSheet {
 
     // MARK: - Lines
 
+    /// Which bar of the song each printed bar is, staff by staff in order.
+    /// The same number where print or reading split one bar in two: a stem
+    /// taken for a barline leaves a sliver — 「[D/F#]앞 | 도 보이지」 — and
+    /// a bar a staff could not finish carries its last notes to the next —
+    /// 「…다 ‖ 선 하 | [A]신」. Those are too narrow to be a bar, and start
+    /// with no chord of their own. A narrow bar with a chord stands: 「Intro」
+    /// is often set small.
+    static func barNumbers(_ systems: [ScoreChart.System]) -> [Int] {
+        var numbers: [Int] = []
+        var number = -1
+        var previous: (bar: ScoreChart.Bar, narrow: Bool)?
+        for system in systems {
+            let narrow = narrowBars(system)
+            for (index, bar) in system.bars.enumerated() {
+                let sung = bar.cells.first { $0.chord != nil || $0.syllables.contains { !$0.isEmpty } }
+                let joins: Bool
+                if let previous, let sung, sung.chord == nil, bar.mark == nil, !bar.repeatStart, !previous.bar.repeatEnd {
+                    joins = (!bar.cells.contains { $0.chord != nil } && narrow[index]) || previous.narrow
+                } else {
+                    joins = false
+                }
+                if !joins { number += 1 }
+                numbers.append(number)
+                previous = (bar, narrow[index])
+            }
+        }
+        return numbers
+    }
+
+    /// The bars of a staff less than half as wide as its usual bar, by where
+    /// their notes stand: a bar reaches to the next bar's first note.
+    private static func narrowBars(_ system: ScoreChart.System) -> [Bool] {
+        let starts = system.bars.map { $0.cells.compactMap(\.at).first }
+        let notes = system.bars.flatMap { $0.cells.compactMap(\.at) }
+        let steps = zip(notes.dropFirst(), notes).map { $0 - $1 }.sorted()
+        let step = steps.isEmpty ? 0 : steps[steps.count / 2]
+        let spans: [CGFloat?] = system.bars.indices.map { index in
+            guard let start = starts[index] else { return nil }
+            if let next = starts[(index + 1)...].compactMap({ $0 }).first { return next - start }
+            return (system.bars[index].cells.compactMap(\.at).last ?? start) - start + step
+        }
+        let known = spans.compactMap { $0 }.sorted()
+        guard !known.isEmpty else { return system.bars.map { _ in false } }
+        let usual = known[known.count / 2]
+        return spans.map { $0.map { $0 < usual / 2 } ?? false }
+    }
+
+    /// Words into lines of bars no wider than `width`: four to a line, or
+    /// eight where the line between would break a phrase; two where four do
+    /// not fit, and whatever is left over at the end of a part. A bar too
+    /// wide alone is broken into lines of words.
+    static func layout(_ words: [Word], width: CGFloat, measure: Measure) -> [Line] {
+        let n = words.count
+        let numbers = words.flatMap(\.pieces).map(\.bar)
+        guard n > 0, var first = numbers.min(), let last = numbers.max() else { return [] }
+        // The part's first bar, with words and no chord: its pickup.
+        let opening = words.flatMap(\.pieces).filter { $0.bar == first }
+        if last > first, opening.allSatisfy({ $0.chord == nil }), opening.contains(where: { !$0.text.isEmpty }) {
+            first += 1
+        }
+        let cuts = Array(first...last + 1)
+        let starts = cuts.map { cut in
+            cut == first ? 0 : cut == last + 1 ? n : lineStart(words, at: cut)
+        }
+        // A line never runs past a repeat's end, or the end of an intro.
+        var must = Set<Int>()
+        for (index, word) in words.enumerated() {
+            if word.repeatEnd, let bar = word.pieces.last?.bar { must.insert(bar + 1) }
+            if word.pause >= mustBreak, let k = starts.firstIndex(of: index) { must.insert(cuts[k]) }
+        }
+
+        func solve(limit: Int) -> [(start: Int, end: Int)]? {
+            var best = [Double](repeating: .infinity, count: cuts.count)
+            var from = [Int](repeating: 0, count: cuts.count)
+            best[0] = 0
+            for end in cuts.indices.dropFirst() {
+                for start in stride(from: end - 1, through: max(0, end - limit), by: -1) {
+                    if start + 1 < end, must.contains(cuts[start + 1]) { break }
+                    guard best[start] < .infinity, starts[start] < starts[end] else { continue }
+                    let count = end - start
+                    if count > 1, measure(Array(words[starts[start]..<starts[end]])) > width { continue }
+                    var cost = barsCost[count] ?? 2
+                    if end == cuts.count - 1 {
+                        // The end of a part comes out as it comes out.
+                        if count < 4 { cost = min(cost, 0.2) }
+                    } else if !must.contains(cuts[end]) {
+                        cost += (1.4 - min(words[starts[end]].pause, 1.6)) / 2
+                    }
+                    if best[start] + cost < best[end] {
+                        best[end] = best[start] + cost
+                        from[end] = start
+                    }
+                }
+            }
+            guard best[cuts.count - 1] < .infinity else { return nil }
+            var spans: [(start: Int, end: Int)] = []
+            var end = cuts.count - 1
+            while end > 0 {
+                spans.insert((from[end], end), at: 0)
+                end = from[end]
+            }
+            return spans
+        }
+        guard var spans = solve(limit: 8) else { return wrap(words, width: width, measure: measure) }
+        // A part too tight for four goes in twos throughout, not a four
+        // wherever one happens to fit: it is the same from line to line. One
+        // short line among fours is a phrase, not a tight part; a lone bar
+        // before a repeat, or a part's last line, does not count.
+        if spans.dropLast().filter({ (2..<4).contains($0.end - $0.start) }).count * 3 > spans.count,
+           let twos = solve(limit: 2) {
+            spans = twos
+        }
+        return spans.flatMap { span -> [Line] in
+            let mine = Array(words[starts[span.start]..<starts[span.end]])
+            return measure(mine) > width
+                ? wrap(mine, width: width, measure: measure)
+                : [Line(words: mine, system: mine[0].system, firstBar: cuts[span.start], bars: span.end - span.start)]
+        }
+    }
+
+    /// What a line of so many bars costs: four is the norm, eight a long
+    /// phrase, two half of one; the odd counts only where nothing else fits.
+    private static let barsCost: [Int: Double] = [1: 1.2, 2: 0.35, 3: 1.2, 4: 0, 5: 1.5, 6: 1.1, 7: 1.5, 8: 0.5]
+
+    /// The word a line starting at this bar starts with. A word reaching
+    /// into the bar comes whole, and so do the words before it that lead
+    /// in — the pickup, sung with no chord after a rest at the end of the
+    /// bar before: 「[G] 주님 뜻|[G]대로」. Not a word that closes a phrase,
+    /// and not the bar's whole contents: that is the bar.
+    private static func lineStart(_ words: [Word], at bar: Int) -> Int {
+        let reaching = words.firstIndex { ($0.pieces.last?.bar ?? 0) >= bar } ?? words.count
+        var lead = reaching
+        while lead > 0, leadsIn(words[lead - 1], bar: bar - 1) { lead -= 1 }
+        for index in lead..<max(lead, reaching) {
+            guard index > 0, words[index - 1].pieces.last?.bar == bar - 1 else { continue }
+            if words[index - 1].pieces.allSatisfy(\.text.isEmpty) || words[index].pause >= 0.5 { return index }
+        }
+        return reaching
+    }
+
+    private static func leadsIn(_ word: Word, bar: Int) -> Bool {
+        let ending = word.pieces.last { !$0.text.isEmpty }?.text.last.map(String.init)
+        return word.pieces.allSatisfy { $0.bar == bar && $0.chord == nil && !$0.text.isEmpty }
+            && !word.repeatEnd && !closing.contains(ending ?? "")
+    }
+
+    /// A line of these words as a screen with these sizes draws it, each bar
+    /// at its narrowest.
+    static func naturalWidth(_ words: [Word], metrics: Metrics) -> CGFloat {
+        let line = Line(words: words, system: 0, firstBar: words.first?.pieces.first?.bar, bars: 0)
+        return barEntries(line).reduce(0) { $0 + placed($1, metrics: metrics, gap: metrics.wordGap).width + metrics.barPad * 2 }
+    }
+
     /// Words into lines no wider than `width`, broken where phrases end:
     /// a full line is not worth breaking a phrase for, and a short one is
     /// fine where a phrase ends. A word wider than the width has a line to
     /// itself.
-    static func layout(_ words: [Word], width: CGFloat, measure: Measure) -> [Line] {
+    private static func wrap(_ words: [Word], width: CGFloat, measure: Measure) -> [Line] {
         let n = words.count
         guard n > 0 else { return [] }
         var best = [Double](repeating: .infinity, count: n + 1)
@@ -413,32 +599,226 @@ enum ChordProSheet {
         while end > 0 {
             let start = from[end]
             let mine = Array(words[start..<end])
-            lines.append(Line(words: mine, system: mine[0].system,
-                              repeatStart: mine.first?.repeatStart ?? false,
-                              repeatEnd: mine.last?.repeatEnd ?? false))
+            lines.append(Line(words: mine, system: mine[0].system))
             end = start
         }
         return lines.reversed()
     }
 
-    /// The row each word of a drawn line goes on, words `widths` wide with
-    /// `spacing` between: a new row only when the next word does not fit.
-    /// A line `layout` fitted stays one row when given back its own width —
-    /// its gaps (9 × 1.35) sum a hair over that width in floating point,
-    /// and its last word used to drop onto the next line's first.
-    static func rows(_ widths: [CGFloat], width: CGFloat, spacing: CGFloat) -> [Int] {
-        let slack: CGFloat = 0.5
-        var rows: [Int] = []
-        var row = 0, x: CGFloat = 0
-        for wide in widths {
-            if x > 0, x + wide > width + slack {
-                row += 1
-                x = 0
-            }
-            rows.append(row)
-            x += wide + spacing
+    // MARK: - On the page
+
+    /// What a screen measures text with, and how far apart it wants things.
+    struct Metrics {
+        var lyric: (String) -> CGFloat
+        var chord: (String) -> CGFloat
+        /// A repeat sign.
+        var mark: CGFloat
+        var wordGap: CGFloat
+        /// The least between one chord and the next.
+        var chordGap: CGFloat
+        /// Inside a bar, from each of its barlines.
+        var barPad: CGFloat
+    }
+
+    /// A line placed: x from the block's left edge, in points.
+    struct Drawn: Equatable {
+        struct Item: Equatable {
+            var chord: String?
+            var text: String
+            var x: CGFloat
         }
-        return rows
+        struct Mark: Equatable {
+            var symbol: String
+            var x: CGFloat
+        }
+        var line: Line
+        var items: [Item] = []
+        var marks: [Mark] = []
+        var barlines: [CGFloat] = []
+        var width: CGFloat = 0
+    }
+
+    /// One bar's worth of a line, in order.
+    private struct Entry {
+        var chord: String?
+        var text: String
+        var startsWord: Bool
+        var repeatStart: Bool
+        var repeatEnd: Bool
+    }
+
+    /// A line's pieces by bar — the pickup first where it has one, then its
+    /// bars, an empty one where nothing is written in it. Off bars, or for
+    /// measuring, whatever bars its pieces happen to be in.
+    private static func barEntries(_ line: Line, bars count: Int? = nil) -> [[Entry]] {
+        var byBar: [Int: [Entry]] = [:]
+        for word in line.words {
+            for (p, piece) in word.pieces.enumerated() {
+                let closes = word.repeatEnd && p == word.pieces.count - 1
+                byBar[piece.bar, default: []].append(
+                    Entry(chord: piece.chord, text: piece.text, startsWord: p == 0,
+                          repeatStart: piece.repeatStart, repeatEnd: closes))
+            }
+        }
+        guard let count, let first = line.firstBar else {
+            return byBar.keys.sorted().compactMap { byBar[$0] }
+        }
+        let pickup = byBar.filter { $0.key < first }.keys.sorted().flatMap { byBar[$0] ?? [] }
+        return [pickup] + (0..<count).map { byBar[first + $0] ?? [] }
+    }
+
+    /// A bar's pieces from its left edge, each chord clear of the one before
+    /// and any word clear of a chord over no word. `gap` between words.
+    private static func placed(_ entries: [Entry], metrics: Metrics, gap: CGFloat)
+        -> (xs: [CGFloat], marks: [Drawn.Mark], width: CGFloat) {
+        var xs: [CGFloat] = []
+        var marks: [Drawn.Mark] = []
+        var lyricEnd: CGFloat = 0, chordEnd: CGFloat = 0
+        for (index, entry) in entries.enumerated() {
+            var x = lyricEnd + (entry.startsWord && index > 0 ? gap : 0)
+            if entry.repeatStart {
+                marks.append(Drawn.Mark(symbol: "𝄆", x: x))
+                x += metrics.mark + 4
+            }
+            if entry.chord != nil { x = max(x, chordEnd) }
+            xs.append(x)
+            lyricEnd = x + metrics.lyric(entry.text)
+            if let chord = entry.chord {
+                let wide = metrics.chord(chord)
+                chordEnd = x + wide + metrics.chordGap
+                if entry.text.isEmpty { lyricEnd = x + wide }
+            }
+            if entry.repeatEnd {
+                marks.append(Drawn.Mark(symbol: "𝄇", x: lyricEnd + 4))
+                lyricEnd += metrics.mark + 4
+            }
+        }
+        let chords = entries.contains { $0.chord != nil } ? chordEnd - metrics.chordGap : 0
+        return (xs, marks, max(lyricEnd, chords))
+    }
+
+    /// Columns for these lines: the pickups' width, then the bars — as even
+    /// as their words let them, sharing the room `count` bars would have,
+    /// each no wider than `barLimit`. Nil if they do not fit in `width`.
+    private static func columns(_ lines: [Line], pickup least0: CGFloat = 0, count: Int,
+                                width: CGFloat, barLimit: CGFloat, metrics: Metrics)
+        -> (pickup: CGFloat, bars: [CGFloat])? {
+        var pickup = least0
+        var least: [CGFloat] = []
+        for line in lines where line.firstBar != nil {
+            let entries = barEntries(line, bars: line.bars)
+            if !entries[0].isEmpty {
+                pickup = max(pickup, placed(entries[0], metrics: metrics, gap: metrics.wordGap).width + metrics.barPad)
+            }
+            for (index, bar) in entries.dropFirst().enumerated() {
+                let wide = placed(bar, metrics: metrics, gap: metrics.wordGap).width + metrics.barPad * 2
+                if index < least.count { least[index] = max(least[index], wide) } else { least.append(wide) }
+            }
+        }
+        guard !least.isEmpty else { return (pickup, []) }
+        guard pickup + least.reduce(0, +) <= width + 0.5 else { return nil }
+        // The room shared evenly, a bar that needs more taking it first. A
+        // part of fewer bars keeps a full line's measure, not all the width.
+        let drawnBars = least.count
+        least += [CGFloat](repeating: 0, count: max(0, count - drawnBars))
+        var bars = least
+        var open = Array(least.indices)
+        var room = min(width - pickup, barLimit * CGFloat(least.count))
+        while !open.isEmpty {
+            let share = room / CGFloat(open.count)
+            let wide = open.filter { least[$0] > share }
+            if wide.isEmpty {
+                for index in open { bars[index] = share }
+                break
+            }
+            room -= wide.reduce(0) { $0 + least[$1] }
+            open.removeAll { wide.contains($0) }
+        }
+        return (pickup, Array(bars.prefix(drawnBars)))
+    }
+
+    /// Parts' lines set out. One set of columns for the whole song, so a bar
+    /// stands under the bar above it; failing that, one for each part, its
+    /// first barline still where the song's is; failing that, a line's own.
+    static func draw(_ parts: [[Line]], width: CGFloat, barLimit: CGFloat, metrics: Metrics) -> [[Drawn]] {
+        let all = parts.flatMap { $0 }
+        // A full line: what the parts of several lines run to — not a last
+        // part's odd three.
+        let full = parts.filter { $0.count > 1 }.flatMap { $0 }.map(\.bars).max() ?? all.map(\.bars).max() ?? 0
+        func set(_ lines: [Line], pickup: CGFloat = 0, count: Int) -> (pickup: CGFloat, bars: [CGFloat])? {
+            columns(lines, pickup: pickup, count: count, width: width, barLimit: barLimit, metrics: metrics)
+        }
+        let pickups = all.filter { $0.firstBar != nil }.compactMap { line -> CGFloat? in
+            let lead = barEntries(line, bars: line.bars)[0]
+            return lead.isEmpty ? nil : placed(lead, metrics: metrics, gap: metrics.wordGap).width + metrics.barPad
+        }
+        let pickup = pickups.max() ?? 0
+        // What a part of several lines has as its line: a part in twos where
+        // the rest are in fours fills the width too. A part of one line — an
+        // intro — keeps the full line's measure.
+        func measureOf(_ lines: [Line]) -> Int { lines.count > 1 ? (lines.map(\.bars).max() ?? full) : full }
+        let song = Set(parts.filter { $0.count > 1 }.map(measureOf)).count <= 1 ? set(all, count: full) : nil
+        return parts.map { lines in
+            let count = measureOf(lines)
+            let part = song ?? set(lines, pickup: pickup, count: count) ?? set(lines, count: count)
+            return lines.map { line in
+                guard line.firstBar != nil,
+                      let grid = part ?? set([line], pickup: pickup, count: count) ?? set([line], count: count) else {
+                    return flowing(line, metrics: metrics)
+                }
+                return drawn(line, grid: grid, metrics: metrics)
+            }
+        }
+    }
+
+    private static func drawn(_ line: Line, grid: (pickup: CGFloat, bars: [CGFloat]), metrics: Metrics) -> Drawn {
+        var out = Drawn(line: line)
+        let entries = barEntries(line, bars: line.bars)
+        // The pickup right up against the bar it leads into.
+        let pickup = placed(entries[0], metrics: metrics, gap: metrics.wordGap)
+        let start = grid.pickup - metrics.barPad - pickup.width
+        for (entry, x) in zip(entries[0], pickup.xs) {
+            out.items.append(Drawn.Item(chord: entry.chord, text: entry.text, x: start + x))
+        }
+        var left = grid.pickup
+        out.barlines.append(left)
+        for (index, bar) in entries.dropFirst().enumerated() {
+            let wide = index < grid.bars.count ? grid.bars[index] : 0
+            let tight = placed(bar, metrics: metrics, gap: metrics.wordGap)
+            // The bar's spare room between its words and after the last.
+            let words = bar.indices.filter { $0 > 0 && bar[$0].startsWord }.count
+            let spare = max(0, wide - metrics.barPad * 2 - tight.width)
+            let spread = placed(bar, metrics: metrics, gap: metrics.wordGap + spare / CGFloat(words + 1))
+            for (entry, x) in zip(bar, spread.xs) {
+                out.items.append(Drawn.Item(chord: entry.chord, text: entry.text, x: left + metrics.barPad + x))
+            }
+            out.marks += spread.marks.map { mark in
+                // A repeat's end stands at the bar's end.
+                Drawn.Mark(symbol: mark.symbol,
+                           x: mark.symbol == "𝄇" ? left + wide - metrics.barPad - metrics.mark : left + metrics.barPad + mark.x)
+            }
+            left += wide
+            out.barlines.append(left)
+        }
+        out.width = left
+        return out
+    }
+
+    /// A line that is not on bars: its words one after another.
+    private static func flowing(_ line: Line, metrics: Metrics) -> Drawn {
+        var out = Drawn(line: line)
+        var left: CGFloat = 0
+        for (index, bar) in barEntries(line).enumerated() {
+            if index > 0 { left += metrics.wordGap }
+            let tight = placed(bar, metrics: metrics, gap: metrics.wordGap)
+            for (entry, x) in zip(bar, tight.xs) {
+                out.items.append(Drawn.Item(chord: entry.chord, text: entry.text, x: left + x))
+            }
+            out.marks += tight.marks.map { Drawn.Mark(symbol: $0.symbol, x: left + $0.x) }
+            left += tight.width
+        }
+        out.width = left
+        return out
     }
 
     /// A section's lines laid out again for another width — the 코드표 on
@@ -500,12 +880,9 @@ enum ChordProSheet {
     }
 
     static func text(_ line: Line) -> String {
-        let words = line.words.map { word in
-            word.pieces.map { piece in (piece.chord.map { "[\($0)]" } ?? "") + piece.text }.joined()
-        }
-        var text = words.joined(separator: " ")
-        if line.repeatStart { text = "𝄆 " + text }
-        if line.repeatEnd { text += " 𝄇" }
-        return text
+        line.words.map { word in
+            let sung = word.pieces.map { piece in (piece.chord.map { "[\($0)]" } ?? "") + piece.text }.joined()
+            return (word.repeatStart ? "𝄆 " : "") + sung + (word.repeatEnd ? " 𝄇" : "")
+        }.joined(separator: " ")
     }
 }

@@ -201,6 +201,10 @@ struct ScoreStandView: View {
     /// room the page keeps clear of them in every mode, so it does not move
     /// when they go.
     @State private var phoneBars = PhoneBars()
+    /// The iPad's bars, which a 악보 page lies under. The 코드표 keeps their
+    /// room as its scroll's margins: its first line was under the header
+    /// with no way to scroll it out.
+    @State private var padBars = PhoneBars()
     struct PhoneBars { var top: CGFloat = 0; var bottom: CGFloat = 0 }
     /// How far apart the 코드표's lyrics sit, apart from their size.
     @AppStorage("score.chartSpacing") private var chartSpacing: Double = 1.35
@@ -775,10 +779,14 @@ struct ScoreStandView: View {
                                 VStack(spacing: 0) {
                                     Built { header(item) }
                                         .background(Color.black.opacity(0.88))
+                                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { padBars.top = $0 }
                                     Spacer(minLength: 0)
-                                    practiceRow
-                                    Built { controls(item) }
-                                        .background(Color.black.opacity(0.88))
+                                    VStack(spacing: 0) {
+                                        practiceRow
+                                        Built { controls(item) }
+                                            .background(Color.black.opacity(0.88))
+                                    }
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { padBars.bottom = $0 }
                                 }
                                 .transition(.opacity)
                             }
@@ -1750,6 +1758,8 @@ struct ScoreStandView: View {
                                scale: min(ScoreStandModel.chartScaleRange.upperBound,
                                           max(ScoreStandModel.chartScaleRange.lowerBound, model.chartScale * pinch)),
                                spacing: chartSpacing,
+                               coveredTop: sizeClass == .regular ? padBars.top : 0,
+                               coveredBottom: sizeClass == .regular ? padBars.bottom : 0,
                                onEditLine: { index in
                                    editingLyrics = LyricLine(item: item, index: index, chord: name)
                                })
