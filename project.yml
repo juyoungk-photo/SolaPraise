@@ -32,6 +32,13 @@ targets:
       - path: Sources
       - path: Resources
         buildPhase: resources
+        excludes:
+          - bible-krv/**
+      # 개역한글, a file for each book; Tools/build-bible-krv.py makes them.
+      # Bundled as the folder `bible-krv`; see BibleStore.
+      - path: Resources/bible-krv
+        type: folder
+        buildPhase: resources
       # The player page, shared with the family hub. A copy of
       # FocusPlayerKit/web (Tools/sync-focus-player.sh), so a fresh clone
       # builds on its own. Bundled as the folder `web`; see PlayerPage.swift.

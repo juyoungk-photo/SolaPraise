@@ -272,11 +272,18 @@ struct ContentView: View {
                 await team.load(sheetId: sheetId)
                 await TeamNotifications.check(team: team, email: team.actingEmail(auth: auth, planning: planning))
             }
+            #if DEBUG
+            if DebugHarness.seedTeam { return }
+            #endif
+            guard let sheetId = TeamSheetSource.current, team.services.isEmpty else { return }
+            // At launch, not on opening the 예배 tab: 콘티에 추가 in the player
+            // and the feed needs the services, and with only a church account
+            // or none they were not read until that tab was opened. As last
+            // read at once, as that tab does.
+            team.showKept(sheetId: sheetId)
             // Without the scope the roster cannot be read, and hammering the
             // API for 403s would only hide the real problem.
-            guard auth.canUseSheets,
-                  let sheetId = TeamSheetSource.current,
-                  team.services.isEmpty else { return }
+            guard auth.canUseSheets || planning.isSignedIn || team.isGuest else { return }
             await team.load(sheetId: sheetId)
             // The other half of a shared 콘티: one person writes the
             // playlist into the Schedule tab, and every other member's app

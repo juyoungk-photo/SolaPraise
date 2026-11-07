@@ -2,8 +2,8 @@
 //  BibleStore.swift
 //  SolaPraise
 //
-//  Serves a psalm in either translation: 개역한글 straight from the bundle,
-//  ESV through Crossway's API.
+//  Serves scripture in any translation: 개역한글 straight from the bundle, a
+//  book's file at a time, ESV through Crossway's API.
 //
 
 import Foundation
@@ -11,8 +11,9 @@ import Foundation
 @MainActor
 final class BibleStore: ObservableObject {
 
-    private var bundled: [Int: [BibleVerse]] = [:]
-    private var bundledLoaded = false
+    /// The books read so far, by code. A book at a time: most of the app only
+    /// ever wants one, and all of them are 5 MB to decode and keep.
+    private var bundled: [String: [Int: [BibleVerse]]] = [:]
     private let esv: ESVClient
     private let apiBible: APIBibleClient
 
@@ -25,7 +26,9 @@ final class BibleStore: ObservableObject {
         let n = Psalms.wrap(number)
         switch translation {
         case .krv:
-            return BibleChapter(chapter: n, verses: try loadBundled(n), translation: .krv)
+            return BibleChapter(chapter: n,
+                                verses: try loadBundled(book: "PSA", chapter: n, name: "시편 \(n)편"),
+                                translation: .krv)
         case .esv:
             return BibleChapter(chapter: n, verses: try await esv.chapter(n), translation: .esv)
         case .extra:
@@ -40,7 +43,17 @@ final class BibleStore: ObservableObject {
         }
     }
 
-    /// Any passage outside the Psalms, which the bundle does not carry.
+    /// Any passage in 개역한글, from the bundle.
+    func krvPassage(_ passage: ScriptureReference.Passage) throws -> [BibleVerse] {
+        guard let code = passage.bookCode else { throw BundleError.missingPassage(passage.display) }
+        let verses = try loadBundled(book: code, chapter: passage.chapter, name: passage.display)
+        guard let range = passage.verseRange else { return verses }
+        let chosen = verses.filter { range.contains($0.number) }
+        guard !chosen.isEmpty else { throw BundleError.missingPassage(passage.display) }
+        return chosen
+    }
+
+    /// Any passage in ESV, by its own reference syntax.
     func esvPassage(_ query: String) async throws -> [BibleVerse] {
         try await esv.passage(query)
     }
@@ -53,32 +66,32 @@ final class BibleStore: ObservableObject {
     // MARK: - Bundled 개역한글
 
     enum BundleError: LocalizedError {
-        case missingResource, missingChapter(Int)
+        case missingResource, missingPassage(String)
         var errorDescription: String? {
             switch self {
             case .missingResource:   return "The bundled 개역한글 text is missing from the app."
-            case .missingChapter(let n): return "시편 \(n)편을 찾을 수 없습니다."
+            case .missingPassage(let name): return "\(name)을 찾을 수 없습니다."
             }
         }
     }
 
-    private func loadBundled(_ number: Int) throws -> [BibleVerse] {
-        try loadBundledIfNeeded()
-        guard let verses = bundled[number] else { throw BundleError.missingChapter(number) }
+    private func loadBundled(book code: String, chapter: Int, name: String) throws -> [BibleVerse] {
+        let chapters = try bundledBook(code)
+        guard let verses = chapters[chapter] else { throw BundleError.missingPassage(name) }
         return verses
     }
 
-    private func loadBundledIfNeeded() throws {
-        guard !bundledLoaded else { return }
-        guard let url = Bundle.main.url(forResource: "psalms-krv", withExtension: "json"),
+    private func bundledBook(_ code: String) throws -> [Int: [BibleVerse]] {
+        if let known = bundled[code] { return known }
+        guard let url = Bundle.main.url(forResource: code, withExtension: "json", subdirectory: "bible-krv"),
               let data = try? Data(contentsOf: url) else {
             throw BundleError.missingResource
         }
         let book = try JSONDecoder().decode(BundledBook.self, from: data)
-        for chapter in book.chapters {
-            bundled[chapter.chapter] = chapter.verses
-        }
-        bundledLoaded = true
+        let chapters = Dictionary(book.chapters.map { ($0.chapter, $0.verses) },
+                                  uniquingKeysWith: { first, _ in first })
+        bundled[code] = chapters
+        return chapters
     }
 }
 

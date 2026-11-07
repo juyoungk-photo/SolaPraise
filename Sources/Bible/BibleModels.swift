@@ -9,8 +9,9 @@
 //  • 개역한글 (KRV): copyright expired in 2012 (대한성서공회's own copyright FAQ),
 //    so it ships bundled and fully offline. 동일성유지권 still applies, so the
 //    verse text is never altered and attribution is always displayed.
-//  • 개역개정: still owned by 대한성서공회 and NOT bundled. Once a licence is
-//    granted it drops in as another `psalms-<code>.json` with no code change.
+//    All 66 books, a file each in Resources/bible-krv (Tools/build-bible-krv.py).
+//  • 개역개정, 새번역: still owned by 대한성서공회 and NOT bundled; linked to their
+//    site. See ScriptureReference.OfficialBible.
 //  • ESV: Crossway's. Fetched live from api.esv.org under a non-commercial key.
 //    Their terms cap local storage at 500 verses or half a book, whichever is
 //    less — for Psalms (2,461 verses) that means 500 — so it CANNOT be bundled

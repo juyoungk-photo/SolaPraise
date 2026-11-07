@@ -164,9 +164,9 @@ This is the part that constrains the design, so it is worth stating plainly.
 
 | Version | Status | How it is served |
 |---|---|---|
-| **개역한글 (KRV)** | Copyright **expired 2012** (대한성서공회's own copyright FAQ) | **Bundled** in `Resources/psalms-krv.json` — 150 chapters, 2,461 verses, ~294 KB, fully offline |
+| **개역한글 (KRV)** | Copyright **expired 2012** (대한성서공회's own copyright FAQ) | **Bundled** in `Resources/bible-krv` — 66 books, 1,189 chapters, ~4.9 MB, fully offline. `Tools/build-bible-krv.py` makes it; compared with the Society's own pages |
 | **ESV** | Crossway's, licensed | Fetched live from `api.esv.org` under a free **non-commercial** key you supply in Settings |
-| **개역개정** | 대한성서공회's, **not bundled** | Needs a 저작권 사용 허가 from 대한성서공회. Once granted it drops in as another `psalms-<code>.json` with no code change |
+| **개역개정, 새번역** | 대한성서공회's, **not bundled** | Linked to the Society's reading site, which its FAQ allows free of charge. Their text is never fetched or shown in the app without a 저작권 사용 허가 |
 
 Two obligations are enforced in code, not left to good intentions:
 

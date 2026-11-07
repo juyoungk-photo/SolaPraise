@@ -97,6 +97,19 @@ final class PlayerCoordinator: NSObject, ObservableObject {
     private var documentReady = false
     /// The watchdog has already rebuilt the page once for this song.
     private var recoveredAutomatically = false
+    /// A page being built again in place of one that died: where the song
+    /// was and whether it was playing, picked up when the page says `ready`.
+    /// Without it a song came back from the start, playing — in the
+    /// background too, and if it had been paused.
+    private struct Resume {
+        let at: Double
+        var playing: Bool
+    }
+    private var resume: Resume?
+    /// A song was playing as the app was left, so coming back plays it —
+    /// unless someone paused it meanwhile (see pause() and the `state` event).
+    private var playingWhenLeft = false
+    private var wentToBackground = false
 
     /// True when the failure is worth another attempt rather than a hand-off.
     @Published private(set) var canRetryLoad = false
@@ -138,8 +151,6 @@ final class PlayerCoordinator: NSObject, ObservableObject {
     /// replaceWebViewStuckInPictureInPicture.
     private var exitPending = false
     private var exitWatch: Task<Void, Never>?
-    /// Where to pick up in a replaced web view, once its player is ready.
-    private var resumeAt: Double?
     /// Counts the web views this player has had. FocusPlayerView is
     /// identified by it, so a replaced one is built anew.
     @Published private(set) var webViewGeneration = 0
@@ -228,11 +239,19 @@ final class PlayerCoordinator: NSObject, ObservableObject {
             // ready at seven — and then left the message up, because nothing
             // ever looked again. On a slow connection that is an ordinary
             // load, not a failure.
-            for second in 1...14 {
+            //
+            // Only seconds the app is on screen count: a page does not load
+            // while the app is away, so a song moved to from the background
+            // was condemned before anyone could see it, and the message waited
+            // on return.
+            var second = 0
+            while second < 14 {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled,
                       self.loadedVideoId == videoId else { return }
                 if self.isAlive { return }
+                guard UIApplication.shared.applicationState == .active else { continue }
+                second += 1
                 // Halfway, do once what 「다시 시도」 does — a fresh server
                 // and page — since that is what fixed it when people pressed
                 // it. The message is for when that fails too.
@@ -288,15 +307,54 @@ final class PlayerCoordinator: NSObject, ObservableObject {
     /// Rebuilds the loopback server and the document from scratch.
     func retryLoad() {
         guard let videoId = loadedVideoId else { return }
+        rebuildPage(videoId: videoId, playing: true)
+    }
+
+    /// A fresh server and page for the song, carrying on from where it was.
+    private func rebuildPage(videoId: String, playing: Bool) {
+        let at = currentTime > 0 ? currentTime : (resume?.at ?? 0)
+        // From the very start and playing is what a new page does anyway.
+        resume = at == 0 && playing ? nil : Resume(at: at, playing: playing && !didEnd)
         errorMessage = nil
         errorCode = nil
         errorWasWatchdog = false
         canRetryLoad = false
+        isEmbedBlocked = false
         isReady = false
+        state = .unstarted
+        // Nothing has played on this page yet: left as it was, the old time
+        // told the watchdog the new page was fine (isAlive).
+        currentTime = 0
+        documentReady = false
         hasRetriedLoad = false
+        recoveredAutomatically = false
+        mediaFrame = nil
+        canPictureInPicture = false
+        // A floating window goes with its page, and says nothing as it goes:
+        // the player stayed hidden for a window that was gone, and the song
+        // the new page played had sound and no picture anywhere.
+        if isPictureInPicture { isPictureInPicture = false }
         LocalPlayerServer.shared.stop()
         serve(videoId: videoId)
         watchForSilentFailure(videoId: videoId)
+    }
+
+    /// The song's page is being built, so the state says nothing yet about
+    /// whether it is playing.
+    var isBuildingPage: Bool { loadedVideoId != nil && !documentReady }
+
+    /// Where the song was, on the page just built for it.
+    private func pickUp(_ resume: Resume) {
+        guard let id = loadedVideoId else { return }
+        let start = Int(resume.at)
+        currentTime = resume.at
+        if !resume.playing {
+            run("player.cueVideoById({ videoId: '\(escape(id))', startSeconds: \(start) });")
+        } else if start > 0 {
+            run("player.loadVideoById({ videoId: '\(escape(id))', startSeconds: \(start) });")
+        } else {
+            play()
+        }
     }
 
     private func serve(videoId: String) {
@@ -314,7 +372,7 @@ final class PlayerCoordinator: NSObject, ObservableObject {
             // sends a Referer. See LocalPlayerServer for why neither
             // loadHTMLString(baseURL:) nor loadSimulatedRequest is enough.
             if let port,
-               let url = URL(string: "http://localhost:\(port)/player.html?v=\(videoId)&autoplay=\(self.pendingAutoplay ? 1 : 0)") {
+               let url = URL(string: "http://localhost:\(port)/player.html?v=\(videoId)&autoplay=\(self.pendingAutoplay && self.resume == nil ? 1 : 0)") {
                 webView.load(URLRequest(url: url))
             } else {
                 self.loadFallback(videoId: videoId)
@@ -326,7 +384,7 @@ final class PlayerCoordinator: NSObject, ObservableObject {
         guard let webView else { return }
         webView.loadSimulatedRequest(
             URLRequest(url: URL(string: "https://www.youtube.com/embed")!),
-            responseHTML: PlayerPage.html(config: .init(videoId: videoId, autoplay: pendingAutoplay))
+            responseHTML: PlayerPage.html(config: .init(videoId: videoId, autoplay: pendingAutoplay && resume == nil))
         )
     }
 
@@ -362,11 +420,14 @@ final class PlayerCoordinator: NSObject, ObservableObject {
         loadedVideoId = videoId
         hasRetriedLoad = false
         recoveredAutomatically = false
+        resume = nil
+        playingWhenLeft = false
         watchForSilentFailure(videoId: videoId)
         didEnd = false
         errorMessage = nil
         errorCode = nil
         errorWasWatchdog = false
+        canRetryLoad = false
         isEmbedBlocked = false
         maxTimeReached = 0
         currentTime = 0
@@ -407,7 +468,12 @@ final class PlayerCoordinator: NSObject, ObservableObject {
     }
 
     func play()  { run("player.playVideo();") }
-    func pause() { run("player.pauseVideo();") }
+    func pause() {
+        // Someone's decision — the viewer's, the 취침 timer's. Coming back to
+        // the app does not undo it.
+        playingWhenLeft = false
+        run("player.pauseVideo();")
+    }
     func stop()  { run("player.stopVideo();") }
 
     func seek(to seconds: Double) {
@@ -523,6 +589,9 @@ final class PlayerCoordinator: NSObject, ObservableObject {
         webView = nil
         loadedVideoId = nil
         documentReady = false
+        resume = nil
+        playingWhenLeft = false
+        wentToBackground = false
         state = .unstarted
         isReady = false
         didEnd = false
@@ -538,7 +607,6 @@ final class PlayerCoordinator: NSObject, ObservableObject {
         backgroundPause?.cancel()
         exitWatch?.cancel()
         exitPending = false
-        resumeAt = nil
     }
 }
 
@@ -704,32 +772,23 @@ extension PlayerCoordinator {
     /// taking the <video>'s source away were all tried on a stuck player:
     /// none closes that window. It goes with the web view. The song comes
     /// back where it was, with a moment's break in the sound — this is why
-    /// it is the last resort, and the document is otherwise never rebuilt.
+    /// it is the last resort.
     private func replaceWebViewStuckInPictureInPicture() {
         guard let videoId = loadedVideoId, webView != nil else { return }
         #if DEBUG
         print("[FocusPlayer] PiP would not end — replacing the web view")
         #endif
         exitPending = false
-        resumeAt = currentTime
+        let wasPlaying = state == .playing || state == .buffering || playingWhenLeft
         webView?.configuration.userContentController
             .removeScriptMessageHandler(forName: Self.messageName)
         webView?.stopLoading()
         webView = nil
-        documentReady = false
-        mediaFrame = nil
-        canPictureInPicture = false
         // Here rather than from the view's make: the view takes this one
         // (hostedWebView), and present() sees the song already loaded.
         _ = hostedWebView()
-        serve(videoId: videoId)
         webViewGeneration += 1
-        // While `state` still says playing: PlayerHost brings the page back.
-        isPictureInPicture = false
-        state = .unstarted
-        isReady = false
-        currentTime = 0
-        watchForSilentFailure(videoId: videoId)
+        rebuildPage(videoId: videoId, playing: wasPlaying)
     }
 
     /// Leaving the app: into PiP if a song is playing, otherwise paused.
@@ -795,6 +854,7 @@ extension PlayerCoordinator {
     }
 
     private func willLeave() {
+        playingWhenLeft = state == .playing || state == .buffering
         guard state == .playing, !isPictureInPicture,
               canPictureInPicture, autoPictureInPicture else { return }
         startedForLeaving = true
@@ -802,6 +862,7 @@ extension PlayerCoordinator {
     }
 
     private func didLeave() {
+        wentToBackground = true
         backgroundPause?.cancel()
         // A moment's grace: PiP that was just requested reports itself a
         // beat later, and pausing first would close it.
@@ -813,7 +874,8 @@ extension PlayerCoordinator {
                 #if DEBUG
                 print("[FocusPlayer] background without PiP — paused")
                 #endif
-                self.pause()
+                // Not pause(): this one is the app's, and undone on return.
+                self.run("player.pauseVideo();")
             }
         }
     }
@@ -824,6 +886,67 @@ extension PlayerCoordinator {
             startedForLeaving = false
             exitPending = false
             if isPictureInPicture { setPictureInPicture(false) }
+        }
+        guard wentToBackground else {
+            // Control Center or the notification shade, and straight back.
+            playingWhenLeft = false
+            return
+        }
+        wentToBackground = false
+        checkPageOnReturn()
+    }
+
+    /// Back from another app: the song goes on, on a page that answers.
+    ///
+    /// Paused for leaving (no PiP to carry it), it stayed paused, which read
+    /// as broken. And iOS can leave a page that no longer answers: nothing
+    /// reports that, so it took 「다시 시도」 to find out. Asked here instead,
+    /// and rebuilt in place if it does not answer, from where the song was.
+    private func checkPageOnReturn() {
+        guard let webView, let videoId = loadedVideoId else {
+            playingWhenLeft = false
+            return
+        }
+        let wanted = playingWhenLeft
+        // Still being built: a fresh look now the app is here to load it.
+        guard documentReady else {
+            if wanted { resume?.playing = true }
+            playingWhenLeft = false
+            if errorWasWatchdog {
+                errorMessage = nil
+                errorWasWatchdog = false
+                canRetryLoad = false
+            }
+            recoveredAutomatically = false
+            watchForSilentFailure(videoId: videoId)
+            return
+        }
+        let noAnswer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard let self, !Task.isCancelled, self.loadedVideoId == videoId else { return }
+            #if DEBUG
+            print("[FocusPlayer] page did not answer on return — rebuilding")
+            #endif
+            self.playingWhenLeft = false
+            self.rebuildPage(videoId: videoId, playing: wanted)
+        }
+        webView.evaluateJavaScript(
+            "window.player && player.getPlayerState ? player.getPlayerState() : -9"
+        ) { [weak self] result, error in
+            noAnswer.cancel()
+            guard let self, self.loadedVideoId == videoId else { return }
+            self.playingWhenLeft = false
+            let answer = (result as? NSNumber)?.intValue ?? -9
+            if error != nil || answer == -9 || self.errorWasWatchdog
+                || self.errorCode.map(Self.isWorthRetrying) == true {
+                #if DEBUG
+                print("[FocusPlayer] page unwell on return (\(answer)) — rebuilding")
+                #endif
+                self.rebuildPage(videoId: videoId, playing: wanted)
+            } else if wanted, !self.didEnd,
+                      ![YTPlayerState.playing, .buffering, .ended].contains(YTPlayerState(rawValue: answer)) {
+                self.play()
+            }
         }
     }
 }
@@ -865,13 +988,17 @@ extension PlayerCoordinator: WKNavigationDelegate {
             #if DEBUG
             print("[FocusPlayer] web content process ended — serving the page again")
             #endif
-            self.documentReady = false
-            self.isReady = false
-            self.state = .unstarted
-            guard let videoId = self.loadedVideoId else { return }
-            self.hasRetriedLoad = false
-            self.serve(videoId: videoId)
-            self.watchForSilentFailure(videoId: videoId)
+            guard let videoId = self.loadedVideoId else {
+                self.documentReady = false
+                self.isReady = false
+                self.state = .unstarted
+                return
+            }
+            // Away, it is built paused: no sound without the video on screen.
+            // Coming back plays it, if it was playing (checkPageOnReturn).
+            let onScreen = UIApplication.shared.applicationState == .active
+            let wasPlaying = self.state == .playing || self.state == .buffering || self.playingWhenLeft
+            self.rebuildPage(videoId: videoId, playing: onScreen && wasPlaying)
         }
     }
 
@@ -924,14 +1051,16 @@ extension PlayerCoordinator: WKScriptMessageHandler {
             documentReady = true
             noteAlive()
             if let d = body["duration"] as? Double { duration = d }
-            if let resumeAt {
-                self.resumeAt = nil
-                seek(to: resumeAt)
+            if let resume {
+                self.resume = nil
+                pickUp(resume)
             }
 
         case "state":
             let raw = (body["state"] as? Int) ?? -1
             state = YTPlayerState(rawValue: raw) ?? .unstarted
+            // Paused in the floating window: the viewer's own pause.
+            if state == .paused, isPictureInPicture { playingWhenLeft = false }
             if state != .unstarted { noteAlive() }
             if let d = body["duration"] as? Double, d > 0 { duration = d }
 
@@ -997,6 +1126,7 @@ extension PlayerCoordinator: WKScriptMessageHandler {
             errorCode = code
             errorWasWatchdog = false
             isEmbedBlocked = [101, 150, 152].contains(code)
+            canRetryLoad = Self.isWorthRetrying(code)
             // YouTube has answered, so the watchdog has nothing left to
             // guess at — and must not overwrite a specific reason with a
             // vague one a few seconds later.
@@ -1007,17 +1137,23 @@ extension PlayerCoordinator: WKScriptMessageHandler {
         }
     }
 
+    /// A fault of the moment, not of the video: an invalid id, a removed
+    /// video and a blocked embed will say the same again.
+    private static func isWorthRetrying(_ code: Int) -> Bool {
+        ![2, 100, 101, 150, 152].contains(code)
+    }
+
     /// YouTube IFrame API error codes.
     private static func describeError(_ code: Int) -> String {
         switch code {
         case 2:            return "That video ID isn't valid."
-        case 5:            return "This video can't play in the embedded player."
+        case 5:            return "영상을 재생하지 못했습니다. 다시 시도해 보세요."
         case 100:          return "That video was removed or made private."
         case 101, 150, 152:
             // 152 is undocumented but behaves the same: embedded playback is
             // restricted outside youtube.com. Extremely common on CCM uploads.
             return "이 영상은 앱에서 재생할 수 없도록 설정되어 있습니다."
-        default:           return "The player hit an unexpected error (\(code))."
+        default:           return "재생 중 문제가 생겼습니다 (\(code)). 다시 시도해 보세요."
         }
     }
 }

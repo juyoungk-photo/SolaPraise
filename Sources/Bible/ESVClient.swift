@@ -61,10 +61,6 @@ actor ESVClient {
     }
 
     /// Any passage, in ESV's own reference syntax ("Judges 9:46-57").
-    ///
-    /// The app bundles 개역한글 for the Psalms only, so every other book has
-    /// to come from here — which is why a sermon on 사사기 can show its text
-    /// at all, and why it cannot without a Crossway key.
     func passage(_ query: String) async throws -> [BibleVerse] {
         if let cached = passageCache[query] { return cached }
 
