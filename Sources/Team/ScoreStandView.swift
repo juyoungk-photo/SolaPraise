@@ -1821,7 +1821,7 @@ struct ScoreStandView: View {
                 }
                 ScoreChartView(song: model.chordPro(item, systems: systems, state: state),
                                scale: min(ScoreStandModel.chartScaleRange.upperBound,
-                                          max(ScoreStandModel.chartScaleRange.lowerBound, model.chartScale * pinch)),
+                                          max(ScoreStandModel.chartScaleRange.lowerBound, model.chartScale(item) * pinch)),
                                spacing: chartSpacing,
                                coveredTop: sizeClass == .regular ? padBars.top : 0,
                                coveredBottom: sizeClass == .regular ? padBars.bottom : 0,
@@ -1834,7 +1834,7 @@ struct ScoreStandView: View {
                 .simultaneousGesture(
                     MagnifyGesture()
                         .updating($pinch) { value, pinch, _ in pinch = value.magnification }
-                        .onEnded { value in model.setChartScale(model.chartScale * value.magnification) }
+                        .onEnded { value in model.setChartScale(item, model.chartScale(item) * value.magnification) }
                 )
             }
         } else if let failure = model.states[item.id]?.failure {
@@ -2039,24 +2039,24 @@ struct ScoreStandView: View {
         let ready = state?.isReady == true && (state?.chordCount ?? 0) > 0
         // Size, for what is on screen: the chords on this chart — each chart
         // its own, as each is printed at its own size; applies to the export
-        // too — or the 코드표, one size for all. Remembered on this device.
+        // too — or the 코드표, each song its own too. Remembered on this device.
         // 가사 고치기 on: the lyrics drawn over the page, to read them by.
         let lyrics = editing && !showsChart && lyricsFor == item.id
         let range = ScoreStandModel.lyricScaleRange
         let smaller = lyrics ? model.lyricScale <= range.lowerBound + 0.01
-            : showsChart ? model.chartScale <= 0.61 : model.chordScale(item) <= 0.71
+            : showsChart ? model.chartScale(item) <= 0.61 : model.chordScale(item) <= 0.71
         let larger = lyrics ? model.lyricScale >= range.upperBound - 0.01
-            : showsChart ? model.chartScale >= 2.39 : model.chordScale(item) >= 2.49
+            : showsChart ? model.chartScale(item) >= 2.39 : model.chordScale(item) >= 2.49
         let what = lyrics ? "가사" : showsChart ? "코드표" : "코드"
         Button {
             if lyrics { model.resizeLyrics(by: -0.1) }
-            else if showsChart { model.resizeChart(by: -0.05) } else { model.resize(item, by: -0.05) }
+            else if showsChart { model.resizeChart(item, by: -0.05) } else { model.resize(item, by: -0.05) }
         } label: { pill(Text("A").font(.system(size: 13, weight: .bold))) }
             .disabled(!ready || smaller)
             .accessibilityLabel("\(what) 글자 작게")
         Button {
             if lyrics { model.resizeLyrics(by: 0.1) }
-            else if showsChart { model.resizeChart(by: 0.05) } else { model.resize(item, by: 0.05) }
+            else if showsChart { model.resizeChart(item, by: 0.05) } else { model.resize(item, by: 0.05) }
         } label: { pill(Text("A").font(.system(size: 21, weight: .bold))) }
             .disabled(!ready || larger)
             .accessibilityLabel("\(what) 글자 크게")
@@ -2574,8 +2574,19 @@ final class ScoreStandModel: ObservableObject {
     /// The 코드표's own size, apart from the chords on the page: they
     /// were one setting, and a chart printed with small chords — sized up
     /// on the page — turned the 코드표 into lyrics too large to sing from.
-    @Published private(set) var chartScale: CGFloat =
+    /// Each song its own, as the chords on the page are: a song with long
+    /// lines wants it smaller to keep them whole, a short one can be read
+    /// from further off (user, 2026-11-08). By chart, on this device; a
+    /// chart not yet sized starts at the one size this device used before.
+    @Published private(set) var chartScales: [String: CGFloat] =
+        ((UserDefaults.standard.dictionary(forKey: "score.chartScales") as? [String: Double]) ?? [:])
+            .mapValues { CGFloat($0) }
+    private static let startingChartScale: CGFloat =
         (UserDefaults.standard.object(forKey: "score.chartScale") as? Double).map { CGFloat($0) } ?? 1
+
+    func chartScale(_ item: ScoreStandItem) -> CGFloat {
+        chartScales[item.id] ?? Self.startingChartScale
+    }
 
     /// 가사 고치기's own size: the reading drawn over the page, larger
     /// than its print to be read by, or smaller to see the print round
@@ -2591,16 +2602,16 @@ final class ScoreStandModel: ObservableObject {
         UserDefaults.standard.set(Double(lyricScale), forKey: "score.lyricScale")
     }
 
-    func resizeChart(by step: CGFloat) {
-        setChartScale(((chartScale + step) * 20).rounded() / 20)
+    func resizeChart(_ item: ScoreStandItem, by step: CGFloat) {
+        setChartScale(item, ((chartScale(item) + step) * 20).rounded() / 20)
     }
 
     static let chartScaleRange: ClosedRange<CGFloat> = 0.6...2.4
 
     /// Any size in range — a pinch lands between the buttons' steps.
-    func setChartScale(_ value: CGFloat) {
-        chartScale = min(Self.chartScaleRange.upperBound, max(Self.chartScaleRange.lowerBound, value))
-        UserDefaults.standard.set(Double(chartScale), forKey: "score.chartScale")
+    func setChartScale(_ item: ScoreStandItem, _ value: CGFloat) {
+        chartScales[item.id] = min(Self.chartScaleRange.upperBound, max(Self.chartScaleRange.lowerBound, value))
+        UserDefaults.standard.set(chartScales.mapValues { Double($0) }, forKey: "score.chartScales")
     }
 
     /// Read once per attachment per launch: recognition is seconds a page,
