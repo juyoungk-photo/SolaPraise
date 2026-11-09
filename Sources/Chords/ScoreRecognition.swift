@@ -22,7 +22,9 @@ enum ScoreRecognition {
     /// improvement reaches charts already opened — not only new ones.
     /// 10: an optional chord keeps its brackets, 「(E7)」. 11: a small ♭
     /// glued to its letter, 「B♭」 read as 「B」, is read as a flat.
-    static let version = 11
+    /// 12: a bold 「b」-shaped ♭ is a flat, not a ♯; a bass alone, 「/C」,
+    /// is read; 「C/B♭」 keeps its flat.
+    static let version = 12
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {

@@ -94,6 +94,13 @@ struct CheckScoreChords {
               ScoreChordText.transpose(text: "Eb", by: 1) == "E", "")
         check("a sharp root keeps sharps when it moves to a black note",
               ScoreChordText.transpose(text: "D", by: 1) == "D#", "")
+        // 「C/B♭」: the root says nothing, the bass is in flats — read off a
+        // chart it came back 「C/A#」 (2026-11-08).
+        for (from, by, want) in [("C/Bb", 0, "C/Bb"), ("C/Bb", 2, "D/C"), ("C/Bb", 1, "Db/B"), ("F/A", 1, "F#/A#"),
+                                 ("C#/Bb", 0, "C#/A#")] {
+            let got = ScoreChordText.transpose(text: from, by: by)
+            check("\(from) +\(by) → \(want)", got == want, "got \(got ?? "nil")")
+        }
 
         // Unicode accidentals, which is what a typeset score uses.
         check("♯ is read as #", ScoreChordText.parse("F♯m") != nil, "rejected")

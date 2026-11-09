@@ -67,15 +67,20 @@ enum ScoreChordText {
         let text = normalise(raw)
         guard !text.isEmpty, text.count <= 10 else { return nil }
 
-        guard let (root, usesFlats, afterRoot) = readNote(text) else { return nil }
+        guard let (root, rootFlats, afterRoot) = readNote(text) else { return nil }
+        var usesFlats = rootFlats
 
         var remainder = afterRoot
         var bass: Int?
         if let slash = remainder.firstIndex(of: "/") {
             let bassText = String(remainder[remainder.index(after: slash)...])
-            guard let (bassNote, _, rest) = readNote(bassText), rest.isEmpty else { return nil }
+            guard let (bassNote, bassFlats, rest) = readNote(bassText), rest.isEmpty else { return nil }
             bass = bassNote
             remainder = String(remainder[..<slash])
+            // 「C/B♭」: a root with no accidental says nothing, and the
+            // bass is written in flats — spelled from the root alone it
+            // came back 「C/A#」.
+            if afterRoot.count == text.count - 1, bassFlats { usesFlats = true }
         }
 
         // Whatever is left has to be a suffix this vocabulary knows. An
@@ -161,10 +166,10 @@ enum ScoreChordText {
     }
 
     /// A bass note alone — 「/B」, 「/F#」: the chord before it, over a new
-    /// bass, as worship charts write a walking line (C  /B  /A). Read only
-    /// where a person wrote it (the stand's 코드 고치기) and where it is drawn:
-    /// not by `parse`, which also judges text read off a page, where a
-    /// stray slash is not a chord.
+    /// bass, as worship charts write a walking line (C  /B  /A). Read where
+    /// a person wrote it (the stand's 코드 고치기), where it is drawn, and by
+    /// the glyph reader on a chord row (ChordGlyphs): not by `parse`, which
+    /// also judges text read off a page, where a stray slash is not a chord.
     static func bassOnly(_ raw: String) -> (bass: Int, usesFlats: Bool)? {
         let text = normalise(raw)
         guard text.hasPrefix("/"), let (note, flats, rest) = readNote(String(text.dropFirst())), rest.isEmpty

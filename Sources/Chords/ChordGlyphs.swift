@@ -222,6 +222,19 @@ enum ChordGlyphs {
             let centre = CGFloat(run.lowerBound + run.upperBound) / 2 / w
             guard CGFloat(run.count) <= max(2, w * 0.4), centre > 0.12, centre < 0.88 else { return false }
         }
+        // A ♯'s right upright rises to its top — the higher of the two,
+        // when it leans. A bold ♭, 「b」-shaped, has its second "upright" in
+        // the bowl's side, low: 「C/B♭」 came back 「C/C#」.
+        // And its left upright reaches down to its foot, where an A's ink
+        // is its legs, outside both.
+        let top = max(1, c.height * 3 / 20)
+        var rightUpTop = false, leftDownFoot = false
+        for p in c.points {
+            let px = p % c.stripWidth - c.minX, py = p / c.stripWidth - c.minY
+            if py < top, px >= uprights[1].lowerBound - 1, px < uprights[1].upperBound + 1 { rightUpTop = true }
+            if py >= c.height - top, px >= uprights[0].lowerBound - 1, px < uprights[0].upperBound + 1 { leftDownFoot = true }
+        }
+        guard rightUpTop, leftDownFoot else { return false }
         // The bars, by the ink between the uprights — slanted on an
         // italic ♯, so a row holds only part of one; a beam fused to the
         // foot is not one.
@@ -248,25 +261,49 @@ enum ChordGlyphs {
     /// — and nothing else up top, which is what parts it from a B.
     static func isFlat(_ c: Component, capHeight: CGFloat) -> Bool {
         let h = CGFloat(c.height), w = CGFloat(c.width)
-        guard h >= capHeight * 0.9, w >= capHeight * 0.25, w <= capHeight * 0.6 else { return false }
-        let stemColumns = max(2, c.width / 4)
-        guard c.columns.prefix(stemColumns).contains(where: { CGFloat($0) >= h * 0.8 }),
+        // A bold ♭ is as wide as 0.6 of the capitals, a little more when
+        // small; a B, wider still, has its top bowl to tell it apart.
+        guard h >= capHeight * 0.9, w >= capHeight * 0.25, w <= capHeight * 0.7 else { return false }
+        // The stem as wide as it is printed: in a bold face it is a third
+        // of the glyph, and its own ink counted as the bowl's up top.
+        let fullColumns = c.columns.prefix { CGFloat($0) >= h * 0.8 }.count
+        let stemColumns = max(2, c.width / 4, fullColumns)
+        guard stemColumns < c.width - 2,
+              c.columns.prefix(stemColumns).contains(where: { CGFloat($0) >= h * 0.8 }),
               !c.columns.suffix(c.width / 2).contains(where: { CGFloat($0) >= h * 0.8 }) else { return false }
-        // Right of the stem: empty in the top third, inked below.
+        // Right of the stem: empty in the top quarter, inked below the
+        // top third. A bold ♭'s bowl rises to a quarter of the way down,
+        // into the third that a B's top bowl fills.
         var upper = 0, lower = 0
-        let third = c.height / 3
+        let quarter = c.height / 4, third = c.height / 3
         for p in c.points {
             let x = p % stripWidthHint(c) - c.minX, y = p / stripWidthHint(c) - c.minY
             guard x >= stemColumns + 1 else { continue }
-            if y < third { upper += 1 } else { lower += 1 }
+            if y < quarter { upper += 1 } else if y >= third { lower += 1 }
         }
         let rightWidth = c.width - stemColumns - 1
         guard rightWidth > 0 else { return false }
-        // The bowl closes back to the stem: the bottom rows are narrow.
-        // A note's flag, a wedge, is widest there.
+        // The bowl closes back to the stem: the bottom rows are narrower
+        // than the bowl. A note's flag, a wedge, is widest there.
         let foot = c.rows.suffix(max(1, c.height / 7))
-        guard foot.allSatisfy({ CGFloat($0) <= w * 0.6 }) else { return false }
-        return Double(upper) < Double(rightWidth * third) * 0.12 && Double(lower) > Double(rightWidth * (c.height - third)) * 0.2
+        let bowl = c.rows.dropFirst(third).max() ?? 0
+        guard foot.allSatisfy({ CGFloat($0) <= w * 0.6 || CGFloat($0) < CGFloat(bowl) * 0.9 }) else { return false }
+        return Double(upper) < Double(rightWidth * quarter) * 0.12 && Double(lower) > Double(rightWidth * (c.height - third)) * 0.2
+    }
+
+    /// A slash: thin, leaning right — its ink near the top lies right of
+    /// its ink near the foot, by more than a third of its width.
+    static func isSlash(_ c: Component) -> Bool {
+        guard c.width * 10 <= c.height * 7, c.width >= 2 else { return false }
+        let band = max(1, c.height / 5)
+        var top: [Int] = [], foot: [Int] = []
+        for p in c.points {
+            let x = p % c.stripWidth - c.minX, y = p / c.stripWidth - c.minY
+            if y < band { top.append(x) } else if y >= c.height - band { foot.append(x) }
+        }
+        guard !top.isEmpty, !foot.isEmpty else { return false }
+        let lean = Double(top.reduce(0, +)) / Double(top.count) - Double(foot.reduce(0, +)) / Double(foot.count)
+        return lean > Double(c.width) / 3
     }
 
     /// Blobs stacked with next to no gap and one above the other — the
@@ -744,7 +781,17 @@ extension ChordGlyphs {
                let bigWhole = enlarged(whole, by: scale), let (plain, _, conf) = recogniseLetters(bigWhole) {
                 var bare = plain.folding(options: .diacriticInsensitive, locale: nil).replacingOccurrences(of: " ", with: "")
                 do { let m = ScoreChordText.optionalMarks(bare); if m.opens || m.closes { strippedMarks = (m.opens, m.closes); bare = m.bare } }
-                let text = ScoreRecognition.repairedChordWord(String(bare.map(latin)))
+                var text = ScoreRecognition.repairedChordWord(String(bare.map(latin)))
+                // The engine's letter alone, where the ink beside it is a ♭
+                // or a ♯ told by its shape: 「B♭」 came back 「B」.
+                if text.count == 1, "ABCDEFG".contains(text),
+                   let accidental = parts.first(where: { ($0.kind == .flat || $0.kind == .sharp) && $0.component.minX > body[0].component.minX }),
+                   // Beside a letter, not beside the scraps of one: an A
+                   // taken for a ♯ left its serifs as the body.
+                   CGFloat(body.map(\.component.height).max() ?? 0) >= CGFloat(accidental.component.height) * 0.7 {
+                    text += accidental.kind == .flat ? "b" : "#"
+                    if debug { print("  accidental beside the whole read: [\(describe())]\n" + art(accidental.component)) }
+                }
                 if let parsed = ScoreChordText.parse(text) {
                     if debug { print("  whole token read 「\(plain)」 → \(text)") }
                     return Reading(text: ScoreChordText.transpose(parsed, by: 0),
@@ -799,6 +846,33 @@ extension ChordGlyphs {
             lastSuffix = nil
             if debug {
                 print("  token x\(minX)-\(maxX) cap \(Int(cap)) [\(describe())] → 「\(composed)」 → 「\(text)」 parses \(ScoreChordText.parse(text) != nil)")
+            }
+            // 「/C」: a bass note alone, over the chord before it — a walking
+            // line. Not a chord to `parse`, so it was dropped, and a
+            // page-wide pass read its letter as 「C」. Here the slash is ink
+            // on the chord row, set like the chords; the engine gives the
+            // letter in lower case as often as not.
+            // Only where the ink is a slash and a letter, the slash first:
+            // 「F/A」 with its F unread came back 「/A」, which this took.
+            // Its F, shorter than the slash, had been taken for a raised digit.
+            let slashFirst = body.count == 2 && kept.min(by: { $0.minX < $1.minX }).map { first in
+                body.contains { $0.component.minX == first.minX } && first.width * 10 <= first.height * 7 } == true
+            if ScoreChordText.parse(text) == nil, slashFirst {
+                var note = text.hasPrefix("/") && (2...3).contains(text.count)
+                    ? "/" + text.dropFirst().prefix(1).uppercased() + text.dropFirst(2) : ""
+                // Small, the pair can come back as one thing — 「/C」 as 「6」:
+                // the slash told by its lean, the letter by its shape.
+                let ordered = body.map(\.component).sorted { $0.minX < $1.minX }
+                if ScoreChordText.bassOnly(note) == nil, isSlash(ordered[0]),
+                   let named = letter(ordered[1], gray: gray, stripWidth: width, threshold: threshold) {
+                    let accidental = parts.first { ($0.kind == .flat || $0.kind == .sharp) && $0.component.minX > ordered[1].minX }
+                    note = "/" + named + (accidental.map { $0.kind == .flat ? "b" : "#" } ?? "")
+                }
+                if ScoreChordText.bassOnly(note) != nil {
+                    if debug { print("  bass alone: 「\(note)」") }
+                    return Reading(text: note, box: CGRect(x: boxMinX, y: minY, width: maxX - boxMinX + 1, height: maxY - minY + 1),
+                                   confidence: confidence)
+                }
             }
             if ScoreChordText.parse(text) == nil, text.filter(\.isLetter).count >= 3 { prose += 1 }
             if ScoreChordText.parse(text) == nil, !text.isEmpty, ScoreChordText.parse("C" + text) != nil {
@@ -899,7 +973,7 @@ extension ChordGlyphs {
     /// 「D/EEm」: two chords whose glyphs ran together, told apart at the
     /// capital where the second begins — if both halves are chords.
     private static func apart(_ reading: Reading) -> [Reading] {
-        guard ScoreChordText.parse(reading.text) == nil else { return [reading] }
+        guard ScoreChordText.parse(reading.text) == nil, ScoreChordText.bassOnly(reading.text) == nil else { return [reading] }
         let text = Array(reading.text)
         // Each cut at a capital, scored: a half that is a chord as read
         // counts double one that needs repairing — 「DIE|Em」 over 「DI|EEm」.
