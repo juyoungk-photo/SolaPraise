@@ -1,0 +1,619 @@
+"""
+chordgen.py — synthetic chord rows for training the chord reader.
+
+WHY THIS EXISTS: the reader that ChordGlyphs replaced told ♭ from ♯ from a
+letter by hand-written pixel rules, tuned on the few charts it had seen; a
+new font broke them (a bold 「b」-shaped ♭ read as ♯, 2026-11-08). A model
+learns the shapes instead — but only from examples, and the team's charts
+are copyrighted and few. So the examples are drawn: the strip above a staff
+where a lead sheet prints its chords, in many fonts, sizes and printings,
+with everything else a real strip holds around them — notes rising from the
+staff, the previous system's lyrics, section boxes, bar numbers, volta
+brackets, watermarks, scanner blur and JPEG.
+
+The real charts never train it: they only judge it
+(Tools/bench-score-ocr.swift on SolaPraise-testdata/ocr-bench).
+
+What a strip is must match ScoreRecognition.staves(in:): from up to five
+staff spacings above the staff's top line down to 0.2 spacings above it,
+the page's full width. The model sees it scaled to HEIGHT pixels high.
+
+Labels are the chords as printed, left to right, one space between chords:
+「Bb Gm7 F/A Eb」. ♭ and ♯ are written b and #, raised parts inline.
+
+Run (fonts: a folder of extra .otf/.ttf, e.g. MuseScore's and Steinberg's
+OFL music text fonts):
+    python chordgen.py <fonts> <outdir> <count>     # writes PNGs + labels.tsv to look at
+"""
+
+import glob
+import io
+import json
+import math
+import os
+import random
+import sys
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+HEIGHT = 64
+
+# MARK: - Fonts
+
+# Families a chart is printed in. Decorative and script faces are left out:
+# no worship chart sets its chords in Zapfino.
+LETTER_FAMILIES = [
+    "Helvetica", "Arial", "Times", "Georgia", "Verdana", "Tahoma", "Trebuchet",
+    "Palatino", "Baskerville", "Optima", "Futura", "Gill Sans", "Avenir", "Menlo",
+    "Courier", "Apple SD Gothic Neo", "AppleGothic", "AppleMyungjo", "Hiragino Sans",
+    "Charter", "Iowan", "Hoefler", "Didot", "Cochin", "Big Caslon", "Athelas",
+    "Microsoft Sans Serif", "DIN", "Edwin", "FreeSerif", "MuseJazz", "Petaluma",
+    "Bodoni 72", "Lucida Grande", "Geneva", "Monaco", "Seravek", "Avenir Next",
+]
+# Faces whose ♭ and ♯ a chart borrows when its letters' face has none.
+ACCIDENTAL_FACES = ["BravuraText", "MuseJazz", "Petaluma", "FreeSerif",
+                    "Apple Symbols", "Arial Unicode", "Helvetica Neue", "Menlo",
+                    "Apple SD Gothic Neo", "Edwin"]
+HANGUL_FACES = ["Apple SD Gothic Neo", "AppleGothic", "AppleMyungjo", "Arial Unicode"]
+
+
+def inventory(extra_dir, cache):
+    """Every face on the Mac (and in extra_dir) by what it can draw."""
+    if os.path.exists(cache):
+        return json.load(open(cache))
+    from fontTools.ttLib import TTCollection, TTFont
+    paths = (glob.glob("/System/Library/Fonts/*.tt?") + glob.glob("/System/Library/Fonts/Supplemental/*.tt?")
+             + glob.glob("/Library/Fonts/*.[ot]t?") + glob.glob(os.path.join(extra_dir, "*.[ot]t?")))
+    faces = []
+    for path in paths:
+        try:
+            fonts = TTCollection(path).fonts if path.endswith("ttc") else [TTFont(path, lazy=True)]
+        except Exception:
+            continue
+        for index, font in enumerate(fonts):
+            try:
+                cmap = font.getBestCmap() or {}
+                name = font["name"].getDebugName(4) or ""
+            except Exception:
+                continue
+            # Small capitals draw 「m」 as an 「M」: the label would lie.
+            if name.startswith(".") or "Smallcaps" in name or " SC" in name:
+                continue
+            has = lambda s: all(ord(c) in cmap for c in s)
+            faces.append({"path": path, "index": index, "name": name,
+                          "latin": has("ABCDEFGmajsudi0123456789/#()+°"),
+                          "accidentals": has("♭♯"), "degree": has("°"), "hangul": has("가나다라")})
+    json.dump(faces, open(cache, "w"))
+    return faces
+
+
+class Fonts:
+    def __init__(self, extra_dir, cache):
+        faces = inventory(extra_dir, cache)
+
+        def by(families, need):
+            groups = {}
+            for f in faces:
+                for fam in families:
+                    if f[need] and f["name"].startswith(fam):
+                        groups.setdefault(fam, []).append(f)
+            return groups
+        # Sampled by family, then face: Hiragino's twenty weights must not
+        # outvote Times.
+        self.letters = by(LETTER_FAMILIES, "latin")
+        self.accidentals = by(ACCIDENTAL_FACES, "accidentals")
+        self.hangul = by(HANGUL_FACES, "hangul")
+        # A SMuFL face draws clefs and key signatures at private codepoints.
+        self.smufl = [f for f in faces if f["name"] == "BravuraText"]   # Leland Text has no clefs
+        self.cache = {}
+
+    def music(self):
+        """A SMuFL face, for clefs and the key signature."""
+        return random.choice(self.smufl) if self.smufl else None
+
+    def pick(self, groups):
+        family = random.choice(list(groups))
+        faces = groups[family]
+        # Italic chords exist (MuseJazz, a Finale default) but are rare.
+        upright = [f for f in faces if not any(w in f["name"] for w in ("Italic", "Oblique"))]
+        if upright and random.random() < 0.9:
+            faces = upright
+        return random.choice(faces)
+
+    def font(self, face, size):
+        key = (face["path"], face["index"], int(size))
+        if key not in self.cache:
+            if len(self.cache) > 3000:
+                self.cache.clear()
+            self.cache[key] = ImageFont.truetype(face["path"], max(4, int(size)), index=face["index"])
+        return self.cache[key]
+
+
+# MARK: - Chords
+
+NAMES = ["C", "D", "E", "F", "G", "A", "B"]
+NATURAL = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+MAJOR = [0, 2, 4, 5, 7, 9, 11]
+# Keys a chart is written in, with how they spell: flats or sharps.
+KEYS = ["C", "G", "D", "A", "E", "B", "F#", "F", "Bb", "Eb", "Ab", "Db", "Gb"]
+
+# Qualities by scale degree, roughly as often as worship charts use them.
+DEGREE_QUALITIES = {
+    0: [("", 40), ("2", 6), ("maj7", 4), ("M7", 3), ("add9", 3), ("(add2)", 1), ("(add9)", 2), ("sus4", 3),
+        ("6", 2), ("sus2", 2), ("add2", 1), ("Maj7", 1), ("6/9", 0.5)],
+    1: [("m", 30), ("m7", 25), ("m9", 2), ("m11", 1), ("7", 2), ("", 2), ("m(add9)", 0.5)],
+    2: [("m", 25), ("m7", 15), ("", 2), ("7", 3)],
+    3: [("", 35), ("maj7", 5), ("M7", 4), ("2", 5), ("add9", 3), ("6", 2), ("m", 3), ("m6", 2), ("(add9)", 1),
+        ("sus2", 1), ("maj9", 0.5)],
+    4: [("", 35), ("7", 12), ("sus4", 8), ("sus", 3), ("7sus4", 3), ("(sus4)", 1), ("9", 1), ("13", 0.5),
+        ("sus2", 1), ("11", 0.5), ("7(b9)", 0.3)],
+    5: [("m", 30), ("m7", 18), ("m9", 1), ("m11", 1), ("", 2), ("7", 2)],
+    6: [("dim", 6), ("°", 3), ("m7b5", 3), ("ø", 1), ("m7(b5)", 1), ("dim7", 1), ("°7", 1), ("", 2), ("7", 2)],
+}
+CHROMATIC_QUALITIES = [("", 20), ("7", 15), ("m", 8), ("m7", 5), ("dim", 4), ("°", 2), ("aug", 2), ("+", 2),
+                       ("sus4", 2), ("m6", 2), ("7sus4", 1), ("dim7", 1), ("m(maj7)", 0.3), ("+7", 0.3)]
+
+
+def weighted(pairs):
+    total = sum(w for _, w in pairs)
+    r = random.uniform(0, total)
+    for item, w in pairs:
+        r -= w
+        if r <= 0:
+            return item
+    return pairs[-1][0]
+
+
+def spell(pc, flats):
+    """A pitch class as a chart in this key writes it."""
+    for name in NAMES:
+        if NATURAL[name] == pc:
+            return name
+    if flats:
+        return next(n + "b" for n in NAMES if (NATURAL[n] - 1) % 12 == pc)
+    return next(n + "#" for n in NAMES if (NATURAL[n] + 1) % 12 == pc)
+
+
+def key_root(key):
+    return (NATURAL[key[0]] + (1 if "#" in key else -1 if "b" in key[1:] else 0)) % 12
+
+
+def sample_row(n):
+    """n chords as a chart in one key prints them, in order."""
+    key = random.choice(KEYS)
+    tonic = key_root(key)
+    flats = "b" in key[1:] or key == "F"
+    if random.random() < 0.1:
+        flats = not flats            # a chart spelled against its key
+    chords = []
+    run_open = False
+    for i in range(n):
+        if random.random() < 0.82:
+            degree = random.choices(range(7), weights=[22, 8, 5, 18, 20, 14, 2])[0]
+            pc = (tonic + MAJOR[degree]) % 12
+            quality = weighted(DEGREE_QUALITIES[degree])
+        else:
+            degree = None
+            pc = random.randrange(12)
+            quality = weighted(CHROMATIC_QUALITIES)
+        root = spell(pc, flats)
+        if random.random() < 0.015:  # the rare enharmonic: E#, Cb, Fb, B#
+            root = random.choice(["E#", "Cb", "Fb", "B#", "Gb", "C#"])
+        chord = root + quality
+        r = random.random()
+        if r < 0.22:
+            # A slash bass: a chord tone, or a step of a walking bass.
+            step = random.choice([4, 3, 7, 7, 10, 11, 2, 9, 5, 1])
+            if "m" in quality.split("aj")[0] and step == 4:
+                step = 3
+            bass = spell((pc + step) % 12, flats)
+            if random.random() < 0.02:
+                bass = random.choice(["E#", "Cb", "B#"])
+            chord += "/" + bass
+        elif r < 0.24:
+            chord = "/" + spell((pc + random.choice([0, 2, 4, 5, 7, 9, 10, 11])) % 12, flats)
+        chords.append(chord)
+    # Optional chords: one in brackets, or a run opened and closed.
+    r = random.random()
+    if r < 0.04 and chords:
+        i = random.randrange(len(chords))
+        chords[i] = "(" + chords[i] + ")"
+    elif r < 0.06 and len(chords) >= 3:
+        i = random.randrange(len(chords) - 1)
+        j = random.randrange(i + 1, len(chords))
+        chords[i] = "(" + chords[i]
+        chords[j] = chords[j] + ")"
+    return chords
+
+
+# MARK: - Drawing one chord
+
+class Style:
+    """How one chart prints its chords — kept for the whole row."""
+
+    def __init__(self, fonts, cap):
+        self.face = fonts.pick(fonts.letters)
+        self.cap = cap                                  # letter height, pixels
+        self.size = cap / random.uniform(0.66, 0.75)    # font size giving that cap height
+        r = random.random()
+        # Where ♭ and ♯ come from: the letters' own face, a music face, or
+        # typed as b and #.
+        if r < 0.3 and self.face["accidentals"]:
+            self.accidental_face = self.face
+        elif r < 0.75:
+            self.accidental_face = fonts.pick(fonts.accidentals)
+        else:
+            self.accidental_face = None
+        self.bold_b = random.random() < 0.15              # a ♭ drawn as a bold 「b」
+        self.accidental_scale = random.uniform(0.65, 1.15)
+        self.accidental_rise = random.uniform(-0.05, 0.35)
+        self.raised = random.random() < 0.45             # 7, sus4, (add9) raised and small
+        self.raised_scale = random.uniform(0.55, 0.78)
+        self.raised_rise = random.uniform(0.25, 0.55)
+        self.small_bass = random.random() < 0.15         # 「D/G」 with the bass small, low
+        self.spaced = random.random() < 0.08             # 「A m7」
+        self.tracking = random.uniform(-0.04, 0.08)
+        self.degree_glyph = random.random() < 0.6
+
+
+def split_chord(chord):
+    """「(Bbm7/D)」 → ('(', 'B', 'b', 'm', '7', '/D', ')')."""
+    pre = "(" if chord.startswith("(") else ""
+    rest_of = chord[len(pre):]
+    # A closing bracket that closes nothing inside the chord closes the
+    # optional run: 「F#m)」, 「(E7)」 — not the one in 「G(sus4)」.
+    post = ")" if rest_of.endswith(")") and rest_of.count(")") > rest_of.count("(") else ""
+    body = rest_of[:len(rest_of) - len(post)]
+    if body.startswith("/"):
+        return pre, "", "", "", "", body, post
+    bass = ""
+    # A slash bass, not the slash of 「6/9」.
+    if "/" in body and not body.endswith("6/9"):
+        k = body.rfind("/")
+        if body[k + 1:k + 2] in NATURAL:
+            body, bass = body[:k], body[k:]
+    letter = body[0]
+    acc = body[1] if len(body) > 1 and body[1] in "#b" else ""
+    rest = body[1 + len(acc):]
+    minor = ""
+    if rest.startswith("m") and not rest.startswith("maj"):
+        minor, rest = "m", rest[1:]
+    return pre, letter, acc, minor, rest, bass, post
+
+
+class Measure:
+    """Stands in for ImageDraw to find where a chord would end."""
+
+    def text(self, *args, **kwargs):
+        pass
+
+
+def draw_chord(img, draw, fonts, style, chord, x, baseline, ink):
+    """Draws one chord with its left edge at x; returns its right edge."""
+    pre, letter, acc, minor, rest, bass, post = split_chord(chord)
+    font = fonts.font(style.face, style.size)
+    cap = style.cap
+
+    def text(s, size, rise=0.0, face=None):
+        nonlocal x
+        if not s:
+            return
+        f = fonts.font(face or style.face, size)
+        for ch in s:
+            draw.text((x, baseline - rise * cap), ch, font=f, fill=ink, anchor="ls")
+            x += f.getlength(ch) + style.tracking * size
+
+    def accidental(a, size_scale=1.0, rise=0.0):
+        nonlocal x
+        if not a:
+            return
+        glyph = {"b": "♭", "#": "♯"}[a]
+        if style.bold_b and a == "b":
+            bold = fonts.pick({"b": [f for f in fonts.letters.get("Arial", []) + fonts.letters.get("Helvetica", [])
+                                     if "Bold" in f["name"]] or [style.face]})
+            text("b", style.size * 0.8 * size_scale, rise + style.accidental_rise * 0.5, bold)
+        elif style.accidental_face is None:
+            text(a, style.size * size_scale * random.uniform(0.85, 1.0), rise)
+        else:
+            text(glyph, style.size * style.accidental_scale * size_scale, rise + style.accidental_rise,
+                 style.accidental_face)
+
+    text(pre, style.size)
+    text(letter, style.size)
+    accidental(acc)
+    if style.spaced and (minor or rest):
+        x += cap * random.uniform(0.2, 0.45)
+    text(minor, style.size)
+    if rest:
+        if style.raised:
+            # Digits, sus, add raised; a quality word may stay on the line.
+            parts = rest.replace("°", "°")
+            for ch in parts:
+                if ch == "°" and not style.degree_glyph:
+                    text("o", style.size * style.raised_scale * 0.8, style.raised_rise + 0.2)
+                elif ch in "b#" and parts.find(ch) > 0:
+                    accidental(ch, style.raised_scale, style.raised_rise)
+                else:
+                    text(ch, style.size * style.raised_scale, style.raised_rise)
+        else:
+            for i, ch in enumerate(rest):
+                if ch in "b#" and i > 0 and rest[i - 1] in "(7":
+                    accidental(ch, 0.85)
+                elif ch == "°" and not style.degree_glyph:
+                    text("o", style.size * 0.6, 0.45)
+                else:
+                    text(ch, style.size)
+    if bass:
+        if style.small_bass:
+            text("/", style.size * 0.75, -0.15)
+            text(bass[1], style.size * 0.75, -0.15)
+            accidental(bass[2:], 0.75, -0.15)
+        else:
+            text("/", style.size)
+            text(bass[1], style.size)
+            accidental(bass[2:])
+    text(post, style.size)
+    return x
+
+
+# MARK: - The rest of a strip
+
+def hangul_words(k):
+    return " ".join("".join(chr(0xAC00 + random.randrange(11172)) for _ in range(random.randint(1, 4)))
+                    for _ in range(k))
+
+
+def latin_words(k):
+    vowels, cons = "aeiou", "bcdfghjklmnprstvwy"
+    return " ".join("".join(random.choice(cons) + random.choice(vowels) for _ in range(random.randint(1, 3)))
+                    for _ in range(k))
+
+
+SECTION_LABELS = ["Verse", "Chorus", "Pre-Chorus", "Bridge", "Intro", "Outro", "Interlude", "Tag", "Ending",
+                  "V1", "V2", "C", "Verse 1, 2", "Chorus 1", "A", "B", "후렴", "1절", "간주", "Coda"]
+
+
+def draw_staff(draw, fonts, w, top, sp, ink, row_start):
+    """The top of the staff the chords stand over: its lines, bar lines, and
+    at the start of a row the clef and key signature, which rise above it."""
+    thick = max(1, int(sp * random.uniform(0.07, 0.13)))
+    x0 = sp * random.uniform(0, 1.5) if row_start else 0
+    for k in range(3):
+        draw.line([(x0, top + k * sp), (w, top + k * sp)], fill=ink, width=thick)
+    x = sp * random.uniform(6, 16)
+    while x < w:
+        draw.line([(x, top), (x, top + 4 * sp)], fill=ink, width=max(1, int(thick * random.uniform(1, 1.6))))
+        x += sp * random.uniform(8, 22)
+    if not row_start or random.random() < 0.15:
+        return
+    music = fonts.music()
+    if music is None:
+        return
+    size = sp * 4                       # SMuFL: the em is a staff's height
+    f = fonts.font(music, size)
+    x = x0 + sp * random.uniform(0.3, 1.0)
+    # The treble clef, its curl standing a space and a half above the staff.
+    draw.text((x, top + 3 * sp), "\ue050", font=f, fill=ink, anchor="ls")
+    x += sp * 3
+    # A key signature: sharps from the top line, flats from the middle.
+    count = random.choice([0, 0, 1, 1, 2, 2, 3, 4])
+    sharp = random.random() < 0.5
+    places = [0, 1.5, -0.5, 1.0] if sharp else [2.0, 0.5, 2.5, 1.0]
+    for k in range(count):
+        draw.text((x, top + places[k] * sp), "\ue262" if sharp else "\ue260", font=f, fill=ink, anchor="ls")
+        x += sp * 1.1
+
+
+def draw_notes(draw, w, staff_top, sp, ink, ceiling):
+    """Notes rising out of the staff below: heads on ledger lines, stems, beams.
+    An engraver keeps them under the chords — ceiling — mostly."""
+    if random.random() < 0.1:
+        ceiling = 0
+    x = random.uniform(sp * 6, sp * 10)
+    while x < w - sp * 2:
+        x += random.uniform(sp * 1.5, sp * 5)
+        if random.random() < 0.55:
+            continue
+        head_y = staff_top - sp * random.choice([-1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5]) * random.choice([1, 1, 0.5])
+        head_y = max(head_y, ceiling + sp * 0.6)
+        rx, ry = sp * 0.65, sp * 0.45
+        if head_y < staff_top - sp:
+            for ly in range(1, int((staff_top - head_y) / sp) + 1):
+                yy = staff_top - ly * sp
+                draw.line([(x - sp, yy), (x + sp, yy)], fill=ink, width=max(1, int(sp * 0.1)))
+        draw.ellipse([x - rx, head_y - ry, x + rx, head_y + ry], fill=ink)
+        if random.random() < 0.6:   # a stem up, maybe beamed
+            top = max(head_y - sp * random.uniform(2.5, 3.5), ceiling + sp * 0.2)
+            draw.line([(x + rx * 0.9, head_y), (x + rx * 0.9, top)], fill=ink, width=max(1, int(sp * 0.12)))
+            if random.random() < 0.4:
+                slope = random.uniform(0, sp)
+                draw.polygon([(x + rx * 0.9, top), (x + rx * 0.9 + sp * 2.5, top + slope),
+                              (x + rx * 0.9 + sp * 2.5, top + slope + sp * 0.5),
+                              (x + rx * 0.9, top + sp * 0.5)], fill=ink)
+        elif random.random() < 0.3:  # a tie or slur arching up
+            draw.arc([x, head_y - sp * 1.5, x + sp * random.uniform(3, 8), head_y + sp * 0.5], 200, 340,
+                     fill=ink, width=max(1, int(sp * 0.12)))
+
+
+def draw_boxed(draw, fonts, x, y, sp, ink):
+    face = fonts.pick(fonts.letters)
+    f = fonts.font(face, sp * random.uniform(1.2, 1.8))
+    label = random.choice(SECTION_LABELS)
+    if any("가" <= c <= "힣" for c in label):
+        f = fonts.font(fonts.pick(fonts.hangul), sp * 1.5)
+    box = draw.textbbox((x, y), label, font=f, anchor="ls")
+    pad = sp * 0.25
+    draw.text((x, y), label, font=f, fill=ink, anchor="ls")
+    if random.random() < 0.75:
+        draw.rectangle([box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad], outline=ink,
+                       width=max(1, int(sp * 0.1)))
+    return box[2] + pad
+
+
+def draw_volta(draw, fonts, x0, x1, y, sp, ink):
+    draw.line([(x0, y), (x1, y)], fill=ink, width=max(1, int(sp * 0.1)))
+    draw.line([(x0, y), (x0, y + sp * 1.5)], fill=ink, width=max(1, int(sp * 0.1)))
+    f = fonts.font(fonts.pick(fonts.letters), sp * 1.1)
+    draw.text((x0 + sp * 0.3, y + sp * 1.2), random.choice(["1.", "2.", "1.2.", "3."]), font=f, fill=ink, anchor="ls")
+
+
+# MARK: - A strip
+
+def strip(fonts):
+    """One strip above a staff, and the chords printed in it."""
+    sp = random.uniform(9, 30)                      # staff spacing, pixels, as rendered
+    band = random.choices([random.uniform(4.4, 5.0), random.uniform(2.6, 4.4)], weights=[0.7, 0.3])[0]
+    h = int(sp * band)                              # down to 0.2 spacings above the staff
+    # The app reads down past the staff's top line, into its first space —
+    # so a staff found a space too high (a beam taken for its top line)
+    # does not cut the chords in half. Sometimes it was found that high.
+    staff_top = h + sp * 0.2
+    below = sp * random.uniform(0.7, 1.3) if random.random() < 0.88 else -sp * random.uniform(0.0, 0.6)
+    full = max(int(staff_top + below), int(h * 0.8))
+    # A piece of a row, not a whole page across: the model is convolutional
+    # and sees a few chords' width of context either way, and a narrow
+    # strip trains several times faster (a batch is as wide as its widest).
+    w = int(sp * random.uniform(18, 55))
+    paper = random.randint(225, 255)
+    ink = random.randint(0, 70)
+    img = Image.new("L", (w, full), paper)
+    draw = ImageDraw.Draw(img)
+    row_start = random.random() < 0.35
+
+    # Ink that is not chords, behind them.
+    if random.random() < 0.15:   # a watermark: big, grey
+        f = fonts.font(fonts.pick(fonts.letters), sp * random.uniform(4, 9))
+        draw.text((random.uniform(0, w * 0.7), h * random.uniform(0.6, 1.3)),
+                  random.choice(["SAMPLE", "COPY", "PREVIEW", "SCORE", "Worship", "©"]),
+                  font=f, fill=random.randint(170, 225), anchor="ls")
+    # The chords: how big, and how high above the staff.
+    cap = sp * random.uniform(1.0, 2.0)
+    style = Style(fonts, cap)
+    baseline = h - sp * random.uniform(0.3, 3.0)
+    baseline = max(cap * 1.05, baseline)
+    if random.random() < 0.35:   # the system above: its lyrics, at the top, clear of the chords
+        size = sp * random.uniform(1.0, 1.6)
+        room = baseline - cap * 1.3 - sp * 0.4
+        if room > size * 0.4:
+            f = fonts.font(fonts.pick(fonts.hangul), size)
+            y = random.uniform(min(room, size * 0.6), room)
+            x = sp * random.uniform(5, 12)
+            while x < w - sp * 4:
+                word = hangul_words(1) if random.random() < 0.85 else latin_words(1)
+                draw.text((x, y), word, font=f, fill=ink, anchor="ls")
+                x += f.getlength(word) + sp * random.uniform(0.5, 3)
+    if random.random() < 0.92:
+        draw_staff(draw, fonts, w, staff_top, sp, ink, row_start)
+    if random.random() < 0.6:
+        draw_notes(draw, w, staff_top, sp, ink, baseline)
+
+    n = random.choices([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12], weights=[2, 3, 5, 8, 12, 12, 12, 10, 9, 6, 5, 3])[0]
+    chords = sample_row(n) if n else []
+    x = sp * (random.uniform(6, 12) if row_start else random.uniform(0.3, 4))
+    if random.random() < 0.3:    # a boxed section label at the start
+        x = max(x, draw_boxed(draw, fonts, sp * random.uniform(1, 4), baseline - cap * random.uniform(-0.3, 0.8),
+                              sp, ink) + sp)
+    if random.random() < 0.3:    # a bar number over the clef
+        f = fonts.font(fonts.pick(fonts.letters), sp * random.uniform(0.9, 1.3))
+        draw.text((sp * random.uniform(0.0, 2), h - sp * random.uniform(0.2, 1.0)), str(random.randint(2, 60)),
+                  font=f, fill=ink, anchor="ls")
+    if random.random() < 0.12 and fonts.music() is not None:   # a tempo: 「♩= 65」
+        f = fonts.font(fonts.pick(fonts.letters), sp * random.uniform(1.0, 1.5))
+        y = baseline - cap * random.uniform(1.4, 2.2)
+        tx = sp * random.uniform(1, 8)
+        if y > sp:
+            draw.text((tx, y), "\ueca5", font=fonts.font(fonts.music(), sp * 4), fill=ink, anchor="ls")
+            draw.text((tx + sp * 1.4, y), random.choice(["= %d", "=%d", " = %d"]) % random.randint(60, 140),
+                      font=f, fill=ink, anchor="ls")
+    shown = []
+    total = len(chords)
+    span = w - x - sp * 3
+    for i, chord in enumerate(chords):
+        if x > w - cap * 3:
+            break
+        jitter = random.uniform(-0.3, 0.3) * cap
+        # Measured first, drawn only if it fits: a chord cut off at the
+        # strip's edge with its whole name as the label teaches a lie.
+        state = random.getstate()
+        right = draw_chord(img, Measure(), fonts, style, chord, x, baseline + jitter * 0.1, ink)
+        random.setstate(state)
+        if right > w - sp * 0.3:
+            break
+        draw_chord(img, draw, fonts, style, chord, x, baseline + jitter * 0.1, ink)
+        shown.append(chord)
+        if random.random() < 0.04:
+            # An ending's bracket begins at this chord: its 「2.」 at the
+            # chord's own height, just before or after it — read as 「C2」
+            # until the model had seen one (2026-11-09).
+            f = fonts.font(fonts.pick(fonts.letters), cap * random.uniform(0.6, 0.9))
+            number = random.choice(["1.", "2.", "3.", "1.2.", "2.3."])
+            nx = x - f.getlength(number) - cap * random.uniform(0.15, 0.5) if random.random() < 0.5 \
+                else right + cap * random.uniform(0.1, 0.3)
+            if 0 < nx and nx + f.getlength(number) < w:
+                draw.text((nx, baseline - cap * random.uniform(0.0, 0.6)), number, font=f, fill=ink, anchor="ls")
+                top = baseline - cap * random.uniform(1.1, 1.5)
+                draw.line([(nx - cap * 0.2, top), (min(w, nx + cap * 6), top)], fill=ink, width=max(1, int(sp * 0.1)))
+                draw.line([(nx - cap * 0.2, top), (nx - cap * 0.2, baseline)], fill=ink, width=max(1, int(sp * 0.1)))
+                right = max(right, nx + f.getlength(number))   # the next chord starts clear of it
+        # Two chords in a bar sit close; a chord a bar can be far. Touching
+        # (「FsusF」) happens, rarely.
+        gap = random.choices([cap * random.uniform(0.0, 0.25), cap * random.uniform(0.5, 1.5),
+                              span / max(1, total) * random.uniform(0.4, 1.4)], weights=[0.03, 0.35, 0.62])[0]
+        x = right + gap
+    if random.random() < 0.08 and w > sp * 30:
+        x0 = random.uniform(w * 0.3, w * 0.8)
+        draw_volta(draw, fonts, x0, min(w, x0 + sp * random.uniform(10, 30)),
+                   max(1, baseline - cap - sp * random.uniform(0.5, 1.2)), sp, ink)
+    if random.random() < 0.05:   # 「x2」, 「rit.」 — words, not chords
+        f = fonts.font(fonts.pick(fonts.letters), cap * 0.8)
+        draw.text((w - sp * random.uniform(3, 8), baseline), random.choice(["x2", "x3", "rit.", "Fine", "D.S."]),
+                  font=f, fill=ink, anchor="ls")
+    if random.random() < 0.05:   # a pen mark in the margin
+        pen = random.randint(60, 160)
+        cx, cy = random.uniform(0, w), random.uniform(0, full)
+        draw.arc([cx, cy - sp * 2, cx + sp * 2, cy + sp * 3], random.randint(0, 180), 360, fill=pen,
+                 width=max(2, int(sp * 0.25)))
+    return degrade(img, sp), " ".join(shown)
+
+
+def degrade(img, sp):
+    """A printing, a scan, a phone photo, a JPEG."""
+    if random.random() < 0.5:
+        img = img.filter(ImageFilter.GaussianBlur(random.uniform(0.2, 1.2) * sp / 15))
+    if random.random() < 0.2:
+        noise = Image.effect_noise(img.size, random.uniform(5, 25))
+        img = Image.blend(img, noise.convert("L"), random.uniform(0.05, 0.2))
+    if random.random() < 0.15:
+        img = img.rotate(random.uniform(-0.6, 0.6), resample=Image.BILINEAR, fillcolor=img.getpixel((0, 0)))
+    if random.random() < 0.06:   # a fax-like black-and-white printing
+        t = random.randint(110, 190)
+        img = img.point(lambda p: 0 if p < t else 255)
+    # Down to what the chart was uploaded at — sometimes very small — then
+    # to the model's height, as the app does.
+    w, h = img.size
+    low = random.choices([1.0, random.uniform(0.3, 0.9)], weights=[0.55, 0.45])[0]
+    if low < 1.0:
+        img = img.resize((max(8, int(w * low)), max(4, int(h * low))), Image.BILINEAR)
+    if random.random() < 0.5:
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=random.randint(25, 92))
+        img = Image.open(io.BytesIO(buf.getvalue())).convert("L")
+    return to_model(img)
+
+
+def to_model(img):
+    """Scaled to HEIGHT high, keeping its proportions — as the app does."""
+    w, h = img.size
+    nw = max(8, round(w * HEIGHT / h))
+    return img.resize((nw, HEIGHT), Image.BILINEAR)
+
+
+if __name__ == "__main__":
+    fonts_dir, out, count = sys.argv[1], sys.argv[2], int(sys.argv[3])
+    os.makedirs(out, exist_ok=True)
+    fonts = Fonts(fonts_dir, os.path.join(fonts_dir, "inventory.json"))
+    with open(os.path.join(out, "labels.tsv"), "w") as labels:
+        for i in range(count):
+            img, label = strip(fonts)
+            img.save(os.path.join(out, "%05d.png" % i))
+            labels.write("%05d.png\t%s\n" % (i, label))

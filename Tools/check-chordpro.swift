@@ -13,7 +13,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/chordpro \
-//          Sources/Chords/ScoreChordText.swift Sources/Chords/ScoreRecognition.swift Sources/Chords/ChordGlyphs.swift \
+//          Sources/Chords/ScoreChordText.swift Sources/Chords/ScoreRecognition.swift Sources/Chords/ChordReader.swift Sources/Chords/ChordGlyphs.swift \
 //          Sources/Chords/ScoreChart.swift Sources/Chords/LyricSpacing.swift Sources/Chords/ChordProSheet.swift \
 //          Tools/check-chordpro.swift
 //      /tmp/chordpro

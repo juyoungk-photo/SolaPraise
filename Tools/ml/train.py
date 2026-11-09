@@ -1,0 +1,250 @@
+"""
+train.py — trains the chord reader on chordgen.py's strips; exports Core ML.
+
+The model reads a whole strip above a staff — HEIGHT pixels high, any
+width — and gives, for every two pixels across, how likely each character
+is there (CTC). That is both what the chords say and where they are: a
+chord's characters come out at the columns they were printed in, which is
+where the app draws the transposed chord. Reading a strip whole, not chord
+by chord, is the point: cutting a row into chords was itself where the old
+reader went wrong (「FsusF」 touching, 「B♭/F F」 read as one chord).
+
+Run (in an env with torch 2.7 and coremltools 9 — see SolaPraise-testdata/ml):
+    python train.py <fonts> <outdir> [--steps N] [--resume ckpt.pt]
+    python train.py <fonts> <outdir> --export ckpt.pt        # → ChordReader.mlpackage
+"""
+
+import argparse
+import os
+import random
+import sys
+import time
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from torch.utils.data import DataLoader, IterableDataset
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import chordgen  # noqa: E402
+
+# Index 0 is CTC's blank. Changing this changes the model's outputs:
+# ChordReader.swift has the same string.
+ALPHABET = " #()+/0123456789ABCDEFGMabdgijmnsuø°"
+HEIGHT = chordgen.HEIGHT
+MAX_WIDTH = 2400
+
+
+def sample(fonts):
+    """One strip, as the model sees it. A face FreeType chokes on now and
+    then (「stack overflow」 in a hinting program) costs a retry, not the run."""
+    while True:
+        try:
+            img, label = chordgen.strip(fonts)
+        except OSError:
+            continue
+        a = np.asarray(img, dtype=np.float32)
+        if a.shape[1] <= MAX_WIDTH:
+            return torch.from_numpy((255.0 - a) / 255.0)[None], label
+
+
+def encode(label):
+    return [ALPHABET.index(c) + 1 for c in label if c in ALPHABET]
+
+
+def decode_greedy(logits):
+    """Best path: the likeliest character per column, repeats and blanks dropped."""
+    best = logits.argmax(-1).tolist()
+    out, prev = [], 0
+    for k in best:
+        if k != prev and k != 0:
+            out.append(ALPHABET[k - 1])
+        prev = k
+    return "".join(out)
+
+
+class Strips(IterableDataset):
+    def __init__(self, fonts_dir, seed):
+        self.fonts_dir, self.seed = fonts_dir, seed
+
+    def __iter__(self):
+        info = torch.utils.data.get_worker_info()
+        wid = info.id if info else 0
+        random.seed(self.seed * 1000 + wid + int(time.time() * 1000) % 100000)
+        fonts = chordgen.Fonts(self.fonts_dir, os.path.join(self.fonts_dir, "inventory.json"))
+        while True:
+            yield sample(fonts)
+
+
+def collate(batch):
+    # Padded to a multiple of 128: every new shape costs the GPU a compile.
+    width = max(x.shape[-1] for x, _ in batch)
+    width += (-width) % 128
+    xs = torch.zeros(len(batch), 1, HEIGHT, width)
+    for i, (x, _) in enumerate(batch):
+        xs[i, :, :, :x.shape[-1]] = x
+    labels = [l for _, l in batch]
+    targets = [encode(l) for l in labels]
+    return xs, torch.tensor([x.shape[-1] // 2 for x, _ in batch]), targets, labels
+
+
+def block(cin, cout):
+    return [nn.Conv2d(cin, cout, 3, padding=1, bias=False), nn.BatchNorm2d(cout), nn.ReLU(inplace=True)]
+
+
+class ChordReader(nn.Module):
+    """Convolutions down the strip to one column of features every two
+    pixels across, then dilated convolutions along the row for context — a
+    ♭ is told from a 「b」 partly by what stands before it. No recurrence:
+    it trains several times faster on the Mac's GPU and runs on the Neural
+    Engine."""
+
+    def __init__(self, classes=len(ALPHABET) + 1):
+        super().__init__()
+        self.cnn = nn.Sequential(
+            *block(1, 32), nn.MaxPool2d((2, 2)),                               # 32 × W/2
+            *block(32, 64), nn.MaxPool2d((2, 1)),                              # 16
+            *block(64, 96), nn.MaxPool2d((2, 1)),                              # 8
+            *block(96, 128), *block(128, 128), nn.MaxPool2d((2, 1)),           # 4
+            nn.Conv2d(128, 256, (4, 1), bias=False), nn.BatchNorm2d(256), nn.ReLU(inplace=True),   # 1
+        )
+        context = []
+        for d in [1, 2, 4, 8, 16, 1]:
+            context += [nn.Conv1d(256, 256, 5, padding=2 * d, dilation=d, bias=False), nn.BatchNorm1d(256),
+                        nn.ReLU(inplace=True)]
+        self.context = nn.Sequential(*context)
+        self.out = nn.Conv1d(256, classes, 1)
+
+    def forward(self, x):                      # x: B × 1 × HEIGHT × W, ink = 1
+        f = self.cnn(x).squeeze(2)             # B × 256 × W/2
+        f = f + self.context(f)
+        return self.out(f).transpose(1, 2)     # B × W/2 × classes (logits)
+
+
+def evaluate(model, device, batches):
+    model.eval()
+    right = total = chars = errors = 0
+    with torch.no_grad():
+        for xs, _, _, labels in batches:
+            logits = model(xs.to(device)).float().cpu()
+            for i, label in enumerate(labels):
+                got = decode_greedy(logits[i])
+                right += got == label
+                total += 1
+                chars += max(1, len(label))
+                errors += levenshtein(got, label)
+    model.train()
+    return right / total, errors / chars
+
+
+def levenshtein(a, b):
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def train(args):
+    device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    model = ChordReader().to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=args.steps, pct_start=0.05)
+    start = 0
+    if args.init:
+        # Weights only, a fresh schedule: a fine-tune on a changed generator.
+        model.load_state_dict(torch.load(args.init, map_location="cpu")["model"])
+    if args.resume:
+        ck = torch.load(args.resume, map_location="cpu")
+        model.load_state_dict(ck["model"])
+        opt.load_state_dict(ck["opt"])
+        sched.load_state_dict(ck["sched"])
+        start = ck["step"]
+    print("params %.2fM" % (sum(p.numel() for p in model.parameters()) / 1e6), flush=True)
+
+    loader = DataLoader(Strips(args.fonts, 1), batch_size=args.batch, num_workers=args.workers,
+                        collate_fn=collate, prefetch_factor=4, persistent_workers=True)
+    # A fixed set to watch: same strips every time.
+    random.seed(12345)
+    fonts = chordgen.Fonts(args.fonts, os.path.join(args.fonts, "inventory.json"))
+    val = []
+    for _ in range(16):
+        val.append(collate([sample(fonts) for _ in range(32)]))
+
+    step, t0, running = start, time.time(), 0.0
+    model.train()
+    for xs, lengths, targets, _ in loader:
+        if step >= args.steps:
+            break
+        with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == "mps"):
+            logits = model(xs.to(device))
+        log_probs = F.log_softmax(logits.float(), -1).transpose(0, 1).cpu()   # T × B × C
+        flat = torch.tensor([t for tt in targets for t in tt], dtype=torch.long)
+        target_lengths = torch.tensor([len(tt) for tt in targets], dtype=torch.long)
+        loss = F.ctc_loss(log_probs, flat, lengths, target_lengths, blank=0, zero_infinity=True)
+        opt.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
+        opt.step()
+        sched.step()
+        step += 1
+        running = 0.98 * running + 0.02 * loss.item() if step > start + 1 else loss.item()
+        if step % 100 == 0:
+            print("step %d  loss %.3f  lr %.2e  %.1f steps/s" % (step, running, sched.get_last_lr()[0],
+                                                                 100 / (time.time() - t0)), flush=True)
+            t0 = time.time()
+        if step % args.every == 0 or step == args.steps:
+            acc, cer = evaluate(model, device, val)
+            print("step %d  synthetic: rows exact %.3f  char error %.4f" % (step, acc, cer), flush=True)
+            path = os.path.join(args.out, "ckpt-%06d.pt" % step)
+            torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
+                        "step": step}, path)
+            torch.save({"model": model.state_dict(), "step": step}, os.path.join(args.out, "latest.pt"))
+
+
+def export(args):
+    import coremltools as ct
+    model = ChordReader()
+    model.load_state_dict(torch.load(args.export, map_location="cpu")["model"])
+    model.eval()
+    example = torch.zeros(1, 1, HEIGHT, 1000)
+    traced = torch.jit.trace(model, example)
+    mlmodel = ct.convert(
+        traced,
+        inputs=[ct.TensorType(name="strip", shape=(1, 1, HEIGHT, ct.RangeDim(lower_bound=32, upper_bound=4096,
+                                                                              default=1000)))],
+        outputs=[ct.TensorType(name="logits")],
+        minimum_deployment_target=ct.target.iOS17,
+        compute_precision=ct.precision.FLOAT16,
+    )
+    mlmodel.short_description = ("Chord symbols in the strip above a staff: per two pixels across, "
+                                 "logits over CTC blank + " + ALPHABET)
+    mlmodel.user_defined_metadata["alphabet"] = ALPHABET
+    mlmodel.user_defined_metadata["height"] = str(HEIGHT)
+    path = os.path.join(args.out, "ChordReader.mlpackage")
+    mlmodel.save(path)
+    print("saved", path)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("fonts")
+    p.add_argument("out")
+    p.add_argument("--steps", type=int, default=14000)
+    p.add_argument("--batch", type=int, default=48)
+    p.add_argument("--lr", type=float, default=1e-3)
+    p.add_argument("--workers", type=int, default=8)
+    p.add_argument("--every", type=int, default=2000)
+    p.add_argument("--resume")
+    p.add_argument("--init")
+    p.add_argument("--export")
+    a = p.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    export(a) if a.export else train(a)
+    # The data workers never finish on their own (they draw forever), and
+    # Python waits for them at exit.
+    sys.stdout.flush()
+    os._exit(0)

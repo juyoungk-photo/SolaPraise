@@ -23,8 +23,9 @@ enum ScoreRecognition {
     /// 10: an optional chord keeps its brackets, 「(E7)」. 11: a small ♭
     /// glued to its letter, 「B♭」 read as 「B」, is read as a flat.
     /// 12: a bold 「b」-shaped ♭ is a flat, not a ♯; a bass alone, 「/C」,
-    /// is read; 「C/B♭」 keeps its flat.
-    static let version = 12
+    /// is read; 「C/B♭」 keeps its flat. 13: the strip above each staff read
+    /// by a learned model (ChordReader), not by shape rules.
+    static let version = 13
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {
@@ -110,15 +111,19 @@ enum ScoreRecognition {
         // so the page-wide guesses below about lyrics and key signatures
         // do not apply to it.
         var glyphRead = Set<UUID>()
+        // The learned reader (ChordReader), when there is one, reads every
+        // strip whole; the shape rules are what it replaced, kept for a
+        // build without the model.
+        let learned = readByModel(image, staves)
         if !staves.isEmpty, let gray = grayscale(image) {
             let ink = ChordGlyphs.threshold(gray)
-            for (band, staff) in staves {
+            for (index, (band, staff)) in staves.enumerated() {
                 let pixels = CGRect(x: 0, y: band.minY * CGFloat(image.height),
                                     width: CGFloat(image.width),
                                     height: band.height * CGFloat(image.height)).integral
                 guard pixels.height >= 4, let strip = image.cropping(to: pixels) else { continue }
                 let unit = staff.height * CGFloat(image.height) / 4
-                let read = ChordGlyphs.read(strip: strip, unit: unit, threshold: ink).map { item in
+                let read = learned?[index] ?? ChordGlyphs.read(strip: strip, unit: unit, threshold: ink).map { item in
                     Found(original: item.text,
                           box: CGRect(x: item.box.minX / CGFloat(image.width),
                                       y: band.minY + item.box.minY / CGFloat(image.height),
@@ -128,6 +133,9 @@ enum ScoreRecognition {
                 }
                 let trace = ProcessInfo.processInfo.environment["CHORDGLYPHS_DEBUG"] != nil
                 found.removeAll { item in
+                    // The model read the strip's every column: what the
+                    // page-wide passes read in it is a guess it has seen.
+                    if learned != nil, band.minY <= item.box.midY, item.box.midY <= band.maxY { return true }
                     let gone = read.contains { $0.box.minX < item.box.maxX && item.box.minX < $0.box.maxX
                                                && abs($0.box.midY - item.box.midY) < band.height }
                     if gone, trace { print("  replaced \(item.original)@\(String(format: "%.2f,%.2f", item.box.minX, item.box.midY))") }
@@ -372,6 +380,46 @@ enum ScoreRecognition {
     }
 
     /// The image scaled up, smoothly, for a second look at small text.
+    /// Every staff's strip read by the learned reader, as Found in the
+    /// page's coordinates, a list per staff — or nil without the model.
+    ///
+    /// Twice: once to learn the page's key from its chords, then again
+    /// with it, so a glyph the model is unsure of is settled by the key
+    /// (a smudged ♭ in F major is B♭) and spelled as the page spells.
+    private static func readByModel(_ image: CGImage, _ staves: [(band: CGRect, staff: CGRect)]) -> [[Found]]? {
+        guard ChordReader.isAvailable, !staves.isEmpty else { return nil }
+        // Down past the staff's top line into its first space: a staff
+        // found a space too high — a beam under the chords taken for its top
+        // line — cut a row of chords in half on a team's chart (2026-11-09).
+        // The model was trained on strips that end there.
+        let columns: [ChordReader.Columns?] = staves.map { band, staff in
+            let bottom = staff.minY + staff.height / 4
+            let pixels = CGRect(x: 0, y: band.minY * CGFloat(image.height), width: CGFloat(image.width),
+                                height: (bottom - band.minY) * CGFloat(image.height)).integral
+            guard pixels.height >= 4, let strip = image.cropping(to: pixels) else { return nil }
+            return ChordReader.columns(strip: strip)
+        }
+        guard columns.contains(where: { $0 != nil }) else { return nil }
+        let first = columns.flatMap { $0.map { ChordReader.read($0) } ?? [] }.map(\.text)
+        let bare = first.map { ScoreChordText.optionalMarks($0).bare }
+        let key = ScoreChordText.likelyRoot(of: bare)
+        let flatsCount = bare.filter { $0.dropFirst().first == "b" }.count
+        let sharpsCount = bare.filter { $0.dropFirst().first == "#" }.count
+        let flats: Bool? = flatsCount == sharpsCount ? nil : flatsCount > sharpsCount
+        return zip(staves, columns).map { staff, strip in
+            guard let strip else { return [] }
+            let top = (staff.band.minY * CGFloat(image.height)).rounded(.down)
+            return ChordReader.read(strip, key: key, flats: flats).map { item in
+                Found(original: item.text,
+                      box: CGRect(x: item.box.minX / CGFloat(image.width),
+                                  y: (top + item.box.minY) / CGFloat(image.height),
+                                  width: item.box.width / CGFloat(image.width),
+                                  height: item.box.height / CGFloat(image.height)),
+                      confidence: item.confidence)
+            }
+        }
+    }
+
     static func enlarged(_ image: CGImage, by factor: Int) -> CGImage? {
         let width = image.width * factor, height = image.height * factor
         guard let context = CGContext(

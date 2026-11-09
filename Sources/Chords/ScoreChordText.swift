@@ -43,7 +43,7 @@ enum ScoreChordText {
 
     /// Suffixes a chord symbol may carry. Longest first, so "maj7" is tried
     /// before "m" would ever match the "m" inside it.
-    private static let suffixes: [String] = [
+    static let suffixes: [String] = [
         "maj7#11", "maj7", "maj9", "maj13", "maj", "M7", "M9", "Maj7", "M",
         "m(maj7)", "mmaj7", "mM7", "m7(b5)", "m7b5", "m7", "m9", "m11", "m13", "m6/9", "m6", "min", "m",
         "sus2", "sus4", "sus",

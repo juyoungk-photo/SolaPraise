@@ -14,7 +14,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/chordglyphs \
-//          Sources/Chords/ScoreChordText.swift Sources/Chords/ScoreRecognition.swift \
+//          Sources/Chords/ScoreChordText.swift Sources/Chords/ScoreRecognition.swift Sources/Chords/ChordReader.swift \
 //          Sources/Chords/ChordGlyphs.swift Tools/check-chord-glyphs.swift
 //      /tmp/chordglyphs
 //

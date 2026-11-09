@@ -12,7 +12,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/recordingform \
-//          Sources/Chords/ScoreChordText.swift Sources/Chords/ScoreRecognition.swift Sources/Chords/ChordGlyphs.swift \
+//          Sources/Chords/ScoreChordText.swift Sources/Chords/ScoreRecognition.swift Sources/Chords/ChordReader.swift Sources/Chords/ChordGlyphs.swift \
 //          Sources/Chords/ScoreChart.swift Sources/Chords/LyricSpacing.swift Sources/Chords/ChordProSheet.swift \
 //          Sources/Chords/ChordModels.swift Sources/Team/SongForm.swift Sources/Chords/BeatChords.swift \
 //          Sources/Chords/FormSuggestion.swift Sources/Chords/RecordingForm.swift \
