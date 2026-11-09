@@ -24,8 +24,9 @@ enum ScoreRecognition {
     /// glued to its letter, 「B♭」 read as 「B」, is read as a flat.
     /// 12: a bold 「b」-shaped ♭ is a flat, not a ♯; a bass alone, 「/C」,
     /// is read; 「C/B♭」 keeps its flat. 13: the strip above each staff read
-    /// by a learned model (ChordReader), not by shape rules.
-    static let version = 13
+    /// by a learned model (ChordReader), not by shape rules. 14: a wide-set
+    /// 「B ♭ /D」 stays one chord, not 「B♭」 and a lone 「/D」.
+    static let version = 14
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {

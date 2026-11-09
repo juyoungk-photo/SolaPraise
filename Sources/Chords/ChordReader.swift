@@ -314,6 +314,12 @@ enum ChordReader {
                 }
                 for k in candidates {
                     let c = alphabet[k - 1]
+                    // A lone bass 「/D」 is a chord of its own beat, printed
+                    // clear of the one before. Where the model's best path
+                    // saw no space, one is not split off: a ♭ standing wide
+                    // of 「B」 and 「/D」 left a gap whose columns each held a
+                    // little space, and summed, split 「B♭/D」 in two.
+                    if c == "/", h.text.last == " " { continue }
                     var text = h.text
                     text.append(c)
                     guard ChordGrammar.allows(text) else { continue }
