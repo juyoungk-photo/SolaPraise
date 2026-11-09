@@ -120,7 +120,7 @@ struct ReorderPlanSheet: View {
                         Label("헌신 찬양", systemImage: "hands.and.sparkles")
                     }
                 } footer: {
-                    Text("헌금 찬양·헌신 찬양: 최근 곡을 고르면 영상과 키가 함께 들어갑니다.")
+                    Text("순서 추가에서 지난 예배 찬양을 골라 이어 부를 수 있습니다. 헌금 찬양·헌신 찬양은 최근 곡을 고르면 영상과 키가 함께 들어갑니다.")
                 }
 
                 Section {

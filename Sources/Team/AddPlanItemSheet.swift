@@ -21,6 +21,10 @@
 //  by themselves: a song with no chart this week shows the one it was last
 //  played from.
 //
+//  A song or two often runs on from the week before: 순서 추가 lists the
+//  last service's songs to tick, as many as are wanted, each added with
+//  its video and key, in the order they were sung.
+//
 //  Not every week is the template. A 특별순서, a baptism, a longer 광고 —
 //  the screen's answer to all of them used to be "add it on the sheet's Plan
 //  tab", which is true, and useless on a phone in a sanctuary ten minutes
@@ -45,6 +49,8 @@ struct AddPlanItemSheet: View {
     @State private var failure: String?
     /// The earlier song picked: its video and key come with it.
     @State private var picked: PlanItem?
+    /// Songs of the last service ticked to carry on, in its order.
+    @State private var carried: [PlanItem] = []
 
     private let kinds: [PlanItem.Kind] = [
         .other, .song, .prayer, .reading, .sermon, .announcement, .offering, .transition
@@ -56,7 +62,9 @@ struct AddPlanItemSheet: View {
         NavigationStack {
             Form {
                 switch mode {
-                case .plain: plainSection
+                case .plain:
+                    lastServiceSection
+                    plainSection
                 case .offering: songSections(recent: team.recentOfferingSongs(before: service.date), heading: "최근 헌금 찬양")
                 case .dedication: songSections(recent: team.recentDedicationSongs(before: service.date), heading: "최근 헌신 찬양")
                 }
@@ -82,7 +90,7 @@ struct AddPlanItemSheet: View {
                         ProgressView().controlSize(.small)
                     } else {
                         Button("추가") { Task { await save() } }
-                            .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                            .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty && carried.isEmpty)
                     }
                 }
             }
@@ -132,6 +140,55 @@ struct AddPlanItemSheet: View {
         }
     }
 
+    /// 지난 예배 찬양: tick the ones that carry on. One already in this
+    /// service shows as such and cannot be ticked twice.
+    @ViewBuilder
+    private var lastServiceSection: some View {
+        if let last = team.lastServiceSongs(before: service) {
+            let here = team.plan(for: service).filter { $0.kind == .song }
+            Section {
+                ForEach(last.songs) { song in
+                    let already = here.contains {
+                        (song.videoId != nil && $0.videoId == song.videoId) || PlanSongTitle.sameSong($0.title, song.title)
+                    }
+                    let ticked = carried.contains { $0.id == song.id }
+                    Button {
+                        if ticked {
+                            carried.removeAll { $0.id == song.id }
+                        } else {
+                            carried = last.songs.filter { item in item.id == song.id || carried.contains { $0.id == item.id } }
+                        }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(PlanSongTitle.split(song.title).title)
+                                    .foregroundStyle(already ? Color.secondary : Color.primary)
+                                if let key = song.key, !key.isEmpty {
+                                    Text(ChordDisplay.signed(key)).font(.caption).foregroundStyle(Color.secondary)
+                                }
+                            }
+                            Spacer()
+                            if already {
+                                Text("이미 있음").font(.caption).foregroundStyle(Color.secondary)
+                            } else {
+                                Image(systemName: ticked ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(ticked ? Color.accentColor : Color.secondary)
+                                    .font(.title3)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(already)
+                }
+            } header: {
+                Text("지난 예배 찬양 · " + last.date.formatted(.dateTime.month(.defaultDigits).day())).textCase(nil)
+            } footer: {
+                Text("이어서 부를 곡을 고르세요. 영상·키와 함께 맨 뒤에, 지난 예배 순서대로 들어갑니다.")
+            }
+        }
+    }
+
     private var plainSection: some View {
                 Section {
                     TextField("순서 이름", text: $title)
@@ -168,6 +225,14 @@ struct AddPlanItemSheet: View {
         defer { isSaving = false }
         let name = title.trimmingCharacters(in: .whitespaces)
         failure = nil
+        // The songs carried on from the last service, first, one by one —
+        // each taken off the list once it is in, so a failure part-way
+        // leaves only the rest to try again.
+        while let song = carried.first {
+            guard await carry(song, sheetId: sheetId) else { return }
+            carried.removeFirst()
+        }
+        if name.isEmpty { dismiss(); return }
         // No Plan tab: the 순서 is the Songs tab's 찬양, and a song goes there.
         if (isSong || kind == .song), !team.hasPlanTab {
             let result = await team.appendSong(
@@ -194,5 +259,22 @@ struct AddPlanItemSheet: View {
                 sheetId: sheetId
             )
         if ok { dismiss() }
+    }
+
+    /// One song of the last service into this one, with its video and key —
+    /// not its notes: last week's 헌금찬양 mark is last week's.
+    private func carry(_ song: PlanItem, sheetId: String) async -> Bool {
+        if !team.hasPlanTab {
+            switch await team.appendSong(
+                title: song.title, videoId: song.videoId, key: song.key, channel: nil,
+                notes: nil, to: service, sheetId: sheetId) {
+            case .added, .alreadyThere: return true
+            case .misplaced: failure = "시트의 다른 칸에 들어갔습니다 — 예배 준비에서 확인하세요."; return false
+            case .failed(let message): failure = message; return false
+            }
+        }
+        return await team.appendPlanItem(
+            title: song.title, kind: .song, minutes: song.minutes,
+            key: song.key, url: song.url, to: service, sheetId: sheetId)
     }
 }

@@ -3185,6 +3185,20 @@ final class TeamStore: ObservableObject {
         }
     }
 
+    /// The songs of the last service before this one — practices left out,
+    /// a service with no songs passed over — to carry on: a song or two
+    /// often runs on from one week to the next (user, 2026-11-08).
+    func lastServiceSongs(before service: TeamService) -> (date: Date, songs: [PlanItem])? {
+        let start = Calendar.current.startOfDay(for: service.date)
+        for earlier in services.filter({ !$0.isRehearsal && $0.date < start }).sorted(by: { $0.date > $1.date }) {
+            let songs = plan(for: earlier).filter {
+                $0.kind == .song && !$0.title.trimmingCharacters(in: .whitespaces).isEmpty
+            }
+            if !songs.isEmpty { return (earlier.date, songs) }
+        }
+        return nil
+    }
+
     /// The offering songs (헌금송·헌금찬양) sung before `day`, newest first,
     /// one per song — to bring back as this week's, with its video and key.
     /// A church that sings the same one for months finds it at the top.

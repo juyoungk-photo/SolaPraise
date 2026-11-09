@@ -161,8 +161,13 @@ enum TeamSampleData {
         }
 
         var plans: [Date: [PlanItem]] = [:]
+        // Services already past sang one more song than those to come: a
+        // song to carry on, for 순서 추가's 지난 예배 찬양.
+        let carried = PlanItem(order: plan.count + 1, kind: .song, title: "내게 있는 모든 것을",
+                               minutes: 4, person: "주영", key: "E", url: nil, notes: nil, row: plan.count + 2)
         for service in services where !service.isRehearsal {
-            plans[calendar.startOfDay(for: service.date)] = plan
+            let past = service.date < calendar.startOfDay(for: Date())
+            plans[calendar.startOfDay(for: service.date)] = past ? plan + [carried] : plan
         }
 
         // What the church office has filled in so far. Deliberately partial:
