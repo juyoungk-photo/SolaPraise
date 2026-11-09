@@ -1261,8 +1261,11 @@ struct WatchScreen: View {
     /// something that fires automatically on every blocked video.
     private func findPlayableAlternate() async {
         guard let current else { return }
+        // Search runs on the app's API key, signed in or not; only a build
+        // without one needs the sign-in, and says so — not as if playing
+        // or searching always asked for an account.
         guard auth.canReadYouTube else {
-            host.alternateError = "다른 영상을 찾으려면 Google 로그인이 필요합니다."
+            host.alternateError = "이 빌드에는 YouTube 검색 키가 없어, 다른 영상을 찾으려면 YouTube 로그인이 필요합니다."
             return
         }
         host.isFindingAlternate = true
