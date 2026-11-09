@@ -233,7 +233,7 @@ def sample_row(n):
     if r < 0.04 and chords:
         i = random.randrange(len(chords))
         chords[i] = "(" + chords[i] + ")"
-    elif r < 0.06 and len(chords) >= 3:
+    elif r < 0.08 and len(chords) >= 2:
         i = random.randrange(len(chords) - 1)
         j = random.randrange(i + 1, len(chords))
         chords[i] = "(" + chords[i]
@@ -268,6 +268,9 @@ class Style:
         self.small_bass = random.random() < 0.15         # 「D/G」 with the bass small, low
         self.spaced = random.random() < 0.08             # 「A m7」
         self.tracking = random.uniform(-0.04, 0.08)
+        # A music font's ♭ set with room either side, 「B ♭ /C」: one chord,
+        # read as 「B♭」 and 「/C」 until the model had seen it (2026-11-09).
+        self.accidental_pad = random.uniform(0.08, 0.35) if random.random() < 0.15 else 0.0
         self.degree_glyph = random.random() < 0.6
 
 
@@ -330,8 +333,10 @@ def draw_chord(img, draw, fonts, style, chord, x, baseline, ink):
         elif style.accidental_face is None:
             text(a, style.size * size_scale * random.uniform(0.85, 1.0), rise)
         else:
+            x += style.accidental_pad * style.size * size_scale
             text(glyph, style.size * style.accidental_scale * size_scale, rise + style.accidental_rise,
                  style.accidental_face)
+            x += style.accidental_pad * style.size * size_scale
 
     text(pre, style.size)
     text(letter, style.size)
@@ -450,6 +455,51 @@ def draw_notes(draw, w, staff_top, sp, ink, ceiling):
                      fill=ink, width=max(1, int(sp * 0.12)))
 
 
+def draw_staff_above(draw, w, floor, sp, ink):
+    """The lower staff of a piano score's system above: its bottom lines at
+    the top of the strip, with notes and ledger lines hanging under it,
+    kept above the chords' line (floor)."""
+    bottom = floor - sp * random.uniform(1.0, 4.0)
+    if bottom < -sp * 2:
+        return
+    thick = max(1, int(sp * random.uniform(0.07, 0.13)))
+    for k in range(3):
+        y = bottom - k * sp
+        if y > 0:
+            draw.line([(0, y), (w, y)], fill=ink, width=thick)
+    x = random.uniform(sp * 2, sp * 6)
+    while x < w - sp:
+        x += random.uniform(sp * 1.5, sp * 5)
+        if random.random() < 0.5:
+            continue
+        head = bottom + sp * random.choice([0.5, 1, 1.5, 2]) * random.choice([1, 1, 0.5])
+        if head > floor - sp * 0.3 or head < sp * 0.3:
+            continue
+        rx, ry = sp * 0.65, sp * 0.45
+        for ly in range(1, int((head - bottom) / sp) + 1):
+            draw.line([(x - sp, bottom + ly * sp), (x + sp, bottom + ly * sp)], fill=ink, width=thick)
+        draw.ellipse([x - rx, head - ry, x + rx, head + ry], fill=ink)
+        draw.line([(x - rx * 0.9, head), (x - rx * 0.9, max(0, head - sp * 3))], fill=ink, width=thick)
+
+
+HYMN_TEMPI = ["보통으로", "조금 빠르게", "힘차게", "느리게", "조용히", "기쁘게"]
+HYMN_CREDITS = ["P. Kyle, 1991", "L. N. Morris(1862-1929)", "W. Gladden, 1879", "IRREG.", "10.10.10.9.REF.",
+                "MARYTON: 8.8.8.8.", "H. P. Smith, 1874", "(시 56:3)", "(계 17:14)", "8.7.8.7.D."]
+
+
+def draw_hymn_head(draw, fonts, w, floor, sp, ink):
+    """Above a hymnal's first system: how to sing it, at the left, and who
+    wrote it or its metre, at the right — above the chords' line."""
+    y = floor - sp * random.uniform(0.0, 0.8)
+    if y < sp:
+        return
+    f = fonts.font(fonts.pick(fonts.hangul), sp * random.uniform(1.0, 1.4))
+    draw.text((sp * random.uniform(1, 6), y), random.choice(HYMN_TEMPI), font=f, fill=ink, anchor="ls")
+    credit = random.choice(HYMN_CREDITS)
+    f = fonts.font(fonts.pick(fonts.letters), sp * random.uniform(0.9, 1.3))
+    draw.text((w - f.getlength(credit) - sp * random.uniform(0.5, 3), y), credit, font=f, fill=ink, anchor="ls")
+
+
 def draw_boxed(draw, fonts, x, y, sp, ink):
     face = fonts.pick(fonts.letters)
     f = fonts.font(face, sp * random.uniform(1.2, 1.8))
@@ -501,6 +551,9 @@ def strip(fonts):
         draw.text((random.uniform(0, w * 0.7), h * random.uniform(0.6, 1.3)),
                   random.choice(["SAMPLE", "COPY", "PREVIEW", "SCORE", "Worship", "©"]),
                   font=f, fill=random.randint(170, 225), anchor="ls")
+    # Chords printed in colour over a black score — a hymnal's blue — come
+    # out grey, lighter than the notes.
+    chord_ink = ink if random.random() < 0.75 else random.randint(70, 150)
     # The chords: how big, and how high above the staff.
     cap = sp * random.uniform(1.0, 2.0)
     style = Style(fonts, cap)
@@ -517,13 +570,25 @@ def strip(fonts):
                 word = hangul_words(1) if random.random() < 0.85 else latin_words(1)
                 draw.text((x, y), word, font=f, fill=ink, anchor="ls")
                 x += f.getlength(word) + sp * random.uniform(0.5, 3)
+    if random.random() < 0.2:   # a piano score: the staff above hangs its lowest notes into the strip
+        draw_staff_above(draw, w, baseline - cap * 1.3, sp, ink)
+    if random.random() < 0.07 and row_start:   # a hymnal's head: 「보통으로」, 「P. Kyle, 1991」
+        draw_hymn_head(draw, fonts, w, baseline - cap * 1.25, sp, ink)
     if random.random() < 0.92:
         draw_staff(draw, fonts, w, staff_top, sp, ink, row_start)
     if random.random() < 0.6:
         draw_notes(draw, w, staff_top, sp, ink, baseline)
 
-    n = random.choices([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12], weights=[2, 3, 5, 8, 12, 12, 12, 10, 9, 6, 5, 3])[0]
+    n = random.choices([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12], weights=[5, 3, 5, 8, 12, 12, 12, 10, 9, 6, 5, 3])[0]
     chords = sample_row(n) if n else []
+    if not n and random.random() < 0.6:
+        # Over a piano score's lower staff: the verses' lyrics, no chords.
+        f = fonts.font(fonts.pick(fonts.hangul), sp * random.uniform(1.0, 1.6))
+        y, lx = max(f.size * 0.9, baseline - cap * random.uniform(0, 1.2)), sp * random.uniform(2, 10)
+        while lx < w - sp * 4:
+            word = hangul_words(1)
+            draw.text((lx, y), word, font=f, fill=ink, anchor="ls")
+            lx += f.getlength(word) + sp * random.uniform(0.3, 3)
     x = sp * (random.uniform(6, 12) if row_start else random.uniform(0.3, 4))
     if random.random() < 0.3:    # a boxed section label at the start
         x = max(x, draw_boxed(draw, fonts, sp * random.uniform(1, 4), baseline - cap * random.uniform(-0.3, 0.8),
@@ -551,6 +616,7 @@ def strip(fonts):
             if inline:
                 x = max(x, tx + sp * 1.4 + f.getlength(text) + sp * random.uniform(1, 4))
     shown = []
+    in_run = False
     total = len(chords)
     span = w - x - sp * 3
     for i, chord in enumerate(chords):
@@ -564,8 +630,23 @@ def strip(fonts):
         random.setstate(state)
         if right > w - sp * 0.3:
             break
-        draw_chord(img, draw, fonts, style, chord, x, baseline + jitter * 0.1, ink)
+        draw_chord(img, draw, fonts, style, chord, x, baseline + jitter * 0.1, chord_ink)
         shown.append(chord)
+        if chord.startswith("(") and not chord.endswith(")"):
+            in_run = True
+        if in_run and not chord.endswith(")") and random.random() < 0.5:
+            # 「(A♭, E♭)」: a comma between choices — no chord.
+            f = fonts.font(style.face, style.size)
+            draw.text((right + cap * 0.02, baseline), ",", font=f, fill=chord_ink, anchor="ls")
+            right += f.getlength(",")
+        if chord.endswith(")"):
+            in_run = False
+        if random.random() < 0.03 and fonts.music() is not None:
+            # A fermata over the bar, under the chord or over it — clear of
+            # it: at this size the glyph stands 1.7 spacings tall.
+            fy = baseline + sp * 2.0 if staff_top - baseline > sp * 2.4 and random.random() < 0.5 \
+                else baseline - cap * 1.1
+            draw.text((x + cap * 0.1, fy), "\ue4c0", font=fonts.font(fonts.music(), sp * 2.5), fill=ink, anchor="ls")
         if random.random() < 0.04:
             # An ending's bracket begins at this chord: its 「2.」 at the
             # chord's own height, just before or after it — read as 「C2」
@@ -598,20 +679,21 @@ def strip(fonts):
         cx, cy = random.uniform(0, w), random.uniform(0, full)
         draw.arc([cx, cy - sp * 2, cx + sp * 2, cy + sp * 3], random.randint(0, 180), 360, fill=pen,
                  width=max(2, int(sp * 0.25)))
-    return degrade(img, sp), " ".join(shown)
+    return degrade(img, sp, max(ink, chord_ink)), " ".join(shown)
 
 
-def degrade(img, sp):
-    """A printing, a scan, a phone photo, a JPEG."""
-    if random.random() < 0.5:
-        img = img.filter(ImageFilter.GaussianBlur(random.uniform(0.2, 1.2) * sp / 15))
+def degrade(img, sp, lightest=70):
+    """A printing, a scan, a phone photo, a JPEG. lightest: the palest ink
+    that carries a chord, which a black-and-white printing must keep."""
+    if random.random() < 0.5:   # pale ink blurs away sooner: less of it
+        img = img.filter(ImageFilter.GaussianBlur(random.uniform(0.2, 1.2 if lightest <= 100 else 0.6) * sp / 15))
     if random.random() < 0.2:
         noise = Image.effect_noise(img.size, random.uniform(5, 25))
         img = Image.blend(img, noise.convert("L"), random.uniform(0.05, 0.2))
     if random.random() < 0.15:
         img = img.rotate(random.uniform(-0.6, 0.6), resample=Image.BILINEAR, fillcolor=img.getpixel((0, 0)))
-    if random.random() < 0.06:   # a fax-like black-and-white printing
-        t = random.randint(110, 190)
+    if random.random() < 0.06 and lightest + 25 <= 190:   # a fax-like black-and-white printing
+        t = random.randint(max(110, lightest + 25), 190)
         img = img.point(lambda p: 0 if p < t else 255)
     # Down to what the chart was uploaded at — sometimes very small — then
     # to the model's height, as the app does.
