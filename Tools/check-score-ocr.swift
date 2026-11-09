@@ -311,6 +311,59 @@ struct CheckScoreOCR {
         check("mark page: a lyric that begins Bride is no mark, nor anything else", marks.count == 3, "\(read)")
     }
 
+    /// NOTES LEFT OF THE STAVES, as a team writes its order of parts beside
+    /// a chart — 「V (도돌이)」, 「8 마디 (key 그대로)」 — at the height of
+    /// the staff, clear of where it starts; one staff over a grey patch, as
+    /// under a watermark. Each staff begins where its lines do, not at the
+    /// notes: the strip left of that is no chord's (a team's chart, 2026-11-09).
+    /// At the page's size and at half of it, where the lines come out faint.
+    static func marginPage() {
+        let width = 1200, height = 700
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        context.setFillColor(CGColor(gray: 0.92, alpha: 1))
+        context.fill(CGRect(x: 180, y: 400, width: 500, height: 130))
+        let note: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 22), .foregroundColor: NSColor.black]
+        for (top, text) in [(CGFloat(200), "V (도돌이)"), (450, "8 마디 (key 그대로)")] {
+            context.setStrokeColor(CGColor(gray: 0.45, alpha: 1))
+            context.setLineWidth(1.2)
+            for line in 0..<5 {
+                let y = top + CGFloat(line) * 14
+                context.move(to: CGPoint(x: 320, y: y)); context.addLine(to: CGPoint(x: 1150, y: y))
+            }
+            for x in [CGFloat(320), 1150] {
+                context.move(to: CGPoint(x: x, y: top)); context.addLine(to: CGPoint(x: x, y: top + 56))
+            }
+            context.strokePath()
+            (text as NSString).draw(at: CGPoint(x: 40, y: top - 8), withAttributes: note)
+        }
+        guard let image = context.makeImage() else { check("margin page renders", false); return }
+        func half(_ image: CGImage) -> CGImage? {
+            guard let small = CGContext(data: nil, width: image.width / 2, height: image.height / 2,
+                                        bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            small.interpolationQuality = .high
+            small.draw(image, in: CGRect(x: 0, y: 0, width: image.width / 2, height: image.height / 2))
+            return small.makeImage()
+        }
+        for (label, page) in [("full size", image), ("half size", half(image))] {
+            guard let page, let gray = ScoreRecognition.grayscale(page) else { check("margin page \(label)", false); continue }
+            let staves = ScoreRecognition.staves(in: page)
+            let starts = staves.map { ScoreRecognition.staffStart($0.staff, gray: gray, width: page.width, height: page.height) }
+            let want = 320 * page.width / width
+            check("margin page (\(label)): each staff begins where its lines do, not at the notes left of it",
+                  staves.count == 2 && starts.allSatisfy { $0.map { abs($0 - want) <= 3 } ?? false },
+                  "\(staves.count) staves, starts \(starts), want \(want)")
+        }
+    }
+
     /// A HYMNAL PAGE: sans-serif chords crowded down onto the staff, four
     /// sharps, a 6/8 time signature, measure numbers, verse lines, and
     /// chords written with a real ♯ — 「G♯」 「C♯m」 「F♯」. Note stems rise
@@ -490,6 +543,7 @@ struct CheckScoreOCR {
         staffPage()
         hymnPage()
         markPage()
+        marginPage()
 
         check("a ♯ read as t, ‡ or ＃ is a sharp",
               ScoreRecognition.repairedChordWord("Gt") == "G#" && ScoreRecognition.repairedChordWord("C‡m") == "C#m"

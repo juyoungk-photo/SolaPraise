@@ -25,8 +25,9 @@ enum ScoreRecognition {
     /// 12: a bold 「b」-shaped ♭ is a flat, not a ♯; a bass alone, 「/C」,
     /// is read; 「C/B♭」 keeps its flat. 13: the strip above each staff read
     /// by a learned model (ChordReader), not by shape rules. 14: a wide-set
-    /// 「B ♭ /D」 stays one chord, not 「B♭」 and a lone 「/D」.
-    static let version = 14
+    /// 「B ♭ /D」 stays one chord, not 「B♭」 and a lone 「/D」. 15: notes
+    /// written left of a staff are not read with its chords.
+    static let version = 15
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {
@@ -393,12 +394,20 @@ enum ScoreRecognition {
         // found a space too high — a beam under the chords taken for its top
         // line — cut a row of chords in half on a team's chart (2026-11-09).
         // The model was trained on strips that end there.
+        // Nothing left of where the staff's lines begin, less a spacing:
+        // the notes a team writes left of its staves — 「8 마디 (key
+        // 그대로)」 — were read with the row's chords and cost it two
+        // (2026-11-09). The right is left alone: a chord over a line's
+        // last beat runs past its last barline — 「B♭/D」 lost its 「/D」.
+        let gray = grayscale(image)
         let columns: [ChordReader.Columns?] = staves.map { band, staff in
             let bottom = staff.minY + staff.height / 4
             let pixels = CGRect(x: 0, y: band.minY * CGFloat(image.height), width: CGFloat(image.width),
                                 height: (bottom - band.minY) * CGFloat(image.height)).integral
             guard pixels.height >= 4, let strip = image.cropping(to: pixels) else { return nil }
-            return ChordReader.columns(strip: strip)
+            let spacing = Int((staff.height * CGFloat(image.height) / 4).rounded(.up))
+            let start = gray.flatMap { staffStart(staff, gray: $0, width: image.width, height: image.height) }
+            return ChordReader.columns(strip: strip, blank: start.map { $0 - spacing } ?? 0)
         }
         guard columns.contains(where: { $0 != nil }) else { return nil }
         let first = columns.flatMap { $0.map { ChordReader.read($0) } ?? [] }.map(\.text)
@@ -575,6 +584,54 @@ enum ScoreRecognition {
             previousBottom = staff.bottom
         }
         return bands
+    }
+
+    /// Where a staff's lines begin, in pixels across: the first place,
+    /// from the left, where eight spacings running show three of its five
+    /// lines — the brace, the clef, the system's barline. Eight, because a
+    /// Korean word beside the staff shows three for a spacing or two: its
+    /// strokes stand at three heights. Each column is
+    /// judged on its own, its lines anywhere within a spacing of where
+    /// the staff was found (it was once found two thirds of a spacing
+    /// off), and a line is a pixel well darker than the column's paper —
+    /// its lightest pixel, which on a textured page or under a watermark
+    /// is not white, and against which a scaled-down line is faint.
+    /// Nil when nowhere does.
+    static func staffStart(_ staff: CGRect, gray: [UInt8], width: Int, height: Int) -> Int? {
+        let spacing = staff.height * CGFloat(height) / 4
+        guard spacing >= 2 else { return nil }
+        let top = staff.minY * CGFloat(height)
+        let reach = Int(spacing.rounded(.up))
+        let lines = (0..<5).map { Int((top + CGFloat($0) * spacing).rounded()) }
+        let y0 = max(0, lines[0] - reach), y1 = min(height - 1, lines[4] + reach)
+        func showsLines(_ x: Int) -> Bool {
+            var paper: UInt8 = 0
+            for y in y0...y1 { paper = max(paper, gray[y * width + x]) }
+            let ink = Int(paper) - 25
+            for shift in -reach...reach {
+                var n = 0
+                for line in lines {
+                    let y = line + shift
+                    if y >= 0, y < height, Int(gray[y * width + x]) < ink { n += 1 }
+                }
+                if n >= 3 { return true }
+            }
+            return false
+        }
+        let run = max(8, Int(spacing * 8))
+        var shown = [Bool]()
+        shown.reserveCapacity(width)
+        var inRun = 0
+        for x in 0..<width {
+            shown.append(showsLines(x))
+            if shown[x] { inRun += 1 }
+            if x >= run, shown[x - run] { inRun -= 1 }
+            if x >= run - 1, inRun * 5 >= run * 4 {
+                // The run's first column that shows them.
+                return (x - run + 1...x).first { shown[$0] }
+            }
+        }
+        return nil
     }
 
     /// Every separate word of ink in a strip, read on its own.

@@ -97,9 +97,17 @@ enum ChordReader {
 
     // MARK: - Running the model
 
-    static func columns(strip: CGImage) -> Columns? {
+    /// blank: how many of the strip's columns, from the left, to paint out
+    /// first — what stands left of its staff, which is no chord. Painted,
+    /// not cropped: the model reads a strip moved by a pixel a little
+    /// differently, and a crop moved 「E♭/B♭」 into 「E♭」 「/B♭」.
+    static func columns(strip: CGImage, blank: Int = 0) -> Columns? {
         guard let model, strip.width >= 8, strip.height >= 4,
-              let gray = grayscale(strip) else { return nil }
+              var gray = grayscale(strip) else { return nil }
+        let blank = min(max(0, blank), strip.width)
+        for y in 0..<strip.height {
+            for x in 0..<blank { gray[y * strip.width + x] = 255 }
+        }
         var w = max(32, Int((CGFloat(strip.width) * CGFloat(height) / CGFloat(strip.height)).rounded()))
         w = min(w + w % 2, 4096)
         var pixels = [UInt8](repeating: 255, count: w * height)
@@ -108,6 +116,11 @@ enum ChordReader {
         else { return nil }
         context.interpolationQuality = .high
         context.draw(strip, in: CGRect(x: 0, y: 0, width: w, height: height))
+        if blank > 0 {
+            context.setFillColor(gray: 1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: CGFloat(blank) * CGFloat(w) / CGFloat(strip.width),
+                                height: CGFloat(height)))
+        }
         // CHORDREADER_DUMP=<dir>: each strip as the model sees it, to look at.
         if let dir = ProcessInfo.processInfo.environment["CHORDREADER_DUMP"], let seen = context.makeImage() {
             dumped += 1
