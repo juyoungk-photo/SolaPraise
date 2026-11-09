@@ -21,3 +21,6 @@ client_secret*.json
 .build/
 .swiftpm/
 Package.resolved
+
+# Python bytecode from Tools/ml
+__pycache__/

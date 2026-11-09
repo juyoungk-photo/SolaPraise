@@ -59,8 +59,20 @@ HANGUL_FACES = ["Apple SD Gothic Neo", "AppleGothic", "AppleMyungjo", "Arial Uni
 
 def inventory(extra_dir, cache):
     """Every face on the Mac (and in extra_dir) by what it can draw."""
+    extra_dir = os.path.abspath(extra_dir)
     if os.path.exists(cache):
-        return json.load(open(cache))
+        faces = json.load(open(cache))
+        # A face that cannot be opened fails each strip it is picked for,
+        # and a strip that fails is drawn again: a missing face would
+        # quietly take every clef, key signature and music-font chord out
+        # of training, as a relative path once did run from another folder.
+        for f in faces:
+            if not os.path.isabs(f["path"]):
+                f["path"] = os.path.join(extra_dir, os.path.basename(f["path"]))
+        missing = sorted({f["path"] for f in faces if not os.path.exists(f["path"])})
+        if missing:
+            sys.exit("fonts missing (rebuild %s?): %s" % (cache, ", ".join(missing)))
+        return faces
     from fontTools.ttLib import TTCollection, TTFont
     paths = (glob.glob("/System/Library/Fonts/*.tt?") + glob.glob("/System/Library/Fonts/Supplemental/*.tt?")
              + glob.glob("/Library/Fonts/*.[ot]t?") + glob.glob(os.path.join(extra_dir, "*.[ot]t?")))
@@ -111,11 +123,14 @@ class Fonts:
         """A SMuFL face, for clefs and the key signature."""
         return random.choice(self.smufl) if self.smufl else None
 
-    def pick(self, groups):
+    def pick(self, groups, italic=False):
         family = random.choice(list(groups))
         faces = groups[family]
+        slanted = [f for f in faces if any(w in f["name"] for w in ("Italic", "Oblique"))]
+        if italic and slanted:   # bar numbers: italic more often than not
+            return random.choice(slanted)
         # Italic chords exist (MuseJazz, a Finale default) but are rare.
-        upright = [f for f in faces if not any(w in f["name"] for w in ("Italic", "Oblique"))]
+        upright = [f for f in faces if f not in slanted]
         if upright and random.random() < 0.9:
             faces = upright
         return random.choice(faces)
@@ -514,17 +529,27 @@ def strip(fonts):
         x = max(x, draw_boxed(draw, fonts, sp * random.uniform(1, 4), baseline - cap * random.uniform(-0.3, 0.8),
                               sp, ink) + sp)
     if random.random() < 0.3:    # a bar number over the clef
-        f = fonts.font(fonts.pick(fonts.letters), sp * random.uniform(0.9, 1.3))
-        draw.text((sp * random.uniform(0.0, 2), h - sp * random.uniform(0.2, 1.0)), str(random.randint(2, 60)),
-                  font=f, fill=ink, anchor="ls")
-    if random.random() < 0.12 and fonts.music() is not None:   # a tempo: 「♩= 65」
+        f = fonts.font(fonts.pick(fonts.letters, italic=random.random() < 0.5), sp * random.uniform(0.9, 1.4))
+        number = str(random.randint(2, 99))
+        bx = sp * random.uniform(0.0, 2)
+        # Often just under the chords' line, and sometimes on it: an italic
+        # 「17」 there was read as 「C7」 (2026-11-09).
+        by = h - sp * random.uniform(0.2, 1.0) if random.random() < 0.5 else baseline - cap * random.uniform(-0.4, 0.2)
+        draw.text((bx, by), number, font=f, fill=ink, anchor="ls")
+        x = max(x, bx + f.getlength(number) + sp * random.uniform(0.8, 2))
+    if random.random() < 0.15 and fonts.music() is not None:   # a tempo: 「♩= 65」
         f = fonts.font(fonts.pick(fonts.letters), sp * random.uniform(1.0, 1.5))
-        y = baseline - cap * random.uniform(1.4, 2.2)
+        # Above the chords, or on their line before the first: 「♩= 65」
+        # there was read as 「G E」 (2026-11-09).
+        inline = random.random() < 0.5
+        y = baseline - cap * (random.uniform(-0.1, 0.2) if inline else random.uniform(1.4, 2.2))
         tx = sp * random.uniform(1, 8)
+        text = random.choice(["= %d", "=%d", " = %d"]) % random.randint(60, 140)
         if y > sp:
             draw.text((tx, y), "\ueca5", font=fonts.font(fonts.music(), sp * 4), fill=ink, anchor="ls")
-            draw.text((tx + sp * 1.4, y), random.choice(["= %d", "=%d", " = %d"]) % random.randint(60, 140),
-                      font=f, fill=ink, anchor="ls")
+            draw.text((tx + sp * 1.4, y), text, font=f, fill=ink, anchor="ls")
+            if inline:
+                x = max(x, tx + sp * 1.4 + f.getlength(text) + sp * random.uniform(1, 4))
     shown = []
     total = len(chords)
     span = w - x - sp * 3

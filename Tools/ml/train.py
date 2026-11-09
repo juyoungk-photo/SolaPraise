@@ -42,7 +42,9 @@ def sample(fonts):
     while True:
         try:
             img, label = chordgen.strip(fonts)
-        except OSError:
+        except OSError as e:
+            if "cannot open resource" in str(e):   # a face that is not there: never retried
+                raise
             continue
         a = np.asarray(img, dtype=np.float32)
         if a.shape[1] <= MAX_WIDTH:
