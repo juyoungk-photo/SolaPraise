@@ -13,17 +13,32 @@
 //  before and after, on every chart, not on the one it was written for.
 //
 //  Layout of the directory (nothing from it is ever committed):
-//      <dir>/<name>.jpg|png|pdf        the chart
-//      <dir>/gt/<name>.txt             one line per chord row:
-//                                      <y> <chord>@<x> <chord>@<x> …
-//                                      (normalised, origin top-left; a
-//                                      chord written 「?」 is not scored)
+//      <dir>/<name>.jpg|png|pdf        the chart (a PDF: its first page)
+//      <dir>/gt/<name>.txt             the chords as printed, one line per
+//                                      chord row, top to bottom, left to
+//                                      right: 「C G/B Am7 F」. 「?」 is a
+//                                      chord printed but unreadable — not
+//                                      scored. 「#」 starts a comment.
+//
+//  The truth is a sequence, not positions: it is quick to write and to
+//  check against the page, and what matters is the chords and their
+//  order. The page's reads, row by row, are aligned to it by edit
+//  distance — a substitution is a chord read wrong, a deletion one
+//  missed, an insertion one read where nothing is printed.
+//
+//  Chords are compared by meaning where the spelling is a matter of
+//  house style: 「Cmaj7」 = 「CM7」, 「C°」 = 「Cdim」, 「G(add9)」 = 「Gadd9」.
+//  ♯ and ♭ are not: 「A#」 for a printed 「Bb」 is wrong.
 //
 //  Run:
 //      swiftc -O -o /tmp/benchocr \
 //          Sources/Chords/ScoreChordText.swift Sources/Chords/ScoreRecognition.swift Sources/Chords/ChordGlyphs.swift \
 //          Tools/bench-score-ocr.swift
-//      /tmp/benchocr <dir> [name …]          (-v lists every miss)
+//      /tmp/benchocr <dir> [name …] [-v] [--sizes 1000,1500,2000]
+//
+//  -v lists every miss. --sizes reads each chart again scaled so its
+//  long side is each of those sizes: the app reads at a scale of its
+//  own, and misses have shown at some sizes and not others.
 //
 
 import Foundation
@@ -32,90 +47,162 @@ import PDFKit
 
 @main
 struct BenchScoreOCR {
-    struct Truth { let y: CGFloat; let x: CGFloat; let text: String }
+    struct Read { let text: String; let row: Int; let box: CGRect }
+    struct Tally { var printed = 0, right = 0, wrong = 0, missing = 0, extra = 0 }
 
     static func main() {
         var args = Array(CommandLine.arguments.dropFirst())
         let verbose = args.contains("-v")
         args.removeAll { $0 == "-v" }
-        guard let dir = args.first else { print("usage: benchocr <dir> [name …] [-v]"); exit(2) }
+        var sizes: [CGFloat?] = [nil]
+        if let i = args.firstIndex(of: "--sizes"), i + 1 < args.count {
+            sizes = args[i + 1].split(separator: ",").compactMap { Double($0).map { CGFloat($0) } }
+            args.removeSubrange(i...(i + 1))
+        }
+        guard let dir = args.first else { print("usage: benchocr <dir> [name …] [-v] [--sizes a,b,…]"); exit(2) }
         let only = Set(args.dropFirst())
-        let fm = FileManager.default
-        let names = ((try? fm.contentsOfDirectory(atPath: dir + "/gt")) ?? [])
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir + "/gt")) ?? [])
             .filter { $0.hasSuffix(".txt") }.map { String($0.dropLast(4)) }.sorted()
             .filter { only.isEmpty || only.contains($0) }
         guard !names.isEmpty else { print("no gt/*.txt in \(dir)"); exit(2) }
 
-        var totalTruth = 0, totalRight = 0, totalWrong = 0, totalExtra = 0
+        var total = Tally()
         let started = Date()
         for name in names {
             guard let truth = loadTruth("\(dir)/gt/\(name).txt"),
-                  let image = loadImage(dir, name) else { print("\(name): cannot load"); continue }
-            let t0 = Date()
-            let found = ScoreRecognition.chords(in: image)
-            let seconds = Date().timeIntervalSince(t0)
-
-            // Each truth takes the nearest found chord on its row; what is
-            // left over was read where nothing is printed.
-            var taken = Set<UUID>()
-            var right = 0, wrong = 0
-            var misses: [String] = []
-            for want in truth {
-                let candidates = found.filter { !taken.contains($0.id) && abs($0.box.midY - want.y) < 0.02
-                    && abs($0.box.minX - want.x) < 0.04 }
-                if let hit = candidates.min(by: { abs($0.box.minX - want.x) < abs($1.box.minX - want.x) }) {
-                    taken.insert(hit.id)
-                    if same(hit.original, want.text) { right += 1 }
-                    else { wrong += 1; misses.append("\(want.text)@\(fmt(want.x)),\(fmt(want.y)) read as \(hit.original)") }
-                } else if want.text != "?" {
-                    misses.append("\(want.text)@\(fmt(want.x)),\(fmt(want.y)) missing")
-                }
+                  let original = loadImage(dir, name) else { print("\(name): cannot load"); continue }
+            for size in sizes {
+                let image = size.flatMap { scaled(original, longSide: $0) } ?? original
+                let label = size.map { "\(name)@\(Int($0))" } ?? name
+                let t0 = Date()
+                let reads = rows(ScoreRecognition.chords(in: image))
+                let seconds = Date().timeIntervalSince(t0)
+                let (tally, misses) = score(truth: truth, reads: reads)
+                print(String(format: "%-16@ %3d printed  %3d right  %2d wrong  %2d missing  %2d extra   %.1fs",
+                             label as NSString, tally.printed, tally.right, tally.wrong, tally.missing, tally.extra, seconds))
+                if verbose { for line in misses { print("           \(line)") } }
+                total.printed += tally.printed; total.right += tally.right; total.wrong += tally.wrong
+                total.missing += tally.missing; total.extra += tally.extra
             }
-            let scored = truth.filter { $0.text != "?" }.count
-            // A read with no printed chord near it. Not counted against a
-            // 「?」, which is printed but unreadable.
-            let extra = found.filter { f in !taken.contains(f.id)
-                && !truth.contains { $0.text == "?" && abs(f.box.midY - $0.y) < 0.02 && abs(f.box.minX - $0.x) < 0.04 } }
-            let missing = scored - right - wrong
-            print(String(format: "%-8@ %3d printed  %3d right  %2d wrong  %2d missing  %2d extra   %.1fs",
-                         name as NSString, scored, right, wrong, missing, extra.count, seconds))
-            if verbose {
-                for line in misses { print("           \(line)") }
-                for f in extra { print("           extra \(f.original)@\(fmt(f.box.minX)),\(fmt(f.box.midY))") }
-            }
-            totalTruth += scored; totalRight += right; totalWrong += wrong; totalExtra += extra.count
         }
-        let missing = totalTruth - totalRight - totalWrong
-        print(String(format: "\ntotal    %3d printed  %3d right  %2d wrong  %2d missing  %2d extra   %.0f%% right   %.0fs",
-                     totalTruth, totalRight, totalWrong, missing, totalExtra,
-                     totalTruth > 0 ? Double(totalRight) * 100 / Double(totalTruth) : 0,
+        print(String(format: "\ntotal            %3d printed  %3d right  %2d wrong  %2d missing  %2d extra   %.1f%% right   %.0fs",
+                     total.printed, total.right, total.wrong, total.missing, total.extra,
+                     total.printed > 0 ? Double(total.right) * 100 / Double(total.printed) : 0,
                      Date().timeIntervalSince(started)))
     }
 
-    /// 「F#m」 and 「F♯m」 are the same chord; so are 「Bb」 and 「B♭」.
-    static func same(_ a: String, _ b: String) -> Bool {
-        func norm(_ s: String) -> String {
-            s.replacingOccurrences(of: "♯", with: "#").replacingOccurrences(of: "♭", with: "b")
-                .replacingOccurrences(of: " ", with: "")
-        }
-        return norm(a) == norm(b)
-    }
-
-    static func fmt(_ v: CGFloat) -> String { String(format: "%.2f", v) }
-
-    static func loadTruth(_ path: String) -> [Truth]? {
-        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
-        var out: [Truth] = []
-        for line in text.split(separator: "\n") where !line.hasPrefix("#") {
-            let parts = line.split(separator: " ")
-            guard let first = parts.first, let y = Double(first) else { continue }
-            for token in parts.dropFirst() {
-                let halves = token.split(separator: "@")
-                guard halves.count == 2, let x = Double(halves[1]) else { continue }
-                out.append(Truth(y: CGFloat(y), x: CGFloat(x), text: String(halves[0])))
+    /// The page's reads in reading order: rows by height, each left to right.
+    /// A read starts a new row when its middle is lower than the current
+    /// row's by more than half a chord's height.
+    static func rows(_ found: [ScoreRecognition.Found]) -> [Read] {
+        let sorted = found.sorted { $0.box.midY < $1.box.midY }
+        let heights = sorted.map(\.box.height).sorted()
+        let gap = (heights.isEmpty ? 0.01 : heights[heights.count / 2]) * 0.6
+        var rows: [[ScoreRecognition.Found]] = []
+        for f in sorted {
+            if let last = rows.last, let y = last.first?.box.midY,
+               f.box.midY - (last.map(\.box.midY).reduce(0, +) / CGFloat(last.count)) < gap, abs(f.box.midY - y) < gap * 2 {
+                rows[rows.count - 1].append(f)
+            } else {
+                rows.append([f])
             }
         }
+        return rows.enumerated().flatMap { index, row in
+            row.sorted { $0.box.minX < $1.box.minX }.map { Read(text: $0.original, row: index + 1, box: $0.box) }
+        }
+    }
+
+    /// Edit-distance alignment of the printed chords against the reads.
+    static func score(truth: [(text: String, row: Int)], reads: [Read]) -> (Tally, [String]) {
+        let n = truth.count, m = reads.count
+        func subCost(_ i: Int, _ j: Int) -> Int {
+            truth[i].text == "?" || same(truth[i].text, reads[j].text) ? 0 : 1
+        }
+        func delCost(_ i: Int) -> Int { truth[i].text == "?" ? 0 : 1 }
+        var d = Array(repeating: Array(repeating: 0, count: m + 1), count: n + 1)
+        for i in 0...n { for j in 0...m {
+            if i == 0 && j == 0 { continue }
+            var best = Int.max
+            if i > 0 && j > 0 { best = min(best, d[i - 1][j - 1] + subCost(i - 1, j - 1)) }
+            if i > 0 { best = min(best, d[i - 1][j] + delCost(i - 1)) }
+            if j > 0 { best = min(best, d[i][j - 1] + 1) }
+            d[i][j] = best
+        } }
+        var tally = Tally()
+        tally.printed = truth.filter { $0.text != "?" }.count
+        var misses: [String] = []
+        var i = n, j = m
+        while i > 0 || j > 0 {
+            if i > 0 && j > 0 && d[i][j] == d[i - 1][j - 1] + subCost(i - 1, j - 1) {
+                let want = truth[i - 1]
+                if want.text != "?" {
+                    if subCost(i - 1, j - 1) == 0 { tally.right += 1 } else {
+                        tally.wrong += 1
+                        misses.append("row \(want.row): \(want.text) read as \(reads[j - 1].text)  at \(at(reads[j - 1].box))")
+                    }
+                }
+                i -= 1; j -= 1
+            } else if i > 0 && d[i][j] == d[i - 1][j] + delCost(i - 1) {
+                let want = truth[i - 1]
+                if want.text != "?" { tally.missing += 1; misses.append("row \(want.row): \(want.text) missing") }
+                i -= 1
+            } else {
+                tally.extra += 1
+                misses.append("read row \(reads[j - 1].row): extra \(reads[j - 1].text)  at \(at(reads[j - 1].box))")
+                j -= 1
+            }
+        }
+        return (tally, misses.reversed())
+    }
+
+    /// Where a read is on the page, to crop and look: x, y of its middle.
+    static func at(_ box: CGRect) -> String { String(format: "%.2f,%.2f", box.midX, box.midY) }
+
+    /// Two spellings of one chord. House style is forgiven — 「maj」, 「M」,
+    /// 「△」; 「°」 and 「dim」; brackets around a raised quality or an
+    /// optional chord — but the letter, the accidental and the bass are not.
+    static func same(_ a: String, _ b: String) -> Bool { norm(a) == norm(b) }
+
+    static func norm(_ s: String) -> String {
+        var t = s.replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "♯", with: "#").replacingOccurrences(of: "♭", with: "b")
+            .replacingOccurrences(of: "(", with: "").replacingOccurrences(of: ")", with: "")
+            .replacingOccurrences(of: "°", with: "dim").replacingOccurrences(of: "ø", with: "m7b5")
+            .replacingOccurrences(of: "△", with: "M").replacingOccurrences(of: "Δ", with: "M")
+            .replacingOccurrences(of: "+", with: "aug")
+        for word in ["maj", "Maj", "MAJ"] { t = t.replacingOccurrences(of: word, with: "M") }
+        for word in ["sus", "add", "dim", "aug"] {
+            t = t.replacingOccurrences(of: word, with: word, options: .caseInsensitive)
+        }
+        t = t.replacingOccurrences(of: "min", with: "m")
+        return t
+    }
+
+    static func loadTruth(_ path: String) -> [(text: String, row: Int)]? {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+        var out: [(text: String, row: Int)] = []
+        var row = 0
+        for line in text.split(separator: "\n") {
+            // 「#」 in a chord (「F#m」) is not a comment: only a 「#」 at the
+            // start of the line or after a space starts one.
+            let content = line.hasPrefix("#") ? "" : (line.range(of: " #").map { String(line[..<$0.lowerBound]) } ?? String(line))
+            let tokens = content.split(separator: " ").map(String.init)
+            guard !tokens.isEmpty else { continue }
+            row += 1
+            out += tokens.map { ($0, row) }
+        }
         return out
+    }
+
+    static func scaled(_ image: CGImage, longSide: CGFloat) -> CGImage? {
+        let s = longSide / CGFloat(max(image.width, image.height))
+        let w = Int(CGFloat(image.width) * s), h = Int(CGFloat(image.height) * s)
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage()
     }
 
     static func loadImage(_ dir: String, _ name: String) -> CGImage? {
