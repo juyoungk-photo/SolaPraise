@@ -26,8 +26,9 @@ enum ScoreRecognition {
     /// is read; 「C/B♭」 keeps its flat. 13: the strip above each staff read
     /// by a learned model (ChordReader), not by shape rules. 14: a wide-set
     /// 「B ♭ /D」 stays one chord, not 「B♭」 and a lone 「/D」. 15: notes
-    /// written left of a staff are not read with its chords.
-    static let version = 15
+    /// written left of a staff are not read with its chords. 16: a small
+    /// page read enlarged keeps the staves its thick lines made.
+    static let version = 16
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {
@@ -55,15 +56,19 @@ enum ScoreRecognition {
     ///    sheet even when the first passes found none on that line.
     ///
     /// Results are merged by position, so a chord found twice is kept once.
-    static func chords(in image: CGImage) -> [Found] {
+    static func chords(in image: CGImage) -> [Found] { chords(in: image, enlargedBy: 1) }
+
+    /// `factor`: how many times the page has been enlarged already — the
+    /// staves are found with lines that much thicker.
+    private static func chords(in image: CGImage, enlargedBy factor: Int) -> [Found] {
         // A page whose staves are small — a photo, a thumbnail-sized
         // upload — is read at twice the size: glyphs of ten pixels are
         // shapes neither the text engine nor the shape rules can tell
         // apart, and every measure below is in staff spacings. Boxes are
         // normalised, so nothing else knows.
-        if let spacing = staves(in: image).first.map({ $0.staff.height * CGFloat(image.height) / 4 }),
+        if let spacing = staves(in: image, enlargedBy: factor).first.map({ $0.staff.height * CGFloat(image.height) / 4 }),
            spacing < 12, image.width < 2400, let larger = enlarged(image, by: 2) {
-            return chords(in: larger)
+            return chords(in: larger, enlargedBy: factor * 2)
         }
         var found: [Found] = []
         var lyricLines: [CGRect] = []
@@ -101,7 +106,7 @@ enum ScoreRecognition {
         // chords: Vision does not see a row of chords between staves as a
         // line of text. So each staff is found by its lines, and the strip
         // above it is read on its own, enlarged.
-        let staves = staves(in: image)
+        let staves = staves(in: image, enlargedBy: factor)
         // STAFF NOTATION: chords sit above each five-line staff. The strip
         // above each staff is read glyph by glyph (ChordGlyphs): its ink
         // cut into symbols, a ♯, a ♭ and a raised digit told by their
@@ -462,7 +467,9 @@ enum ScoreRecognition {
     /// line of a faint scan often falls short. This replaced a detector
     /// that needed all five lines half inked across the whole width,
     /// which found four of the eight staves on a team's scanned chart.
-    static func staves(in image: CGImage) -> [(band: CGRect, staff: CGRect)] {
+    /// `factor`: how many times the page was enlarged to be read — a line
+    /// printed 4 rows thick is 8 at twice the size, and still a line.
+    static func staves(in image: CGImage, enlargedBy factor: Int = 1) -> [(band: CGRect, staff: CGRect)] {
         guard let gray = grayscale(image) else { return [] }
         let width = image.width, height = image.height
         guard width >= 32, height >= 32 else { return [] }
@@ -497,8 +504,12 @@ enum ScoreRecognition {
         }
 
         // Candidate rows into lines.
-        // A line is a few rows thick; at twice the size, a few more.
-        let maxThick = max(4, width / 300)
+        // A line is a few rows thick; at twice the size, a few more. The
+        // width alone does not say so: a hymnal page 741 wide, read at
+        // twice the size, drew its lines 8-10 rows thick, and with the
+        // limit taken from the width alone three of its eight staves were
+        // dropped as text — whole rows of chords with them.
+        let maxThick = max(4 * factor, width / 300)
         var lines: [CGFloat] = []
         func centre(_ a: Int, _ b: Int) -> CGFloat {
             var num = 0.0, den = 0.0

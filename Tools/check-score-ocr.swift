@@ -513,6 +513,74 @@ struct CheckScoreOCR {
         }
     }
 
+    /// A SMALL PAGE PRINTED BOLD, as a hymnal page photographed: staves
+    /// 10 px apart, so it is read at twice the size, with lines 4 px thick
+    /// — 8 to 10 rows once enlarged. A limit on a line's thickness taken
+    /// from the width alone dropped them as text, and three of a real
+    /// hymn's eight staves went with their chords (2026-11-09).
+    static func boldSmallPage() {
+        let width = 740, height = 620
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        let font = NSFont(name: "Helvetica", size: 17) ?? NSFont.systemFont(ofSize: 17)
+        let lyric = NSFont.systemFont(ofSize: 15)
+        let systems: [(top: CGFloat, chords: [(String, CGFloat)])] = [
+            (90, [("F", 70), ("C", 250), ("Dm", 420), ("Bb", 600)]),
+            (240, [("C", 70), ("Gm", 250), ("F", 420), ("C7", 600)]),
+            (390, [("Bb", 70), ("F", 250), ("C7", 420), ("F", 600)]),
+            (540, [("F", 70), ("Bb", 250), ("C", 420), ("F", 600)]),
+        ]
+        var placed: [Placed] = []
+        for system in systems {
+            context.setStrokeColor(CGColor(gray: 0, alpha: 1))
+            context.setLineWidth(4)
+            for line in 0..<5 {
+                let y = system.top + CGFloat(line) * 10
+                context.move(to: CGPoint(x: 20, y: y)); context.addLine(to: CGPoint(x: 720, y: y))
+            }
+            context.strokePath()
+            context.setLineWidth(2)
+            for x in [CGFloat(20), 230, 400, 580, 720] {
+                context.move(to: CGPoint(x: x, y: system.top)); context.addLine(to: CGPoint(x: x, y: system.top + 40))
+            }
+            context.strokePath()
+            for (chord, x) in system.chords {
+                (chord as NSString).draw(at: CGPoint(x: x, y: system.top - 30),
+                                         withAttributes: [.font: font, .foregroundColor: NSColor.black])
+                placed.append(Placed(text: chord, x: x, lineY: system.top - 30))
+            }
+            ("주 님 께 노 래 하 며 감 사 드 리 세" as NSString)
+                .draw(at: CGPoint(x: 70, y: system.top + 52), withAttributes: [.font: lyric, .foregroundColor: NSColor.black])
+        }
+        guard let image = context.makeImage() else { check("bold small page renders", false); return }
+
+        let larger = ScoreRecognition.enlarged(image, by: 2)
+        let staves = larger.map { ScoreRecognition.staves(in: $0, enlargedBy: 2) } ?? []
+        let byWidth = larger.map { ScoreRecognition.staves(in: $0) } ?? []
+        print("bold small page: \(staves.count) staves at twice the size (\(byWidth.count) judged by the width alone)")
+        check("bold small page: at twice the size, its thick lines still make four staves",
+              staves.count == 4, "found \(staves.count)")
+        let found = ScoreRecognition.chords(in: image)
+        print("bold small page found \(found.count)/\(placed.count):", found.map(\.original))
+        var missing: [String] = []
+        var remaining = found
+        for p in placed {
+            if let i = remaining.firstIndex(where: { $0.original.replacingOccurrences(of: "♭", with: "b") == p.text
+                && abs($0.box.minX * CGFloat(width) - p.x) < 15
+                && abs($0.box.minY * CGFloat(height) - p.lineY) < 15 }) {
+                remaining.remove(at: i)
+            } else { missing.append("\(p.text)@\(Int(p.x)),\(Int(p.lineY))") }
+        }
+        check("bold small page: the chords over every staff are read", missing.isEmpty, "missing \(missing)")
+    }
+
     static func main() {
         // Chords spaced as a real chart spaces them: over the syllable they
         // fall on, not evenly. Includes a slash chord, a flat, a seventh,
@@ -544,6 +612,7 @@ struct CheckScoreOCR {
         hymnPage()
         markPage()
         marginPage()
+        boldSmallPage()
 
         check("a ♯ read as t, ‡ or ＃ is a sharp",
               ScoreRecognition.repairedChordWord("Gt") == "G#" && ScoreRecognition.repairedChordWord("C‡m") == "C#m"
