@@ -33,8 +33,9 @@ enum ScoreRecognition {
     /// note heads, a row of chords taken for a line, lyrics taken for a
     /// staff. 19: the model retrained (r8: hollow notes, slurs, a raised
     /// 9, credit lines; Tools/ml/RUNS.md), and two chords with a box
-    /// between them both read.
-    static let version = 19
+    /// between them both read. 20: a page's line spacing no longer depends
+    /// on the launch — a tie went to whichever gap the dictionary gave first.
+    static let version = 20
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {
@@ -660,7 +661,10 @@ enum ScoreRecognition {
         guard !gaps.isEmpty else { return [] }
         var histogram: [Int: Int] = [:]
         for g in gaps { histogram[Int(g.rounded()), default: 0] += 1 }
-        let mode = CGFloat(histogram.max { $0.value < $1.value }!.key)
+        // A tie goes to the smaller gap, a staff's own spacing, not the
+        // one between staves. Left to the dictionary's order — new each
+        // launch — a small page's spacing came out 3 one run and 7 the next.
+        let mode = CGFloat(histogram.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }!.key)
         let near = gaps.filter { abs($0 - mode) <= mode * 0.25 }
         let spacing = near.reduce(0, +) / CGFloat(near.count)
         let tolerance = max(1.5, spacing * 0.3)
