@@ -53,7 +53,16 @@ enum AppleMusicAnalysis {
             let n = beats.filter { $0 >= start - 0.03 && $0 < end - 0.03 }.count
             if n > 0 { counts[n, default: 0] += 1 }
         }
-        let perBar = counts.max { $0.value < $1.value }?.key ?? 4
+        // A tie goes to four, the meter most songs here are in and the one
+        // BeatTracker assumes; between two others, to the fewer beats — a
+        // missed bar line joins two bars, so the longer count is the likelier
+        // mistake. Left to the dictionary's order — new each launch — a song
+        // read in 3 one run could read in 6 the next.
+        let perBar = counts.max { a, b in
+            if a.value != b.value { return a.value < b.value }
+            if (a.key == 4) != (b.key == 4) { return b.key == 4 }
+            return a.key > b.key
+        }?.key ?? 4
 
         let gaps = zip(beats.dropFirst(), beats).map { $0 - $1 }.sorted()
         let median = gaps[gaps.count / 2]
