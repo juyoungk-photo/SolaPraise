@@ -153,20 +153,23 @@ MAJOR = [0, 2, 4, 5, 7, 9, 11]
 KEYS = ["C", "G", "D", "A", "E", "B", "F#", "F", "Bb", "Eb", "Ab", "Db", "Gb"]
 
 # Qualities by scale degree, roughly as often as worship charts use them.
+# A plain raised 9 after a root — 「C⁹」 — was drawn only on V and rarely,
+# while a raised small 「o」 (°) was common: r7 read a chart's 「C⁹」 (IV9)
+# as 「C°」. It is drawn on IV, I and off the key too.
 DEGREE_QUALITIES = {
     0: [("", 40), ("2", 6), ("maj7", 4), ("M7", 3), ("add9", 3), ("(add2)", 1), ("(add9)", 2), ("sus4", 3),
-        ("6", 2), ("sus2", 2), ("add2", 1), ("Maj7", 1), ("6/9", 0.5)],
+        ("6", 2), ("sus2", 2), ("add2", 1), ("Maj7", 1), ("6/9", 0.5), ("9", 0.5)],
     1: [("m", 30), ("m7", 25), ("m9", 2), ("m11", 1), ("7", 2), ("", 2), ("m(add9)", 0.5)],
     2: [("m", 25), ("m7", 15), ("", 2), ("7", 3)],
     3: [("", 35), ("maj7", 5), ("M7", 4), ("2", 5), ("add9", 3), ("6", 2), ("m", 3), ("m6", 2), ("(add9)", 1),
-        ("sus2", 1), ("maj9", 0.5)],
+        ("sus2", 1), ("maj9", 0.5), ("9", 3)],
     4: [("", 35), ("7", 12), ("sus4", 8), ("sus", 3), ("7sus4", 3), ("(sus4)", 1), ("9", 1), ("13", 0.5),
         ("sus2", 1), ("11", 0.5), ("7(b9)", 0.3)],
     5: [("m", 30), ("m7", 18), ("m9", 1), ("m11", 1), ("", 2), ("7", 2)],
     6: [("dim", 6), ("°", 3), ("m7b5", 3), ("ø", 1), ("m7(b5)", 1), ("dim7", 1), ("°7", 1), ("", 2), ("7", 2)],
 }
 CHROMATIC_QUALITIES = [("", 20), ("7", 15), ("m", 8), ("m7", 5), ("dim", 4), ("°", 2), ("aug", 2), ("+", 2),
-                       ("sus4", 2), ("m6", 2), ("7sus4", 1), ("dim7", 1), ("m(maj7)", 0.3), ("+7", 0.3)]
+                       ("sus4", 2), ("m6", 2), ("7sus4", 1), ("dim7", 1), ("m(maj7)", 0.3), ("+7", 0.3), ("9", 1)]
 
 
 def weighted(pairs):
@@ -529,6 +532,40 @@ def draw_hymn_head(draw, fonts, w, floor, sp, ink):
     draw.text((w - f.getlength(credit) - sp * random.uniform(0.5, 3), y), credit, font=f, fill=ink, anchor="ls")
 
 
+CREDIT_WORDS = ["Arrange by", "Arranged by", "Arr. by", "Arr.", "Words & Music by", "Words and Music by",
+                "Music by", "Lyrics by", "Composed by", "Arrangement:", "작사·작곡", "편곡", "작곡", "Score by"]
+SURNAMES = ["Kim", "Lee", "Park", "Choi", "Jung", "Kang", "Cho", "Yoon", "Jang", "Lim", "Han", "Shin",
+            "Smith", "Brown", "Miller", "Davis", "Moore", "Taylor"]
+
+
+def draw_credit(draw, fonts, w, floor, sp, ink):
+    """Who wrote or arranged it, above the chords' line of the first system —
+    「Arrange by …」 at the right, a publisher's name at the left. Its
+    capitals are no chords: r7 read the 「A」 of 「Arrange by」 (2026-11-10)."""
+    y = floor - sp * random.uniform(0.0, 0.8)
+    size = sp * random.uniform(0.9, 1.5)
+    if y < size * 0.8:
+        return
+    word = random.choice(CREDIT_WORDS)
+    if random.random() < 0.5:
+        name = hangul_words(1)
+        f = fonts.font(fonts.pick(fonts.hangul), size)
+        text = word + " " + name
+    else:
+        name = random.choice("ABCDEFGHJKMNPRSTWY") + ". " + random.choice(SURNAMES)
+        f = fonts.font(fonts.pick(fonts.letters, italic=random.random() < 0.3), size)
+        text = word + " " + name
+    width = f.getlength(text)
+    right = random.random() < 0.7
+    x = w - width - sp * random.uniform(0.3, 4) if right else sp * random.uniform(1, 12)
+    if x > 0:
+        draw.text((x, y), text, font=f, fill=ink, anchor="ls")
+    if right and random.random() < 0.3:   # a publisher's mark at the left: 「… Score」, 「… Music」
+        mark = latin_words(1).capitalize() + random.choice([" Score", " Music", " Worship", " Publishing"])
+        f = fonts.font(fonts.pick(fonts.letters), size)
+        draw.text((sp * random.uniform(0.3, 4), y), mark, font=f, fill=ink, anchor="ls")
+
+
 def draw_boxed(draw, fonts, x, y, sp, ink):
     face = fonts.pick(fonts.letters)
     f = fonts.font(face, sp * random.uniform(1.2, 1.8))
@@ -603,6 +640,8 @@ def strip(fonts):
         draw_staff_above(draw, w, baseline - cap * 1.3, sp, ink)
     if random.random() < 0.07 and row_start:   # a hymnal's head: 「보통으로」, 「P. Kyle, 1991」
         draw_hymn_head(draw, fonts, w, baseline - cap * 1.25, sp, ink)
+    elif random.random() < 0.06:   # a chart's credit line, above the chords
+        draw_credit(draw, fonts, w, baseline - cap * 1.25, sp, ink)
     if random.random() < 0.92:
         draw_staff(draw, fonts, w, staff_top, sp, ink, row_start)
     if random.random() < 0.6:
