@@ -424,11 +424,16 @@ def draw_staff(draw, fonts, w, top, sp, ink, row_start):
         x += sp * 1.1
 
 
-def draw_notes(draw, w, staff_top, sp, ink, ceiling):
+def draw_notes(draw, fonts, w, staff_top, sp, ink, ceiling):
     """Notes rising out of the staff below: heads on ledger lines, stems, beams.
-    An engraver keeps them under the chords — ceiling — mostly."""
+    An engraver keeps them under the chords — ceiling — mostly. Half and
+    whole notes are hollow, some dotted, some with a sharp or flat before
+    them; a slur arches over a few: a hollow head under a slur, above the
+    staff, read as 「G」 and 「C♭」 (r6 on a team's chart, 2026-11-09)."""
     if random.random() < 0.1:
         ceiling = 0
+    heads = []
+    music = fonts.music()
     x = random.uniform(sp * 6, sp * 10)
     while x < w - sp * 2:
         x += random.uniform(sp * 1.5, sp * 5)
@@ -436,12 +441,27 @@ def draw_notes(draw, w, staff_top, sp, ink, ceiling):
             continue
         head_y = staff_top - sp * random.choice([-1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5]) * random.choice([1, 1, 0.5])
         head_y = max(head_y, ceiling + sp * 0.6)
-        rx, ry = sp * 0.65, sp * 0.45
+        kind = random.choices(["filled", "half", "whole"], weights=[0.6, 0.3, 0.1])[0]
+        rx, ry = sp * (0.8 if kind == "whole" else 0.65), sp * 0.45
         if head_y < staff_top - sp:
             for ly in range(1, int((staff_top - head_y) / sp) + 1):
                 yy = staff_top - ly * sp
                 draw.line([(x - sp, yy), (x + sp, yy)], fill=ink, width=max(1, int(sp * 0.1)))
-        draw.ellipse([x - rx, head_y - ry, x + rx, head_y + ry], fill=ink)
+        if kind == "filled":
+            draw.ellipse([x - rx, head_y - ry, x + rx, head_y + ry], fill=ink)
+        else:
+            draw.ellipse([x - rx, head_y - ry, x + rx, head_y + ry], outline=ink,
+                         width=max(1, int(sp * random.uniform(0.12, 0.22))))
+        heads.append((x, head_y))
+        if random.random() < 0.15:  # a dot, in the space
+            dy = -sp * 0.25 if abs((staff_top - head_y) / sp - round((staff_top - head_y) / sp)) < 0.25 else 0
+            r = sp * 0.17
+            draw.ellipse([x + rx * 1.7 - r, head_y + dy - r, x + rx * 1.7 + r, head_y + dy + r], fill=ink)
+        if music is not None and random.random() < 0.08:  # a sharp, flat or natural before it
+            glyph = random.choice(["\ue262", "\ue260", "\ue261"])
+            draw.text((x - rx - sp * 1.3, head_y), glyph, font=fonts.font(music, sp * 4), fill=ink, anchor="ls")
+        if kind == "whole":
+            continue
         if random.random() < 0.6:   # a stem up, maybe beamed
             top = max(head_y - sp * random.uniform(2.5, 3.5), ceiling + sp * 0.2)
             draw.line([(x + rx * 0.9, head_y), (x + rx * 0.9, top)], fill=ink, width=max(1, int(sp * 0.12)))
@@ -453,6 +473,15 @@ def draw_notes(draw, w, staff_top, sp, ink, ceiling):
         elif random.random() < 0.3:  # a tie or slur arching up
             draw.arc([x, head_y - sp * 1.5, x + sp * random.uniform(3, 8), head_y + sp * 0.5], 200, 340,
                      fill=ink, width=max(1, int(sp * 0.12)))
+    # A slur over two to four notes, from head to head, above them.
+    if len(heads) >= 2 and random.random() < 0.35:
+        a = random.randrange(len(heads) - 1)
+        b = min(len(heads) - 1, a + random.randint(1, 3))
+        x0, x1 = heads[a][0], heads[b][0]
+        high = min(y for _, y in heads[a:b + 1])
+        top = max(ceiling, high - sp * random.uniform(1.2, 2.2))
+        draw.arc([x0 - sp * 0.3, top, x1 + sp * 0.3, high + sp * random.uniform(0.6, 1.4)], 195, 345,
+                 fill=ink, width=max(1, int(sp * random.uniform(0.1, 0.18))))
 
 
 def draw_staff_above(draw, w, floor, sp, ink):
@@ -577,7 +606,7 @@ def strip(fonts):
     if random.random() < 0.92:
         draw_staff(draw, fonts, w, staff_top, sp, ink, row_start)
     if random.random() < 0.6:
-        draw_notes(draw, w, staff_top, sp, ink, baseline)
+        draw_notes(draw, fonts, w, staff_top, sp, ink, baseline)
 
     n = random.choices([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12], weights=[5, 3, 5, 8, 12, 12, 12, 10, 9, 6, 5, 3])[0]
     chords = sample_row(n) if n else []
@@ -709,10 +738,30 @@ def degrade(img, sp, lightest=70):
 
 
 def to_model(img):
-    """Scaled to HEIGHT high, keeping its proportions — as the app does."""
+    """Scaled to HEIGHT high, keeping its proportions — as the app does.
+
+    And where the app cuts it, to a pixel or two either way: its strip ends
+    where its staff finder put the band and the staff, on a page scaled by
+    its own interpolation, and r2's reads changed with a one-pixel shift of
+    the strip — 4 to 8 chart-and-size cells of the bench moved by a chord
+    or two (2026-11-09). So a row or two more or less at the top and
+    bottom, a shift of under a pixel either way, the height a few percent
+    off, and one of several resamplings."""
     w, h = img.size
+    if random.random() < 0.85:
+        paper = img.getpixel((0, 0))
+        top, bottom = random.randint(-2, 2), random.randint(-2, 2)
+        if top or bottom:
+            out = Image.new("L", (w, max(4, h - top - bottom)), paper)
+            out.paste(img, (0, -top))
+            img, h = out, out.size[1]
+        dx, dy = random.uniform(-1, 1), random.uniform(-1, 1)
+        img = img.transform(img.size, Image.AFFINE, (1, 0, dx, 0, 1, dy), resample=Image.BILINEAR, fillcolor=paper)
+        if random.random() < 0.5:
+            h = max(4, round(h * random.uniform(0.97, 1.03)))
     nw = max(8, round(w * HEIGHT / h))
-    return img.resize((nw, HEIGHT), Image.BILINEAR)
+    resample = random.choice([Image.BILINEAR, Image.BILINEAR, Image.BICUBIC, Image.LANCZOS, Image.BOX])
+    return img.resize((nw, HEIGHT), resample)
 
 
 if __name__ == "__main__":
