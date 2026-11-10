@@ -258,22 +258,43 @@ enum ChordReader {
     /// The model's best reading cut at its spaces: each piece's text, the
     /// columns from just after one space to just before the next, and how
     /// likely the best path was over them.
+    ///
+    /// Also cut where a long run of blanks stands between two characters.
+    /// The model can put no space across a box: 「C/G G [Verse] G」 came out
+    /// 「GG」, one piece, and a model sure enough of the blank there made
+    /// the space too costly to add — the piece was dropped as no chord.
+    /// Inside one chord the model leaves at most some 20 blank columns
+    /// between characters; between two chords run together, 74 or more.
     private static func pieces(_ lp: [[Float]]) -> [(text: String, frames: Range<Int>, logp: Float)] {
         let space = alphabet.firstIndex(of: " ")! + 1
+        let apart = 48      // blank columns: 96 pixels of the 64-pixel strip
+        let best = lp.map { frame in frame.indices.max { frame[$0] < frame[$1] } ?? 0 }
         var out: [(text: String, frames: Range<Int>, logp: Float)] = []
-        var text = "", start = 0, logp: Float = 0, previous = 0
-        for (t, frame) in lp.enumerated() {
-            let k = frame.indices.max { frame[$0] < frame[$1] } ?? 0
-            if k == space {
-                if !text.isEmpty { out.append((text, start..<t, logp)) }
-                text = ""; logp = 0; start = t + 1
-            } else {
-                logp += frame[k]
+        func piece(_ frames: Range<Int>) {
+            var text = "", logp: Float = 0, previous = 0
+            for t in frames {
+                let k = best[t]
+                logp += lp[t][k]
                 if k != previous, k != 0 { text.append(alphabet[k - 1]) }
+                previous = k
             }
-            previous = k
+            if !text.isEmpty { out.append((text, frames, logp)) }
         }
-        if !text.isEmpty { out.append((text, start..<lp.count, logp)) }
+        var start = 0, lastCharacter: Int?
+        for (t, k) in best.enumerated() where k != 0 {
+            if k == space {
+                piece(start..<t)
+                start = t + 1; lastCharacter = nil
+            } else {
+                if let last = lastCharacter, t - last - 1 >= apart {
+                    let middle = (last + 1 + t) / 2
+                    piece(start..<middle)
+                    start = middle
+                }
+                lastCharacter = t
+            }
+        }
+        piece(start..<lp.count)
         return out
     }
 

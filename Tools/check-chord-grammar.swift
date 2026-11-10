@@ -3,7 +3,8 @@
 //  SolaPraise
 //
 //  Checks what the learned chord reader's decoder lets a row spell
-//  (ChordGrammar in ChordReader.swift).
+//  (ChordGrammar in ChordReader.swift), and where it cuts a strip into
+//  pieces.
 //
 //  WHY THIS EXISTS: the decoder grows a row a character at a time and
 //  throws away any prefix the grammar refuses. A grammar that refuses too
@@ -62,6 +63,31 @@ struct CheckChordGrammar {
         for dead in ["Gm7)F", "Cx", "Hm", "C  "] {
             check("「\(dead)」 cannot become one", !ChordGrammar.allows(Array(dead)))
         }
+
+        // How a strip is cut into pieces. The model put no space across a
+        // 「Verse」 box between two 「G」s, and was sure enough of the blank
+        // there that adding one cost too much: the piece 「GG」 was dropped.
+        func strip(_ characters: [(at: Int, Character)], frames: Int) -> [String] {
+            let classes = ChordReader.alphabet.count + 1
+            let lp: [[Float]] = (0..<frames).map { t in
+                var frame = [Float](repeating: -14, count: classes)
+                if let c = characters.first(where: { $0.at == t })?.1,
+                   let k = ChordReader.alphabet.firstIndex(of: c) {
+                    frame[k + 1] = -0.0001
+                } else {
+                    frame[0] = -0.0001
+                    frame[1] = -11      // a space: unlikely, not impossible
+                }
+                return frame
+            }
+            let columns = ChordReader.Columns(logProbs: lp, scale: 2, width: frames * 2, height: 64,
+                                              gray: [UInt8](repeating: 255, count: frames * 2 * 64), staffTop: 64)
+            return ChordReader.read(columns).map(\.text)
+        }
+        let across = strip([(10, "G"), (115, "G")], frames: 140)
+        check("two chords with a box's width of blank between are both read (\(across))", across == ["G", "G"])
+        let close = strip([(10, "G"), (31, "7")], frames: 60)
+        check("a chord whose characters stand 20 columns apart stays one (\(close))", close == ["G7"])
 
         print(failures == 0 ? "\nall chord grammar checks passed" : "\n\(failures) failure(s)")
         exit(failures == 0 ? 0 : 1)

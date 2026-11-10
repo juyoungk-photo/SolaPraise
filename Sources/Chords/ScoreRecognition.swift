@@ -31,8 +31,10 @@ enum ScoreRecognition {
     /// lower staff of a system — a hymnal's bass — has no chords above it.
     /// 18: staves found on small, dense pages — lines run together under
     /// note heads, a row of chords taken for a line, lyrics taken for a
-    /// staff.
-    static let version = 18
+    /// staff. 19: the model retrained (r8: hollow notes, slurs, a raised
+    /// 9, credit lines; Tools/ml/RUNS.md), and two chords with a box
+    /// between them both read.
+    static let version = 19
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {
