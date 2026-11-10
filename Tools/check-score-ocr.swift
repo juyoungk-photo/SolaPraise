@@ -581,6 +581,86 @@ struct CheckScoreOCR {
         check("bold small page: the chords over every staff are read", missing.isEmpty, "missing \(missing)")
     }
 
+    /// A HYMNAL'S SYSTEMS: a treble staff with the chords above it and a
+    /// bass staff under it, three verses sung between them, the two tied
+    /// at the left by the system's line. The strip above the bass staff is
+    /// those verses, and read for chords it gave syllables as 「G」 (a real
+    /// hymnal page, 2026-11-09); here the last verse is English, whose
+    /// 「A」 and 「Glo-」 are read as chords if that strip is read. The same
+    /// page without the line is a lead sheet of four staves, each read.
+    static func systemPage() {
+        let width = 1000, height = 900
+        func draw(tied: Bool) -> (CGImage, [Placed])? {
+            guard let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.setFillColor(CGColor(gray: 1, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: 1, y: -1)
+            let chordFont = NSFont(name: "Helvetica", size: 22) ?? NSFont.systemFont(ofSize: 22)
+            let verseFont = NSFont.systemFont(ofSize: 22)
+            var placed: [Placed] = []
+            for (top, chords) in [(CGFloat(110), [("G", 120.0), ("C", 380.0), ("D7", 620.0), ("G", 860.0)]),
+                                  (520, [("Em", 120.0), ("Am", 380.0), ("D", 620.0), ("G", 860.0)])] {
+                let bass = top + 56 + 140
+                context.setStrokeColor(CGColor(gray: 0, alpha: 1))
+                context.setLineWidth(1.3)
+                for staff in [top, bass] {
+                    for line in 0..<5 {
+                        let y = staff + CGFloat(line) * 14
+                        context.move(to: CGPoint(x: 60, y: y)); context.addLine(to: CGPoint(x: 960, y: y))
+                    }
+                    for x in [CGFloat(340), 600, 840, 960] {
+                        context.move(to: CGPoint(x: x, y: staff)); context.addLine(to: CGPoint(x: x, y: staff + 56))
+                    }
+                }
+                context.strokePath()
+                if tied {
+                    context.setLineWidth(2)
+                    context.move(to: CGPoint(x: 60, y: top)); context.addLine(to: CGPoint(x: 60, y: bass + 56))
+                    context.strokePath()
+                }
+                for (chord, x) in chords {
+                    (chord as NSString).draw(at: CGPoint(x: x, y: top - 36),
+                                             withAttributes: [.font: chordFont, .foregroundColor: NSColor.black])
+                    placed.append(Placed(text: chord, x: x, lineY: top - 36))
+                }
+                for (n, verse) in ["1. 주 님 을 찬 양 하 며 기 뻐 하 리 라", "2. 그 크 신 사 랑 앞 에 감 사 하 리 라",
+                                   "3.  A   song   of   Glo - ry   to   the   King,   A - men"].enumerated() {
+                    (verse as NSString).draw(at: CGPoint(x: 100, y: top + 66 + CGFloat(n) * 40),
+                                             withAttributes: [.font: verseFont, .foregroundColor: NSColor.black])
+                }
+            }
+            return context.makeImage().map { ($0, placed) }
+        }
+        guard let (tied, placed) = draw(tied: true), let (apart, _) = draw(tied: false) else {
+            check("system page renders", false); return
+        }
+        let staves = ScoreRecognition.staves(in: tied)
+        let lower = ScoreRecognition.lowerStaves(staves, in: tied)
+        check("system page: each bass staff, tied to its treble, is the lower staff of a system",
+              staves.count == 4 && lower == [1, 3], "\(staves.count) staves, lower \(lower.sorted())")
+        let leadSheet = ScoreRecognition.lowerStaves(ScoreRecognition.staves(in: apart), in: apart)
+        check("system page without the line: four staves standing apart, none lower", leadSheet.isEmpty,
+              "lower \(leadSheet.sorted())")
+        let found = ScoreRecognition.chords(in: tied)
+        print("system page found \(found.count)/\(placed.count):", found.map(\.original))
+        var remaining = found
+        var missing: [String] = []
+        for p in placed {
+            if let i = remaining.firstIndex(where: { $0.original == p.text
+                && abs($0.box.minX * CGFloat(width) - p.x) < 20 }) {
+                remaining.remove(at: i)
+            } else { missing.append("\(p.text)@\(Int(p.x))") }
+        }
+        check("system page: the chords above each treble are read", missing.isEmpty, "missing \(missing)")
+        check("system page: nothing in the verses is taken for a chord", remaining.isEmpty,
+              "extra \(remaining.map { "\($0.original)@\(Int($0.box.minX * CGFloat(width))),\(Int($0.box.minY * CGFloat(height)))" })")
+    }
+
     static func main() {
         // Chords spaced as a real chart spaces them: over the syllable they
         // fall on, not evenly. Includes a slash chord, a flat, a seventh,
@@ -613,6 +693,7 @@ struct CheckScoreOCR {
         markPage()
         marginPage()
         boldSmallPage()
+        systemPage()
 
         check("a ♯ read as t, ‡ or ＃ is a sharp",
               ScoreRecognition.repairedChordWord("Gt") == "G#" && ScoreRecognition.repairedChordWord("C‡m") == "C#m"

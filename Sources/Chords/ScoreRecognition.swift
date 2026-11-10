@@ -27,8 +27,9 @@ enum ScoreRecognition {
     /// by a learned model (ChordReader), not by shape rules. 14: a wide-set
     /// 「B ♭ /D」 stays one chord, not 「B♭」 and a lone 「/D」. 15: notes
     /// written left of a staff are not read with its chords. 16: a small
-    /// page read enlarged keeps the staves its thick lines made.
-    static let version = 16
+    /// page read enlarged keeps the staves its thick lines made. 17: the
+    /// lower staff of a system — a hymnal's bass — has no chords above it.
+    static let version = 17
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {
@@ -107,6 +108,17 @@ enum ScoreRecognition {
         // line of text. So each staff is found by its lines, and the strip
         // above it is read on its own, enlarged.
         let staves = staves(in: image, enlargedBy: factor)
+        // A SYSTEM OF STAVES — a hymnal's treble and bass, tied at the left
+        // by one line — prints its chords above its upper staff only. The
+        // strip above the lower one holds the verses sung between them,
+        // and read for chords it gave a syllable's 「G」 (2026-11-09). Those
+        // strips are not read, and nothing found in them is kept; the
+        // staves themselves stay, for what is notation and what is not.
+        let lower = lowerStaves(staves, in: image)
+        let chordStaves = staves.indices.filter { !lower.contains($0) }.map { staves[$0] }
+        if ProcessInfo.processInfo.environment["CHORDGLYPHS_DEBUG"] != nil, !lower.isEmpty {
+            print("  lower staves of a system, not read: \(lower.sorted()) of \(staves.count)")
+        }
         // STAFF NOTATION: chords sit above each five-line staff. The strip
         // above each staff is read glyph by glyph (ChordGlyphs): its ink
         // cut into symbols, a ♯, a ♭ and a raised digit told by their
@@ -121,10 +133,10 @@ enum ScoreRecognition {
         // The learned reader (ChordReader), when there is one, reads every
         // strip whole; the shape rules are what it replaced, kept for a
         // build without the model.
-        let learned = readByModel(image, staves)
-        if !staves.isEmpty, let gray = grayscale(image) {
+        let learned = readByModel(image, chordStaves)
+        if !chordStaves.isEmpty, let gray = grayscale(image) {
             let ink = ChordGlyphs.threshold(gray)
-            for (index, (band, staff)) in staves.enumerated() {
+            for (index, (band, staff)) in chordStaves.enumerated() {
                 let pixels = CGRect(x: 0, y: band.minY * CGFloat(image.height),
                                     width: CGFloat(image.width),
                                     height: band.height * CGFloat(image.height)).integral
@@ -171,7 +183,7 @@ enum ScoreRecognition {
         // a syllable — goes.
         if !staves.isEmpty {
             dropping("outside every band") { item in
-                !glyphRead.contains(item.id) && !staves.contains { $0.band.minY <= item.box.midY && item.box.midY <= $0.band.maxY }
+                !glyphRead.contains(item.id) && !chordStaves.contains { $0.band.minY <= item.box.midY && item.box.midY <= $0.band.maxY }
             }
         }
         // A rehearsal mark is a letter in a box — 「A」 — and a letter is a
@@ -444,6 +456,42 @@ enum ScoreRecognition {
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         return context.makeImage()
+    }
+
+    /// Which staves are the lower staff of a system: joined to the staff
+    /// above by one vertical line where both begin — the system's line,
+    /// as a hymnal ties its bass staff to its treble, or a chart its two
+    /// voices. A lead sheet's staves stand apart. The line is looked for
+    /// within half a spacing of where the two staves' lines begin, inked
+    /// down nearly every row between them; a lyric or a verse number
+    /// there leaves rows white.
+    static func lowerStaves(_ staves: [(band: CGRect, staff: CGRect)], in image: CGImage) -> Set<Int> {
+        guard staves.count >= 2, let gray = grayscale(image) else { return [] }
+        let width = image.width, height = image.height
+        var lower = Set<Int>()
+        for i in 1..<staves.count {
+            let upper = staves[i - 1].staff, staff = staves[i].staff
+            let spacing = staff.height * CGFloat(height) / 4
+            guard let a = staffStart(upper, gray: gray, width: width, height: height),
+                  let b = staffStart(staff, gray: gray, width: width, height: height),
+                  CGFloat(abs(a - b)) <= spacing else { continue }
+            let y0 = Int((upper.maxY * CGFloat(height)).rounded()) + 1
+            let y1 = Int((staff.minY * CGFloat(height)).rounded()) - 1
+            guard y1 > y0 else { continue }
+            let reach = max(2, Int((spacing / 2).rounded()))
+            let x0 = max(1, min(a, b) - reach), x1 = min(width - 2, max(a, b) + reach)
+            guard x1 >= x0 else { continue }
+            var paper: UInt8 = 0
+            for y in y0...y1 { for x in x0...x1 { paper = max(paper, gray[y * width + x]) } }
+            let ink = Int(paper) - 60
+            let joined = (x0...x1).contains { x in
+                var inked = 0
+                for y in y0...y1 where (x - 1...x + 1).contains(where: { Int(gray[y * width + $0]) < ink }) { inked += 1 }
+                return inked * 10 >= (y1 - y0 + 1) * 9
+            }
+            if joined { lower.insert(i) }
+        }
+        return lower
     }
 
     /// Strips just above each five-line staff, normalised — where a lead
