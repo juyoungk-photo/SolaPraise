@@ -29,7 +29,10 @@ enum ScoreRecognition {
     /// written left of a staff are not read with its chords. 16: a small
     /// page read enlarged keeps the staves its thick lines made. 17: the
     /// lower staff of a system — a hymnal's bass — has no chords above it.
-    static let version = 17
+    /// 18: staves found on small, dense pages — lines run together under
+    /// note heads, a row of chords taken for a line, lyrics taken for a
+    /// staff.
+    static let version = 18
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {
@@ -60,8 +63,11 @@ enum ScoreRecognition {
     static func chords(in image: CGImage) -> [Found] { chords(in: image, enlargedBy: 1) }
 
     /// `factor`: how many times the page has been enlarged already — the
-    /// staves are found with lines that much thicker.
-    private static func chords(in image: CGImage, enlargedBy factor: Int) -> [Found] {
+    /// staves are found with lines that much thicker. Whoever enlarged it
+    /// says so: the stand enlarges a small image to 1600 px across before
+    /// reading it, and a hymnal page 373 px across, its lines thickened
+    /// four times over, lost every staff (2026-11-09).
+    static func chords(in image: CGImage, enlargedBy factor: CGFloat) -> [Found] {
         // A page whose staves are small — a photo, a thumbnail-sized
         // upload — is read at twice the size: glyphs of ten pixels are
         // shapes neither the text engine nor the shape rules can tell
@@ -494,6 +500,20 @@ enum ScoreRecognition {
         return lower
     }
 
+    /// Below this many pixels between a staff's lines, in the file as it
+    /// came, a page is too small to read its chords well, and the reader
+    /// is told so. Hymnal pages 373 and 397 px across (3.4 and 3.9) gave
+    /// 59% and 79% of their chords even read as well as they could be;
+    /// the next smallest, 4.6, 96%. Every chart of the bench is 5.9 or more
+    /// (2026-11-09).
+    static let smallestReadableSpacing: CGFloat = 4
+
+    /// How far apart a page's staff lines are, in pixels of the file as it
+    /// came: `factor`, how many times it has been enlarged since.
+    static func staffSpacing(in image: CGImage, enlargedBy factor: CGFloat = 1) -> CGFloat? {
+        staves(in: image, enlargedBy: factor).first.map { $0.staff.height * CGFloat(image.height) / 4 / factor }
+    }
+
     /// Strips just above each five-line staff, normalised — where a lead
     /// sheet prints its chords.
     static func staffBands(in image: CGImage) -> [CGRect] {
@@ -517,7 +537,7 @@ enum ScoreRecognition {
     /// which found four of the eight staves on a team's scanned chart.
     /// `factor`: how many times the page was enlarged to be read — a line
     /// printed 4 rows thick is 8 at twice the size, and still a line.
-    static func staves(in image: CGImage, enlargedBy factor: Int = 1) -> [(band: CGRect, staff: CGRect)] {
+    static func staves(in image: CGImage, enlargedBy factor: CGFloat = 1) -> [(band: CGRect, staff: CGRect)] {
         guard let gray = grayscale(image) else { return [] }
         let width = image.width, height = image.height
         guard width >= 32, height >= 32 else { return [] }
@@ -528,6 +548,8 @@ enum ScoreRecognition {
         // Per row, how many windows are 40% inked and how many 70%.
         var candidate = [Bool](repeating: false, count: height)
         var score = [Double](repeating: 0, count: height)
+        var solidWindows = [Int](repeating: 0, count: height)
+        var rowInk = [Double](repeating: 0, count: height)
         var inked = [Int](repeating: 0, count: windows)
         for y in 0..<height {
             let row = y * width
@@ -545,6 +567,8 @@ enum ScoreRecognition {
                 if fraction >= 0.7 { solid += 1 }
                 total += inked[w]
             }
+            solidWindows[y] = solid
+            rowInk[y] = Double(total) / Double(step * windows)
             if wide >= windows / 2 || solid >= 3 {
                 candidate[y] = true
                 score[y] = Double(total) / Double(step * windows)
@@ -557,8 +581,29 @@ enum ScoreRecognition {
         // twice the size, drew its lines 8-10 rows thick, and with the
         // limit taken from the width alone three of its eight staves were
         // dropped as text — whole rows of chords with them.
-        let maxThick = max(4 * factor, width / 300)
+        let maxThick = max(Int((4 * factor).rounded()), width / 300)
         var lines: [CGFloat] = []
+        // How strongly each line is inked: its run's peak.
+        var strength: [Double] = []
+        func add(_ a: Int, _ b: Int) {
+            lines.append(centre(a, b))
+            strength.append((a...b).map { score[$0] }.max() ?? 0)
+        }
+        // The rows of a run solid across half the page or more, in pieces
+        // no thicker than a line; nil when any piece is thicker.
+        func solidPieces(_ from: Int, _ to: Int) -> [(Int, Int)]? {
+            var pieces: [(Int, Int)] = []
+            var a = from
+            while a <= to {
+                guard solidWindows[a] >= windows / 2 else { a += 1; continue }
+                var b = a
+                while b + 1 <= to, solidWindows[b + 1] >= windows / 2 { b += 1 }
+                guard b - a + 1 <= maxThick else { return nil }
+                pieces.append((a, b))
+                a = b + 1
+            }
+            return pieces
+        }
         func centre(_ a: Int, _ b: Int) -> CGFloat {
             var num = 0.0, den = 0.0
             for y in a...b { num += Double(y) * (score[y] + 1e-6); den += score[y] + 1e-6 }
@@ -581,11 +626,24 @@ enum ScoreRecognition {
                     if !(n > maxThick && low < 0.7 * min(leftPeak, rightPeak)) { cut = -1 }
                 }
                 if cut > 0 {
-                    if cut - 1 >= y { lines.append(centre(y, cut - 1)) }
-                    if end >= cut + 1 { lines.append(centre(cut + 1, end)) }
+                    if cut - 1 >= y { add(y, cut - 1) }
+                    if end >= cut + 1 { add(cut + 1, end) }
+                } else if n > maxThick, let pieces = solidPieces(y, end), pieces.count >= 2 {
+                    // Two lines a spacing apart on a tiny page, blurred
+                    // into one by the enlargement, with no dip deep enough
+                    // between them.
+                    for (a, b) in pieces { add(a, b) }
                 } else {
-                    lines.append(centre(y, end))
+                    add(y, end)
                 }
+            } else {
+                // Too long for a line: a block of text — or a staff whose
+                // notes are so close that the rows between its lines are
+                // inked too, and its five lines run together. A hymnal's
+                // first system did, under a row of note heads. Its lines
+                // still show as rows solid across half the page or more,
+                // which a block of text does not.
+                for (a, b) in solidPieces(y, end) ?? [] { add(a, b) }
             }
             y = end + 1
         }
@@ -608,18 +666,57 @@ enum ScoreRecognition {
         // Four or five lines at the spacing make a staff.
         var used = [Bool](repeating: false, count: lines.count)
         var found: [(top: CGFloat, bottom: CGFloat)] = []
-        for (i, top) in lines.enumerated() where !used[i] {
-            var members = [i]
-            for k in 1...4 {
-                let want = top + CGFloat(k) * spacing
-                if let j = lines.indices.first(where: { !used[$0] && abs(lines[$0] - want) < tolerance }) {
-                    members.append(j)
-                }
+        // The longest stroke along a line, in pixels: gaps of a pixel or
+        // two — a scan's dropout — bridged.
+        func stroke(_ line: CGFloat) -> CGFloat {
+            let y0 = max(0, Int(line.rounded()) - 1), y1 = min(height - 1, Int(line.rounded()) + 1)
+            let bridge = max(2, Int(spacing / 4))
+            var best = 0, start = -1, lastInk = -1
+            for x in 0..<width {
+                var dark = false
+                for y in y0...y1 where gray[y * width + x] < 225 { dark = true; break }
+                guard dark else { continue }
+                if start < 0 || x - lastInk > bridge + 1 { start = x }
+                lastInk = x
+                best = max(best, x - start + 1)
             }
+            return CGFloat(best)
+        }
+        for (i, top) in lines.enumerated() where !used[i] {
+            // The lines at the spacing from this one down, seven places.
+            let chain: [Int?] = [i] + (1...6).map { k in
+                let want = top + CGFloat(k) * spacing
+                return lines.indices.filter { !used[$0] && abs(lines[$0] - want) < tolerance }
+                    .min { abs(lines[$0] - want) < abs(lines[$1] - want) }
+            }
+            func window(_ offset: Int) -> [Int] { chain[offset..<offset + 5].compactMap { $0 } }
+            var members = window(0)
             guard members.count >= 4 else { continue }
+            // Six or seven lines in a row: a row of small chords just
+            // above a staff inks enough of the page to pass for a line or
+            // two, and the staff was found a spacing too high, the chords
+            // cut in half (a hymnal, 2026-11-09). The five with clearly
+            // the most ink are the staff. Only close under the staff
+            // above, where the strip is cut halfway: below a wide gap the
+            // strip hangs from the staff's top line, and a staff found
+            // that high still reads its chords — moved down, the strip
+            // lost a chord set high above it.
+            func ink(_ m: [Int]) -> Double { m.map { strength[$0] }.reduce(0, +) }
+            let tight = found.last.map { top - $0.bottom < spacing * 8.5 } ?? false
+            for offset in 1...2 where tight && chain[offset] != nil {
+                let other = window(offset)
+                if other.count >= 4, ink(other) > ink(members) + 0.3 { members = other }
+            }
+            // And most of a staff's lines are drawn in one stroke ten
+            // spacings long at least — clef, key and a bar, the shortest
+            // staff a chart ends on. Lyrics set at a staff's spacing break
+            // into strokes a letter wide; a chord box's little staves are
+            // shorter (both found as staves on a hymnal page).
+            guard members.filter({ stroke(lines[$0]) >= spacing * 10 }).count >= 3 else { continue }
+            let first = lines[members[0]]
             for m in members { used[m] = true }
-            if let last = found.last, top < last.bottom + spacing * 0.5 { continue }
-            found.append((top, top + 4 * spacing))
+            if let last = found.last, first < last.bottom + spacing * 0.5 { continue }
+            found.append((first, first + 4 * spacing))
         }
 
         var bands: [(band: CGRect, staff: CGRect)] = []
@@ -632,9 +729,21 @@ enum ScoreRecognition {
             // the previous staff's lyrics, which hang two to four spacings
             // under it. When the staves are closer than that, halfway.
             let gap = staff.top - previousBottom
-            let upper = previousBottom == 0 ? max(0, staff.top - spacing * 5)
+            var upper = previousBottom == 0 ? max(0, staff.top - spacing * 5)
                 : gap >= spacing * 8.5 ? max(previousBottom + spacing * 4, staff.top - spacing * 4.5)
                 : previousBottom + gap / 2
+            // Halfway must not cut through ink: a hymnal sets its chords
+            // in a gap of three spacings, nearer the staff below than
+            // halfway allows for, and their tops were cut off. Up to the
+            // first blank row, a spacing at most.
+            if previousBottom > 0, gap < spacing * 8.5 {
+                let from = Int(upper.rounded())
+                let limit = Int(max(previousBottom + spacing * 0.5, upper - spacing).rounded(.up))
+                if from < height, from >= limit, rowInk[from] >= 0.02,
+                   let blank = stride(from: from, through: limit, by: -1).first(where: { rowInk[$0] < 0.02 }) {
+                    upper = CGFloat(blank)
+                }
+            }
             let lower = staff.top - spacing * 0.2
             if lower > upper {
                 bands.append((CGRect(x: 0, y: upper / CGFloat(height), width: 1, height: (lower - upper) / CGFloat(height)),

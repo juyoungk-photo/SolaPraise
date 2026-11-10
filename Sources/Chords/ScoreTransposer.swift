@@ -45,6 +45,11 @@ enum ScoreTransposer {
         /// Marks drawn by hand (ScoreInk), the page's size, laid over it in
         /// what is exported — as drawn, pressure and texture and all.
         var ink: UIImage? = nil
+        /// How far apart its staff lines are, in pixels of the file as it
+        /// came — nil when it was not read or has no staves. Below
+        /// ScoreRecognition.smallestReadableSpacing the reader is told the
+        /// page is too small to read well.
+        var staffSpacing: CGFloat? = nil
 
         init(image: UIImage, found: [Found], pointSize: CGSize) {
             self.image = image
@@ -90,13 +95,16 @@ enum ScoreTransposer {
                 let pages = indices.compactMap { index -> Page? in
                     guard let page = document.page(at: index) else { return nil }
                     let image = render(page)
-                    return Page(image: image,
-                                found: recognise ? image.cgImage.map(ScoreRecognition.chords(in:)) ?? [] : [],
-                                pointSize: page.bounds(for: .cropBox).size)
+                    var made = Page(image: image,
+                                    found: recognise ? image.cgImage.map(ScoreRecognition.chords(in:)) ?? [] : [],
+                                    pointSize: page.bounds(for: .cropBox).size)
+                    if recognise { made.staffSpacing = image.cgImage.flatMap { ScoreRecognition.staffSpacing(in: $0) } }
+                    return made
                 }
                 return (pages, .pdf)
             }
             guard var image = UIImage(data: data)?.normalisedOrientation() else { return nil }
+            var enlargedBy: CGFloat = 1
             // A small image — a chart saved off a web page or a messenger,
             // 600 px across — lost chords that the same chart at 1600 px
             // gave whole: 「B7」 read as 「B」, an 「E7」 gone. Enlarged first,
@@ -104,6 +112,7 @@ enum ScoreTransposer {
             let pixelWidth = image.size.width * image.scale
             if pixelWidth < 1400 {
                 let factor = 1600 / max(pixelWidth, 1)
+                enlargedBy = factor
                 // Whole pixels, opaque, white beneath: at a fractional
                 // height (966 × 795 became 1600 × 1316.8) the canvas was
                 // rounded up and its last row left half transparent, which
@@ -127,9 +136,11 @@ enum ScoreTransposer {
             let width: CGFloat = 595
             let size = CGSize(width: width,
                               height: width * image.size.height / max(image.size.width, 1))
-            return ([Page(image: image,
-                          found: recognise ? image.cgImage.map(ScoreRecognition.chords(in:)) ?? [] : [],
-                          pointSize: size)], .image)
+            var made = Page(image: image,
+                            found: recognise ? image.cgImage.map { ScoreRecognition.chords(in: $0, enlargedBy: enlargedBy) } ?? [] : [],
+                            pointSize: size)
+            if recognise { made.staffSpacing = image.cgImage.flatMap { ScoreRecognition.staffSpacing(in: $0, enlargedBy: enlargedBy) } }
+            return ([made], .image)
         }.value
     }
 

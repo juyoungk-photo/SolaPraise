@@ -2843,6 +2843,13 @@ final class ScoreStandModel: ObservableObject {
                 return
             }
             for index in state.pages.indices { state.pages[index].chords = read.pages[index].chords }
+            // Read as well as it can be, a page this small still gives a
+            // fifth to two fifths of its chords wrong or not at all: said,
+            // so a leader checks them, or finds a larger copy.
+            if let spacing = read.pages.compactMap(\.staffSpacing).min(),
+               spacing < ScoreRecognition.smallestReadableSpacing {
+                note = "악보 이미지가 작아서(오선 간격 \(String(format: "%.1f", spacing))픽셀) 코드를 일부 잘못 읽었거나 놓쳤을 수 있습니다. 코드를 확인하거나, 더 크게 찍거나 스캔한 악보를 올려 주세요."
+            }
             state.isRead = true
             state.isReading = false
             applyKeys(&state, item)

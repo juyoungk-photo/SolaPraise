@@ -34,13 +34,16 @@
 //      swiftc -O -o /tmp/benchocr \
 //          Sources/Chords/ScoreChordText.swift Sources/Chords/ScoreRecognition.swift Sources/Chords/ChordReader.swift Sources/Chords/ChordGlyphs.swift \
 //          Tools/bench-score-ocr.swift
-//      /tmp/benchocr <dir> [name …] [-v] [--sizes 1000,1500,2000]
+//      /tmp/benchocr <dir> [name …] [-v] [--sizes 1000,1500,2000] [--app]
 //
 //  -v lists every miss. --sizes reads each chart again scaled so its
 //  long side is each of those sizes: the app reads at a scale of its
 //  own, and misses have shown at some sizes and not others. --dump writes
 //  every read with its box (chart, text, x, y, w, h — normalised), to
-//  compare where two readers put the same chord.
+//  compare where two readers put the same chord. --app reads an image as
+//  the stand does (ScoreTransposer.read): one under 1400 px across
+//  enlarged to 1600 first, and the reader told by how much — a small
+//  hymnal page is never read at its own size in the app.
 //
 //  It reads with the learned reader (ChordReader) — the repository's
 //  model, or CHORDREADER_MODEL=<a compiled .mlmodelc> to judge another;
@@ -60,6 +63,8 @@ struct BenchScoreOCR {
         var args = Array(CommandLine.arguments.dropFirst())
         let verbose = args.contains("-v")
         args.removeAll { $0 == "-v" }
+        let app = args.contains("--app")
+        args.removeAll { $0 == "--app" }
         var sizes: [CGFloat?] = [nil]
         if let i = args.firstIndex(of: "--sizes"), i + 1 < args.count {
             sizes = args[i + 1].split(separator: ",").compactMap { Double($0).map { CGFloat($0) } }
@@ -71,7 +76,7 @@ struct BenchScoreOCR {
             dump = FileHandle(forWritingAtPath: args[i + 1])
             args.removeSubrange(i...(i + 1))
         }
-        guard let dir = args.first else { print("usage: benchocr <dir> [name …] [-v] [--sizes a,b,…] [--dump file]"); exit(2) }
+        guard let dir = args.first else { print("usage: benchocr <dir> [name …] [-v] [--sizes a,b,…] [--app] [--dump file]"); exit(2) }
         let only = Set(args.dropFirst())
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir + "/gt")) ?? [])
             .filter { $0.hasSuffix(".txt") }.map { String($0.dropLast(4)) }.sorted()
@@ -84,10 +89,15 @@ struct BenchScoreOCR {
             guard let truth = loadTruth("\(dir)/gt/\(name).txt"),
                   let original = loadImage(dir, name) else { print("\(name): cannot load"); continue }
             for size in sizes {
-                let image = size.flatMap { scaled(original, longSide: $0) } ?? original
+                var image = size.flatMap { scaled(original, longSide: $0) } ?? original
+                var factor: CGFloat = 1
+                if app, image.width < 1400 {
+                    factor = 1600 / CGFloat(image.width)
+                    image = scaled(image, longSide: CGFloat(max(image.width, image.height)) * factor) ?? image
+                }
                 let label = size.map { "\(name)@\(Int($0))" } ?? name
                 let t0 = Date()
-                let reads = rows(ScoreRecognition.chords(in: image))
+                let reads = rows(ScoreRecognition.chords(in: image, enlargedBy: factor))
                 let seconds = Date().timeIntervalSince(t0)
                 for r in reads {
                     let line = String(format: "%@\t%@\t%.4f\t%.4f\t%.4f\t%.4f\n", label, r.text,

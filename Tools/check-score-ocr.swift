@@ -579,6 +579,31 @@ struct CheckScoreOCR {
             } else { missing.append("\(p.text)@\(Int(p.x)),\(Int(p.lineY))") }
         }
         check("bold small page: the chords over every staff are read", missing.isEmpty, "missing \(missing)")
+
+        // How far apart its lines are in the file as it came, however it
+        // was enlarged since: the stand tells a reader a page is too small
+        // to read well by this. At a third of the size, enlarged to 1600
+        // across as the stand enlarges a small image, it is too small.
+        func resized(_ image: CGImage, width w: Int) -> CGImage? {
+            let h = image.height * w / image.width
+            guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            c.interpolationQuality = .high
+            c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return c.makeImage()
+        }
+        let own = ScoreRecognition.staffSpacing(in: image)
+        let enlarged = larger.flatMap { ScoreRecognition.staffSpacing(in: $0, enlargedBy: 2) }
+        check("bold small page: its spacing is 10 px, read as it is or at twice the size",
+              own.map { abs($0 - 10) < 0.6 } == true && enlarged.map { abs($0 - 10) < 0.6 } == true,
+              "\(String(describing: own)), \(String(describing: enlarged))")
+        let third = resized(image, width: width / 3)
+        let stand = third.flatMap { resized($0, width: 1600) }
+        let tiny = stand.flatMap { ScoreRecognition.staffSpacing(in: $0, enlargedBy: 1600 / CGFloat(width / 3)) }
+        check("bold small page at a third of the size: too small to read well, enlarged or not",
+              tiny.map { $0 < ScoreRecognition.smallestReadableSpacing && abs($0 - 10.0 / 3) < 0.5 } == true,
+              "\(String(describing: tiny))")
     }
 
     /// A HYMNAL'S SYSTEMS: a treble staff with the chords above it and a
@@ -661,6 +686,84 @@ struct CheckScoreOCR {
               "extra \(remaining.map { "\($0.original)@\(Int($0.box.minX * CGFloat(width))),\(Int($0.box.minY * CGFloat(height)))" })")
     }
 
+    /// STAVES ON A SMALL, DENSE PAGE, as a hymnal photographed prints them
+    /// (2026-11-09), drawn at three times the size and shrunk, so ink blurs
+    /// as on a photo: (1) a staff with a note head in every space, its five
+    /// lines running together into one block of ink; (2) a staff close
+    /// under another, a row of small chords between them dense enough to
+    /// pass for a line, a spacing above its top line; (3) a chord box's
+    /// row of little staves, under which no chords are read; (4) a last
+    /// staff of one bar, which is a staff.
+    static func crowdedStaves() {
+        let width = 900, height = 620, scale = 3
+        guard let context = CGContext(
+            data: nil, width: width * scale, height: height * scale, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width * scale, height: height * scale))
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        context.translateBy(x: 0, y: CGFloat(height * scale))
+        context.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+        context.setStrokeColor(CGColor(gray: 0, alpha: 1))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        func staff(_ top: CGFloat, from x0: CGFloat = 20, to x1: CGFloat = 880) {
+            context.setLineWidth(1.2)
+            for line in 0..<5 {
+                let y = top + CGFloat(line) * 10
+                context.move(to: CGPoint(x: x0, y: y)); context.addLine(to: CGPoint(x: x1, y: y))
+            }
+            for x in [x0, x1] {
+                context.move(to: CGPoint(x: x, y: top)); context.addLine(to: CGPoint(x: x, y: top + 40))
+            }
+            context.strokePath()
+        }
+        staff(80)
+        for x in stride(from: CGFloat(60), to: 860, by: 20) {
+            for dy in [CGFloat(5), 15, 25, 35] {
+                context.fillEllipse(in: CGRect(x: x, y: 80 + dy - 4.5, width: 10, height: 9))
+            }
+        }
+        staff(190)
+        staff(265)
+        let font = NSFont(name: "Helvetica-Bold", size: 17) ?? NSFont.boldSystemFont(ofSize: 17)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor(white: 0.25, alpha: 1)]
+        let chords = ["Bb7", "Eb", "Ab", "(Eb)", "Bb7", "Eb", "Bb7", "Cm", "Bb7", "Eb", "Fm", "Bb7", "Eb", "Ab", "Eb", "Bb7"]
+        var x: CGFloat = 60
+        for chord in chords {
+            let size = (chord as NSString).size(withAttributes: attributes)
+            (chord as NSString).draw(at: CGPoint(x: x, y: 266 - size.height), withAttributes: attributes)
+            x += size.width + 14
+        }
+        for x in [CGFloat(520), 640, 760] { staff(400, from: x, to: x + 80) }
+        staff(500, from: 20, to: 240)
+        guard let big = context.makeImage(),
+              let small = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            check("crowded staves renders", false); return
+        }
+        small.interpolationQuality = .high
+        small.draw(big, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let image = small.makeImage() else { check("crowded staves renders", false); return }
+
+        let staves = ScoreRecognition.staves(in: image)
+        let tops = staves.map { $0.staff.minY * CGFloat(height) }
+        func at(_ top: CGFloat) -> Bool { tops.contains { abs($0 - top) < 3 } }
+        let read = "\(tops.map { Int($0.rounded()) })"
+        check("crowded staves: a staff whose lines run together under its note heads is found", at(80), read)
+        check("crowded staves: a row of chords close above a staff is not taken for its top line",
+              at(265) && !tops.contains { $0 > 245 && $0 < 262 }, read)
+        check("crowded staves: a chord box's row of little staves is not a staff", !tops.contains { abs($0 - 400) < 12 }, read)
+        check("crowded staves: a last staff of one bar is a staff", at(500), read)
+        let row = ScoreRecognition.chords(in: image)
+            .filter { abs($0.box.midY * CGFloat(height) - 256) < 12 }
+            .sorted { $0.box.minX < $1.box.minX }
+            .map { $0.original.replacingOccurrences(of: "♭", with: "b") }
+        check("crowded staves: the row of chords close above a staff is read whole", row == chords,
+              "read \(row.joined(separator: " "))")
+    }
+
     static func main() {
         // Chords spaced as a real chart spaces them: over the syllable they
         // fall on, not evenly. Includes a slash chord, a flat, a seventh,
@@ -694,6 +797,7 @@ struct CheckScoreOCR {
         marginPage()
         boldSmallPage()
         systemPage()
+        crowdedStaves()
 
         check("a ♯ read as t, ‡ or ＃ is a sharp",
               ScoreRecognition.repairedChordWord("Gt") == "G#" && ScoreRecognition.repairedChordWord("C‡m") == "C#m"
