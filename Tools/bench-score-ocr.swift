@@ -19,12 +19,23 @@
 //                                      right: 「C G/B Am7 F」. 「?」 is a
 //                                      chord printed but unreadable — not
 //                                      scored. 「#」 starts a comment.
+//      <dir>/boxes/<name>.json         optional: every chord with its box,
+//                                      {"chords": [{"text", "box": [x, y, w,
+//                                      h] normalised from the top left,
+//                                      "alt"}], "reviewed"} — written by the
+//                                      labelling page beside the bench.
 //
 //  The truth is a sequence, not positions: it is quick to write and to
 //  check against the page, and what matters is the chords and their
 //  order. The page's reads, row by row, are aligned to it by edit
 //  distance — a substitution is a chord read wrong, a deletion one
 //  missed, an insertion one read where nothing is printed.
+//
+//  Where a chart has boxes, it is also scored by place: a printed chord is
+//  right only when a read with the same chord covers it (IoU ≥ 0.5) — the
+//  stand redraws a transposed chord where the old one was, so a chord read
+//  in the wrong place is wrong there. Alternates — a second chord stacked
+//  above another — are counted apart.
 //
 //  Chords are compared by meaning where the spelling is a matter of
 //  house style: 「Cmaj7」 = 「CM7」, 「C°」 = 「Cdim」, 「G(add9)」 = 「Gadd9」.
@@ -84,6 +95,7 @@ struct BenchScoreOCR {
         guard !names.isEmpty else { print("no gt/*.txt in \(dir)"); exit(2) }
 
         var total = Tally()
+        var placed = PlaceTally(), anyPlaced = false
         let started = Date()
         for name in names {
             guard let truth = loadTruth("\(dir)/gt/\(name).txt"),
@@ -108,6 +120,15 @@ struct BenchScoreOCR {
                 print(String(format: "%-16@ %3d printed  %3d right  %2d wrong  %2d missing  %2d extra   %.1fs",
                              label as NSString, tally.printed, tally.right, tally.wrong, tally.missing, tally.extra, seconds))
                 if verbose { for line in misses { print("           \(line)") } }
+                if let boxes = loadBoxes("\(dir)/boxes/\(name).json") {
+                    let (place, notes) = scorePlaces(truth: boxes.chords, reads: reads)
+                    print(String(format: "%-16@ %3d boxed    %3d right  %2d wrong  %2d missing  %2d extra%@%@",
+                                 "  by place" as NSString, place.printed, place.right, place.wrong, place.missing, place.extra,
+                                 place.alts > 0 ? String(format: "   alt %d/%d", place.altRight, place.alts) : "",
+                                 boxes.reviewed ? "" : "   (draft)"))
+                    if verbose { for line in notes { print("           \(line)") } }
+                    placed.add(place); anyPlaced = true
+                }
                 total.printed += tally.printed; total.right += tally.right; total.wrong += tally.wrong
                 total.missing += tally.missing; total.extra += tally.extra
             }
@@ -116,6 +137,85 @@ struct BenchScoreOCR {
                      total.printed, total.right, total.wrong, total.missing, total.extra,
                      total.printed > 0 ? Double(total.right) * 100 / Double(total.printed) : 0,
                      Date().timeIntervalSince(started)))
+        if anyPlaced {
+            print(String(format: "by place         %3d boxed    %3d right  %2d wrong  %2d missing  %2d extra   %.1f%% right%@",
+                         placed.printed, placed.right, placed.wrong, placed.missing, placed.extra,
+                         placed.printed > 0 ? Double(placed.right) * 100 / Double(placed.printed) : 0,
+                         placed.alts > 0 ? String(format: "   alt %d/%d", placed.altRight, placed.alts) : ""))
+        }
+    }
+
+    // MARK: - Scored by place
+
+    struct Boxed: Decodable {
+        struct Chord: Decodable { let text: String; let box: [Double]; let alt: Bool? }
+        let chords: [Chord]
+        let reviewed: Bool?
+    }
+
+    struct PlaceTally {
+        var printed = 0, right = 0, wrong = 0, missing = 0, extra = 0, alts = 0, altRight = 0
+        mutating func add(_ o: PlaceTally) {
+            printed += o.printed; right += o.right; wrong += o.wrong; missing += o.missing; extra += o.extra
+            alts += o.alts; altRight += o.altRight
+        }
+    }
+
+    static func loadBoxes(_ path: String) -> (chords: [(text: String, box: CGRect, alt: Bool)], reviewed: Bool)? {
+        guard let data = FileManager.default.contents(atPath: path),
+              let file = try? JSONDecoder().decode(Boxed.self, from: data) else { return nil }
+        let chords = file.chords.compactMap { c -> (text: String, box: CGRect, alt: Bool)? in
+            guard c.box.count == 4 else { return nil }
+            return (c.text, CGRect(x: c.box[0], y: c.box[1], width: c.box[2], height: c.box[3]), c.alt ?? false)
+        }
+        return (chords, file.reviewed ?? false)
+    }
+
+    /// Each printed chord paired with the read that covers it most, the
+    /// likeliest pairs first: a read the same chord as a box it covers
+    /// goes to that box before one that only overlaps more.
+    static func scorePlaces(truth: [(text: String, box: CGRect, alt: Bool)], reads: [Read]) -> (PlaceTally, [String]) {
+        func iou(_ a: CGRect, _ b: CGRect) -> CGFloat {
+            let i = a.intersection(b)
+            guard !i.isNull, i.width > 0, i.height > 0 else { return 0 }
+            let inter = i.width * i.height
+            return inter / (a.width * a.height + b.width * b.height - inter)
+        }
+        var pairs: [(t: Int, r: Int, iou: CGFloat, same: Bool)] = []
+        for (t, want) in truth.enumerated() where want.text != "?" {
+            for (r, read) in reads.enumerated() {
+                let o = iou(want.box, read.box)
+                if o >= 0.5 { pairs.append((t, r, o, same(want.text, read.text))) }
+            }
+        }
+        pairs.sort { $0.same != $1.same ? $0.same : $0.iou > $1.iou }
+        var takenT = Set<Int>(), takenR = Set<Int>(), tally = PlaceTally(), notes: [String] = []
+        for p in pairs where !takenT.contains(p.t) && !takenR.contains(p.r) {
+            takenT.insert(p.t); takenR.insert(p.r)
+            let want = truth[p.t]
+            if p.same {
+                tally.right += 1
+                if want.alt { tally.altRight += 1 }
+            } else {
+                tally.wrong += 1
+                notes.append("\(want.alt ? "alt " : "")\(want.text) read as \(reads[p.r].text)  at \(at(want.box))")
+            }
+        }
+        for (t, want) in truth.enumerated() where want.text != "?" {
+            tally.printed += 1
+            if want.alt { tally.alts += 1 }
+            if !takenT.contains(t) {
+                tally.missing += 1
+                notes.append("\(want.alt ? "alt " : "")\(want.text) missing  at \(at(want.box))")
+            }
+        }
+        // A read over a box marked 「?」 — printed, not legible — is no extra.
+        let unreadable = truth.filter { $0.text == "?" }.map(\.box)
+        for (r, read) in reads.enumerated() where !takenR.contains(r) && !unreadable.contains(where: { iou($0, read.box) >= 0.5 }) {
+            tally.extra += 1
+            notes.append("extra \(read.text)  at \(at(read.box))")
+        }
+        return (tally, notes)
     }
 
     /// The page's reads in reading order: rows by height, each left to right.
