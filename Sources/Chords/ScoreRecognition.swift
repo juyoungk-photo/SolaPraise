@@ -35,15 +35,26 @@ enum ScoreRecognition {
     /// 9, credit lines; Tools/ml/RUNS.md), and two chords with a box
     /// between them both read. 20: a page's line spacing no longer depends
     /// on the launch — a tie went to whichever gap the dictionary gave first.
-    static let version = 20
+    /// 21: what the model read is not dropped for standing near the clef or
+    /// touching the staff, nor given a ♭ for a stem beside it.
+    static let version = 21
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {
-        let id = UUID()
+        /// Kept when a read's box is refitted or its text repaired: what
+        /// read it — the model, or a page-wide pass — goes by this id.
+        let id: UUID
         let original: String
         /// Normalised image coordinates, origin top-left.
         let box: CGRect
         let confidence: Float
+
+        init(id: UUID = UUID(), original: String, box: CGRect, confidence: Float) {
+            self.id = id
+            self.original = original
+            self.box = box
+            self.confidence = confidence
+        }
 
         static func == (l: Found, r: Found) -> Bool { l.id == r.id }
     }
@@ -267,7 +278,7 @@ enum ScoreRecognition {
                     let tight = CGRect(x: item.box.minX, y: top - margin, width: item.box.width,
                                        height: bottom - top + margin * 2).intersection(item.box)
                     guard !tight.isNull, tight.height < item.box.height * 0.9 else { return item }
-                    return Found(original: item.original, box: tight, confidence: item.confidence)
+                    return Found(id: item.id, original: item.original, box: tight, confidence: item.confidence)
                 }
                 // A box still taller than the chords beside it — its letters
                 // touch the lyric above, so no blank row parts them — takes
@@ -281,7 +292,7 @@ enum ScoreRecognition {
                     guard peers.count >= 2,
                           let top = median(peers.map(\.box.minY)), let bottom = median(peers.map(\.box.maxY)),
                           bottom > top else { return item }
-                    return Found(original: item.original,
+                    return Found(id: item.id, original: item.original,
                                  box: CGRect(x: item.box.minX, y: top, width: item.box.width, height: bottom - top),
                                  confidence: item.confidence)
                 }
@@ -290,12 +301,20 @@ enum ScoreRecognition {
             // is where the measure number goes, and an italic 「27」 read as
             // 「A」. A system's first chord sits over its first note, clear
             // of the clef by more than two line-gaps.
+            //
+            // Neither this nor the next rule judges what the model read:
+            // it has learnt bar numbers and the staff, and these rules,
+            // made for the page-wide passes, only took its right reads away
+            // — a line's first chord near the clef at a small size, a chord
+            // printed touching the top line (2026-11-10: 5 and 2 chords, no
+            // false read gained).
+            let byModel = { (item: Found) in learned != nil && glyphRead.contains(item.id) }
             for staff in staves.map(\.staff) {
                 guard let start = staffStart(staff, in: image) else { continue }
                 let gap = staff.height / 4
                 let gapX = gap * CGFloat(image.height) / CGFloat(image.width)
                 dropping("over the clef") { item in
-                    item.original.count == 1
+                    !byModel(item) && item.original.count == 1
                         && item.box.midY > staff.minY - gap * 7 && item.box.midY < staff.minY + gap
                         && item.box.minX < start + gapX * 2
                 }
@@ -304,7 +323,7 @@ enum ScoreRecognition {
             // is notation: on the iPhone the key signature's ♯, on the top
             // line, was read as 「F」 and became a chord at every staff.
             dropping("inside a staff") { item in
-                staves.contains { $0.staff.minY < item.box.midY && item.box.midY < $0.staff.maxY }
+                !byModel(item) && staves.contains { $0.staff.minY < item.box.midY && item.box.midY < $0.staff.maxY }
             }
             // The same sharp, read with its box cut off at the top line: by
             // its box it sits above the staff. By its ink it runs through
@@ -332,11 +351,14 @@ enum ScoreRecognition {
         // 「B♭」 with its small ♭ glued to the B, read by whichever pass as
         // the letter alone — or the ♭ as an l, repaired to a ♯. The glyph
         // reader sees it in a strip it reads; this is for the rest, read
-        // page-wide or in a strip the reader skipped (2026-11-07).
+        // page-wide or in a strip the reader skipped (2026-11-07). Not
+        // what the model read: a note's stem just after its 「C」 was taken
+        // for that ♭ (2026-11-10).
         found = found.map { item in
+            if learned != nil, glyphRead.contains(item.id) { return item }
             guard let flat = gluedFlat(item, in: image) else { return item }
             if trace { print("  glued flat: \(item.original) → \(flat)") }
-            return Found(original: flat, box: item.box, confidence: item.confidence)
+            return Found(id: item.id, original: flat, box: item.box, confidence: item.confidence)
         }
 
         return found.sorted {
