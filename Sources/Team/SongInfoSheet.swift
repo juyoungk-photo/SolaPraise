@@ -12,6 +12,11 @@
 //  video's, or a song that should be the 헌금송, is corrected where it is
 //  seen. Without the right to edit, the same screen only shows.
 //
+//  The 진행 is set from the 악보 (`editsForm`), where the song is read —
+//  with 「녹음에서 진행 제안」 there, beside the chart it follows. From the
+//  순서 it is shown as set, with the way to the 악보 (user, 2026-11-14:
+//  "여기서 정하기 힘들고, viewer에서 정하면 그걸 여기 보여주면").
+//
 
 import SwiftUI
 
@@ -26,6 +31,9 @@ struct SongInfoSheet: View {
     var onSignIn: (() -> Void)?
     var onOpenChart: (() -> Void)?
     var onPlay: (() -> Void)?
+    /// The 진행 is edited here — opened from the 악보. From the 순서 it
+    /// only shows, with 「악보에서 진행 정하기」.
+    var editsForm = false
     /// 「녹음에서 진행 제안」: a recording followed through the song's chart.
     var onSuggestForm: ((URL, @escaping @Sendable (Double, String) -> Void) async -> RecordingForm.Outcome)?
     let onSave: (_ title: String, _ key: String, _ role: SongRole, _ form: SongForm?) async -> String?
@@ -120,23 +128,29 @@ struct SongInfoSheet: View {
                 } footer: {
                     Text("같은 영상이 다음에 들어올 때도 이 제목으로 들어갑니다.")
                 }
+                // Other ways to read the title the song came in with — a
+                // video's 「곡 | 팀 | 앨범」 split differently. Said as what
+                // they are: 「다른 읽기」 left a reader guessing.
                 let others = PlanSongTitle.candidates(item.title).filter { $0 != title }
                 if canEdit, !others.isEmpty {
-                    Section("다른 읽기") {
+                    Section {
                         ForEach(others, id: \.self) { candidate in
                             Button(candidate) { title = candidate }
                         }
+                    } header: {
+                        Text("제목 후보")
+                    } footer: {
+                        Text("처음 들어온 영상 제목에서 뽑은 다른 이름입니다. 누르면 위 제목이 바뀝니다.")
                     }
                 }
-                Section("키") {
-                    TextField("예: G", text: $key)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .disabled(!canEdit)
-                }
+                keySection
 
-                // Nothing to show to someone who cannot edit and no 진행 yet.
-                if canEdit || form != nil { formSection }
+                if editsForm {
+                    // Nothing to show to someone who cannot edit and no 진행 yet.
+                    if canEdit || form != nil { formSection }
+                } else {
+                    formShown
+                }
 
                 if !canEdit {
                     Section {
@@ -178,6 +192,100 @@ struct SongInfoSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    /// 키: tapped, not typed — twelve keys, major or minor, and none. A key
+    /// written otherwise on the sheet (「G-A」, 「Ab→A」) is kept as it is and
+    /// shown above them until one is tapped.
+    private var keySection: some View {
+        let parsed = Self.keyParts(key)
+        return Section {
+            if !key.isEmpty, parsed == nil {
+                LabeledContent("시트에 적힌 키", value: key)
+            }
+            ChipFlow(spacing: 6, lineSpacing: 6) {
+                ForEach(Self.keyRoots, id: \.self) { root in
+                    let symbol = root + (parsed?.minor == true ? "m" : "")
+                    let chosen = parsed?.root == root
+                    Button { key = symbol } label: {
+                        Text(ChordDisplay.signed(symbol))
+                            .font(.body.weight(chosen ? .bold : .regular))
+                            .frame(minWidth: 34)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(chosen ? .accentColor : .secondary)
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+            }
+            .disabled(!canEdit)
+            HStack {
+                Picker("장조 · 단조", selection: Binding(
+                    get: { parsed?.minor ?? false },
+                    set: { minor in if let root = parsed?.root { key = root + (minor ? "m" : "") } })) {
+                    Text("장조").tag(false)
+                    Text("단조 (m)").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .disabled(!canEdit || parsed == nil)
+                if canEdit, !key.isEmpty {
+                    Button("지우기") { key = "" }.font(.callout)
+                }
+            }
+        } header: {
+            Text("키")
+        }
+    }
+
+    static let keyRoots = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+
+    /// A key as one of the twelve, sharps and flats folded to how the list
+    /// spells them; nil for anything else.
+    static func keyParts(_ text: String) -> (root: String, minor: Bool)? {
+        var value = text.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: "♭", with: "b").replacingOccurrences(of: "♯", with: "#")
+        guard !value.isEmpty else { return nil }
+        var minor = false
+        if value.hasSuffix("m") { minor = true; value.removeLast() }
+        let same = ["C#": "Db", "D#": "Eb", "Gb": "F#", "G#": "Ab", "A#": "Bb"]
+        let root = same[value] ?? value
+        return keyRoots.contains(root) ? (root, minor) : nil
+    }
+
+    /// The 진행 as set from the 악보, read here — or where to set it.
+    @ViewBuilder
+    private var formShown: some View {
+        Section {
+            if let parts = form?.parts {
+                ChipFlow(spacing: 6, lineSpacing: 6) {
+                    ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                        if part.newRound, index > 0 {
+                            Text("|").font(.title3.weight(.light)).foregroundStyle(.secondary)
+                        }
+                        VStack(spacing: 1) {
+                            Text(part.name + (part.times > 1 ? "×\(part.times)" : ""))
+                                .font(.body.monospaced().weight(.semibold))
+                            if let note = part.note {
+                                Text(note).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.18)))
+                        .accessibilityLabel(part.spoken)
+                    }
+                }
+            } else {
+                Text("아직 정하지 않았습니다.").foregroundStyle(.secondary)
+            }
+            if canEdit, let onOpenChart {
+                Button { onOpenChart() } label: {
+                    Label(form == nil ? "악보에서 진행 정하기" : "악보에서 진행 고치기", systemImage: "music.note.list")
+                }
+            }
+        } header: {
+            Text("진행")
+        } footer: {
+            Text("진행은 악보를 보며 정합니다 — 악보 화면의 진행 줄이나 메뉴(···)의 「진행 정하기」에서. 녹음에서 진행 제안도 거기 있습니다.")
+        }
     }
 
     /// 진행: the parts as played, tapped together from the palette or

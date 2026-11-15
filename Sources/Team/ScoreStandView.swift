@@ -2114,7 +2114,13 @@ struct ScoreStandView: View {
                               exportSet: {
                                   await model.exportSet(contiItems, title: setTitle, fileName: setFileName,
                                                         captions: setCaptions, notices: notices, upload: uploadSet)
-                              })
+                              },
+                              // 진행 정하기, for a song of the service — the
+                              // way in before it has a 진행 band to tap.
+                              setForm: songInfo?(item.song, {}) != nil
+                                  ? { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { infoSong = StandSong(id: item.song) } }
+                                  : nil,
+                              hasForm: givenNotices[item.song].map(SongForm.hasForm) ?? false)
     }
 
     /// Previous and next song, side by side at the right edge.
@@ -4624,6 +4630,8 @@ private struct StandShareMenu: View {
     /// The whole 콘티 as one file, when there is more than one song.
     let setLabel: String?
     let exportSet: () async -> Void
+    var setForm: (() -> Void)?
+    var hasForm = false
 
     var body: some View {
         // One song, or the whole 콘티 as one file — to share, or keep in
@@ -4664,6 +4672,13 @@ private struct StandShareMenu: View {
             if let setLabel {
                 Button { Task { await exportSet() } } label: {
                     Label(setLabel, systemImage: "doc.on.doc")
+                }
+            }
+            if let setForm {
+                Section("이 곡") {
+                    Button(action: setForm) {
+                        Label(hasForm ? "진행 고치기 · 녹음에서 제안" : "진행 정하기 · 녹음에서 제안", systemImage: "list.number")
+                    }
                 }
             }
             if let showsForm {

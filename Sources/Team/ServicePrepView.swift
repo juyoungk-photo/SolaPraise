@@ -1074,7 +1074,6 @@ struct ServicePrepView: View {
                 ? { after { makingConti = false; openStand(service, startSong: item.title) } }
                 : made.map { chart in { after { openChart = chart } } },
             onPlay: item.videoId.map { id in { songInfo = nil; play(item, in: service, videoId: id) } },
-            onSuggestForm: { url, report in await suggestForm(url, for: item, in: service, report: report) },
             onSave: { title, key, role, form in
                 guard let sheetId else { return "팀 시트가 연결되어 있지 않습니다." }
                 let failure = await team.editPlanSong(item, in: service, title: title,
@@ -1097,6 +1096,7 @@ struct ServicePrepView: View {
                 item: item,
                 churchPrayer: team.churchNote(for: service)?.offeringPrayer,
                 canEdit: true,
+                editsForm: true,
                 onSuggestForm: { url, report in await suggestForm(url, for: item, in: service, report: report) },
                 onSave: { title, key, role, form in
                     guard let sheetId else { return "팀 시트가 연결되어 있지 않습니다." }
