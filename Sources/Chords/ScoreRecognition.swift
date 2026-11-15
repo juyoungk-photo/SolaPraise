@@ -37,7 +37,9 @@ enum ScoreRecognition {
     /// on the launch — a tie went to whichever gap the dictionary gave first.
     /// 21: what the model read is not dropped for standing near the clef or
     /// touching the staff, nor given a ♭ for a stem beside it.
-    static let version = 21
+    /// 22: staves found under dense notes — lines also found from thin
+    /// runs of ink, at the spacing the page's columns measure.
+    static let version = 22
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {
@@ -545,6 +547,43 @@ enum ScoreRecognition {
         staves(in: image).map(\.band)
     }
 
+    /// A page's staff lines measured down its columns, as optical music
+    /// recognition measures them: in each column every run of ink and the
+    /// run of paper after it. The commonest pair, ink and paper, is one
+    /// line to the next — the spacing — and the commonest run of ink in
+    /// those pairs is a line's thickness. Notes, beams and text make runs
+    /// of every length, but none as often as five lines across a page do.
+    /// Zero where no column has two runs of ink.
+    static func lineRuns(_ gray: [UInt8], width: Int, height: Int, columns: Range<Int>) -> (pair: Int, thickness: Int) {
+        let cap = 160
+        var pairs = [Int](repeating: 0, count: 2 * cap + 1)
+        // Runs of ink by the pair they begin: pair × (cap + 1) + ink.
+        var inkOfPair = [Int](repeating: 0, count: (2 * cap + 1) * (cap + 1))
+        for x in columns {
+            var y = 0, ink = 0
+            while y < height {
+                var paper = 0
+                while y < height, gray[y * width + x] >= 225 { paper += 1; y += 1 }
+                if ink > 0, y < height, ink <= cap, paper <= cap {
+                    pairs[ink + paper] += 1
+                    inkOfPair[(ink + paper) * (cap + 1) + ink] += 1
+                }
+                ink = 0
+                while y < height, gray[y * width + x] < 225 { ink += 1; y += 1 }
+            }
+        }
+        var pair = 0
+        for p in 3..<pairs.count where pairs[p] > pairs[pair] { pair = p }
+        guard pair > 0 else { return (0, 0) }
+        var thickness = 0, most = 0
+        for ink in 1...cap {
+            var n = 0
+            for p in (pair - 1)...min(2 * cap, pair + 1) { n += inkOfPair[p * (cap + 1) + ink] }
+            if n > most { most = n; thickness = ink }
+        }
+        return (pair, thickness)
+    }
+
     /// Each five-line staff on the page — its lines, top to bottom — and
     /// the strip above it where its chords sit. Normalised.
     ///
@@ -562,6 +601,16 @@ enum ScoreRecognition {
     /// which found four of the eight staves on a team's scanned chart.
     /// `factor`: how many times the page was enlarged to be read — a line
     /// printed 4 rows thick is 8 at twice the size, and still a line.
+    ///
+    /// UNDER DENSE NOTES every row of a staff is inked — note heads, beams,
+    /// and a JPEG's grey around them — and its lines run together into
+    /// one block, dropped as text: a blog page read 0 of its 24 chords,
+    /// its five staves found as one, with a spacing of 3.8 px against 8.5
+    /// (2026-11-14). So the lines are also looked for in thin ink only —
+    /// runs down a column no thicker than a staff line (`lineRuns`),
+    /// which a note head or a beam is not — and the lines found either way
+    /// are taken together. On 763 blog pages, the chords lying in a strip
+    /// that is read went from 91.9% to 95.4%.
     static func staves(in image: CGImage, enlargedBy factor: CGFloat = 1) -> [(band: CGRect, staff: CGRect)] {
         guard let gray = grayscale(image) else { return [] }
         let width = image.width, height = image.height
@@ -570,108 +619,156 @@ enum ScoreRecognition {
         let windows = 16
         let left = width * 3 / 100, right = width * 97 / 100
         let step = max(1, (right - left) / windows)
-        // Per row, how many windows are 40% inked and how many 70%.
-        var candidate = [Bool](repeating: false, count: height)
-        var score = [Double](repeating: 0, count: height)
-        var solidWindows = [Int](repeating: 0, count: height)
+        let runs = lineRuns(gray, width: width, height: height, columns: left..<right)
+        // Ink in runs down its column no thicker than a line, and half as
+        // thick again: a scan's line is a row thicker in places.
+        let thinRun = runs.thickness + max(1, runs.thickness / 2)
+        var thin = [Bool](repeating: false, count: width * height)
+        if runs.pair > 0 {
+            for x in left..<right {
+                var y = 0
+                while y < height {
+                    while y < height, gray[y * width + x] >= 225 { y += 1 }
+                    let start = y
+                    while y < height, gray[y * width + x] < 225 { y += 1 }
+                    if y > start, y - start <= thinRun { for k in start..<y { thin[k * width + x] = true } }
+                }
+            }
+        }
+        // Per row, how many windows are 40% inked and how many 70% — by
+        // all its ink, and by its thin ink alone. Thin ink is a line less
+        // the notes on it, so a quarter of a window is enough: between
+        // the lines of the densest staff there is almost none.
+        struct Rows {
+            var candidate: [Bool], score: [Double], solidWindows: [Int]
+            init(_ height: Int) {
+                candidate = [Bool](repeating: false, count: height)
+                score = [Double](repeating: 0, count: height)
+                solidWindows = [Int](repeating: 0, count: height)
+            }
+            mutating func judge(_ y: Int, _ inked: [Int], step: Int, wide share: Double) {
+                var wide = 0, solid = 0, total = 0
+                for n in inked {
+                    let fraction = Double(n) / Double(step)
+                    if fraction >= share { wide += 1 }
+                    if fraction >= 0.7 { solid += 1 }
+                    total += n
+                }
+                solidWindows[y] = solid
+                if wide >= inked.count / 2 || solid >= 3 {
+                    candidate[y] = true
+                    score[y] = Double(total) / Double(step * inked.count)
+                }
+            }
+        }
+        var all = Rows(height), thinOnly = Rows(height)
         var rowInk = [Double](repeating: 0, count: height)
-        var inked = [Int](repeating: 0, count: windows)
+        var inked = [Int](repeating: 0, count: windows), inkedThin = [Int](repeating: 0, count: windows)
         for y in 0..<height {
             let row = y * width
-            for w in 0..<windows { inked[w] = 0 }
             for w in 0..<windows {
                 let x0 = left + w * step, x1 = min(right, x0 + step)
-                var n = 0
-                for x in x0..<x1 where gray[row + x] < 225 { n += 1 }
+                var n = 0, t = 0
+                for x in x0..<x1 where gray[row + x] < 225 {
+                    n += 1
+                    if thin[row + x] { t += 1 }
+                }
                 inked[w] = n
+                inkedThin[w] = t
             }
-            var wide = 0, solid = 0, total = 0
-            for w in 0..<windows {
-                let fraction = Double(inked[w]) / Double(step)
-                if fraction >= 0.4 { wide += 1 }
-                if fraction >= 0.7 { solid += 1 }
-                total += inked[w]
-            }
-            solidWindows[y] = solid
-            rowInk[y] = Double(total) / Double(step * windows)
-            if wide >= windows / 2 || solid >= 3 {
-                candidate[y] = true
-                score[y] = Double(total) / Double(step * windows)
-            }
+            all.judge(y, inked, step: step, wide: 0.4)
+            if runs.pair > 0 { thinOnly.judge(y, inkedThin, step: step, wide: 0.25) }
+            rowInk[y] = Double(inked.reduce(0, +)) / Double(step * windows)
         }
 
         // Candidate rows into lines.
+        func lines(_ rows: Rows, maxThick: Int) -> [(line: CGFloat, strength: Double)] {
+            let candidate = rows.candidate, score = rows.score, solidWindows = rows.solidWindows
+            // How strongly each line is inked: its run's peak.
+            var found: [(line: CGFloat, strength: Double)] = []
+            func add(_ a: Int, _ b: Int) {
+                found.append((centre(a, b), (a...b).map { score[$0] }.max() ?? 0))
+            }
+            // The rows of a run solid across half the page or more, in pieces
+            // no thicker than a line; nil when any piece is thicker.
+            func solidPieces(_ from: Int, _ to: Int) -> [(Int, Int)]? {
+                var pieces: [(Int, Int)] = []
+                var a = from
+                while a <= to {
+                    guard solidWindows[a] >= windows / 2 else { a += 1; continue }
+                    var b = a
+                    while b + 1 <= to, solidWindows[b + 1] >= windows / 2 { b += 1 }
+                    guard b - a + 1 <= maxThick else { return nil }
+                    pieces.append((a, b))
+                    a = b + 1
+                }
+                return pieces
+            }
+            func centre(_ a: Int, _ b: Int) -> CGFloat {
+                var num = 0.0, den = 0.0
+                for y in a...b { num += Double(y) * (score[y] + 1e-6); den += score[y] + 1e-6 }
+                return CGFloat(num / den)
+            }
+            var y = 0
+            while y < height {
+                guard candidate[y] else { y += 1; continue }
+                var end = y
+                while end + 1 < height, candidate[end + 1] { end += 1 }
+                let n = end - y + 1
+                if n <= maxThick * 2 {
+                    // Two lines a beam joined read as one run with a dip in it.
+                    var cut = -1
+                    if n >= 4 {
+                        var low = Double.infinity
+                        for k in (y + 1)..<end where score[k] < low { low = score[k]; cut = k }
+                        let leftPeak = (y..<cut).map { score[$0] }.max() ?? 0
+                        let rightPeak = ((cut + 1)...end).map { score[$0] }.max() ?? 0
+                        if !(n > maxThick && low < 0.7 * min(leftPeak, rightPeak)) { cut = -1 }
+                    }
+                    if cut > 0 {
+                        if cut - 1 >= y { add(y, cut - 1) }
+                        if end >= cut + 1 { add(cut + 1, end) }
+                    } else if n > maxThick, let pieces = solidPieces(y, end), pieces.count >= 2 {
+                        // Two lines a spacing apart on a tiny page, blurred
+                        // into one by the enlargement, with no dip deep enough
+                        // between them.
+                        for (a, b) in pieces { add(a, b) }
+                    } else {
+                        add(y, end)
+                    }
+                } else {
+                    // Too long for a line: a block of text — or a staff whose
+                    // notes are so close that the rows between its lines are
+                    // inked too, and its five lines run together. A hymnal's
+                    // first system did, under a row of note heads. Its lines
+                    // still show as rows solid across half the page or more,
+                    // which a block of text does not.
+                    for (a, b) in solidPieces(y, end) ?? [] { add(a, b) }
+                }
+                y = end + 1
+            }
+            return found
+        }
         // A line is a few rows thick; at twice the size, a few more. The
         // width alone does not say so: a hymnal page 741 wide, read at
         // twice the size, drew its lines 8-10 rows thick, and with the
         // limit taken from the width alone three of its eight staves were
         // dropped as text — whole rows of chords with them.
         let maxThick = max(Int((4 * factor).rounded()), width / 300)
-        var lines: [CGFloat] = []
-        // How strongly each line is inked: its run's peak.
-        var strength: [Double] = []
-        func add(_ a: Int, _ b: Int) {
-            lines.append(centre(a, b))
-            strength.append((a...b).map { score[$0] }.max() ?? 0)
-        }
-        // The rows of a run solid across half the page or more, in pieces
-        // no thicker than a line; nil when any piece is thicker.
-        func solidPieces(_ from: Int, _ to: Int) -> [(Int, Int)]? {
-            var pieces: [(Int, Int)] = []
-            var a = from
-            while a <= to {
-                guard solidWindows[a] >= windows / 2 else { a += 1; continue }
-                var b = a
-                while b + 1 <= to, solidWindows[b + 1] >= windows / 2 { b += 1 }
-                guard b - a + 1 <= maxThick else { return nil }
-                pieces.append((a, b))
-                a = b + 1
+        var merged = lines(all, maxThick: maxThick)
+        // The lines thin ink shows where all the ink showed none: the ones
+        // dense notes ran together. Thin ink alone loses lines too — on a
+        // small page a note head is hardly thicker than a line, and the
+        // line under it goes — so it adds to what all the ink found.
+        if runs.pair > 0 {
+            let near = max(1.5, CGFloat(runs.pair) / 4)
+            for line in lines(thinOnly, maxThick: max(2, thinRun)) where !merged.contains(where: { abs($0.line - line.line) < near }) {
+                merged.append(line)
             }
-            return pieces
+            merged.sort { $0.line < $1.line }
         }
-        func centre(_ a: Int, _ b: Int) -> CGFloat {
-            var num = 0.0, den = 0.0
-            for y in a...b { num += Double(y) * (score[y] + 1e-6); den += score[y] + 1e-6 }
-            return CGFloat(num / den)
-        }
-        var y = 0
-        while y < height {
-            guard candidate[y] else { y += 1; continue }
-            var end = y
-            while end + 1 < height, candidate[end + 1] { end += 1 }
-            let n = end - y + 1
-            if n <= maxThick * 2 {
-                // Two lines a beam joined read as one run with a dip in it.
-                var cut = -1
-                if n >= 4 {
-                    var low = Double.infinity
-                    for k in (y + 1)..<end where score[k] < low { low = score[k]; cut = k }
-                    let leftPeak = (y..<cut).map { score[$0] }.max() ?? 0
-                    let rightPeak = ((cut + 1)...end).map { score[$0] }.max() ?? 0
-                    if !(n > maxThick && low < 0.7 * min(leftPeak, rightPeak)) { cut = -1 }
-                }
-                if cut > 0 {
-                    if cut - 1 >= y { add(y, cut - 1) }
-                    if end >= cut + 1 { add(cut + 1, end) }
-                } else if n > maxThick, let pieces = solidPieces(y, end), pieces.count >= 2 {
-                    // Two lines a spacing apart on a tiny page, blurred
-                    // into one by the enlargement, with no dip deep enough
-                    // between them.
-                    for (a, b) in pieces { add(a, b) }
-                } else {
-                    add(y, end)
-                }
-            } else {
-                // Too long for a line: a block of text — or a staff whose
-                // notes are so close that the rows between its lines are
-                // inked too, and its five lines run together. A hymnal's
-                // first system did, under a row of note heads. Its lines
-                // still show as rows solid across half the page or more,
-                // which a block of text does not.
-                for (a, b) in solidPieces(y, end) ?? [] { add(a, b) }
-            }
-            y = end + 1
-        }
+        let lines = merged.map(\.line)
+        let strength = merged.map(\.strength)
         guard lines.count >= 4 else { return [] }
 
         // The spacing: the commonest gap between lines, refined.
@@ -686,7 +783,12 @@ enum ScoreRecognition {
         // A tie goes to the smaller gap, a staff's own spacing, not the
         // one between staves. Left to the dictionary's order — new each
         // launch — a small page's spacing came out 3 one run and 7 the next.
-        let mode = CGFloat(histogram.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }!.key)
+        var mode = CGFloat(histogram.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }!.key)
+        // Unless the columns measured it: lines found in pieces — a staff
+        // under dense notes — leave gaps of every size, and the commonest
+        // was half the spacing (3.8 px against 8.5 on a blog page).
+        let pair = CGFloat(runs.pair)
+        if runs.pair > 0, gaps.contains(where: { abs($0 - pair) <= pair * 0.25 }) { mode = pair }
         let near = gaps.filter { abs($0 - mode) <= mode * 0.25 }
         let spacing = near.reduce(0, +) / CGFloat(near.count)
         let tolerance = max(1.5, spacing * 0.3)
