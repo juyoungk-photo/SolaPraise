@@ -2826,6 +2826,7 @@ final class ScoreStandModel: ObservableObject {
         // A shift the reader chose on this device wins over the default —
         // and nothing is shifted before there are chords to shift.
         state.shift = state.isRead ? (Self.savedShift(for: item.id) ?? state.defaultShift ?? 0) : 0
+        state.showsOriginal = state.isRead && Self.savedOriginal(for: item.id)
     }
 
     private var readingTasks: [String: Task<Void, Never>] = [:]
@@ -2888,9 +2889,8 @@ final class ScoreStandModel: ObservableObject {
 
     /// The key the chart is now in, for the 예배표 to show beside the song.
     private func recordKey(_ item: ScoreStandItem) {
-        guard var state = states[item.id], state.scoreRoot != nil else { return }
-        // The key it is played in, even while 원본 is being looked at.
-        state.showsOriginal = false
+        guard let state = states[item.id], state.scoreRoot != nil else { return }
+        // 원본 is the key it is played in: chosen, it is the printed key.
         ScoreKeyStore.set(Self.keyName(state), for: item.attachment.fileId)
     }
 
@@ -2918,6 +2918,7 @@ final class ScoreStandModel: ObservableObject {
             state.shift = Self.stepped(state.shift, delta)
             state.showsOriginal = false
         }
+        Self.saveOriginal(false, for: item.id)
         if let shift = states[item.id]?.shift { Self.saveShift(shift, for: item.id) }
         recordKey(item)
     }
@@ -2927,6 +2928,7 @@ final class ScoreStandModel: ObservableObject {
             state.shift = state.defaultShift ?? 0
             state.showsOriginal = false
         }
+        Self.saveOriginal(false, for: item.id)
         Self.saveShift(nil, for: item.id)
         recordKey(item)
     }
@@ -2939,8 +2941,13 @@ final class ScoreStandModel: ObservableObject {
         recordKey(item)
     }
 
+    /// 원본 is kept, as a key is: left on, it says the song is played
+    /// from the print — so the 콘티 PDF and the 콘티 put up take the page as
+    /// printed, in its own key (user, 2026-11-14).
     func toggleOriginal(_ item: ScoreStandItem) {
         update(item) { $0.showsOriginal.toggle() }
+        Self.saveOriginal(states[item.id]?.showsOriginal == true, for: item.id)
+        recordKey(item)
     }
 
     // MARK: Editing by hand
@@ -3432,6 +3439,19 @@ final class ScoreStandModel: ObservableObject {
     /// The pages with their drawings and corrected lyrics laid on, for a
     /// PDF or photos. The lyrics from the disk: a song in the 콘티 not opened
     /// yet has none loaded here.
+    /// The pages as they go out of the app. On 원본, the print with no
+    /// chord drawn over it — corrected ones included, as the stand shows
+    /// it — and the drawings kept: they are the player's marks.
+    private func exportPages(_ item: ScoreStandItem, _ state: State) -> [ScoreTransposer.Page] {
+        let pages = inked(item, state.pages)
+        guard state.showsOriginal else { return pages }
+        return pages.map { page in
+            var page = page
+            page.chords = []
+            return page
+        }
+    }
+
     private func inked(_ item: ScoreStandItem, _ pages: [ScoreTransposer.Page]) -> [ScoreTransposer.Page] {
         let layers = inkLayers(item)
         let lyrics = ScoreLyricFixStore.load(item.id).filter { $0.isOnPage }
@@ -3542,6 +3562,7 @@ final class ScoreStandModel: ObservableObject {
             state.shift = shift
             state.showsOriginal = false
         }
+        Self.saveOriginal(false, for: item.id)
         Self.saveShift(shift, for: item.id)
         recordKey(item)
     }
@@ -3894,7 +3915,7 @@ final class ScoreStandModel: ObservableObject {
 
     private func pdf(_ item: ScoreStandItem, caption: String? = nil, notice: String? = nil) async -> Data? {
         guard let state = states[item.id] else { return nil }
-        let pages = inked(item, state.pages)
+        let pages = exportPages(item, state)
         let shift = state.showsOriginal ? 0 : state.shift
         let flats: Bool? = state.useFlats
         let scale = chordScale(item)
@@ -3910,7 +3931,7 @@ final class ScoreStandModel: ObservableObject {
         guard let state = states[item.id] else { return }
         isExporting = true
         defer { isExporting = false }
-        let pages = inked(item, state.pages)
+        let pages = exportPages(item, state)
         let shift = state.showsOriginal ? 0 : state.shift
         let flats: Bool? = state.useFlats
         let scale = chordScale(item)
@@ -4187,6 +4208,17 @@ final class ScoreStandModel: ObservableObject {
 
     private static func saveShift(_ shift: Int?, for id: String) {
         UserDefaults.standard.set(shift, forKey: "score.shift.\(id)")
+    }
+
+    /// On 원본 on this device: played from the print.
+    static func playsOriginal(_ item: ScoreStandItem) -> Bool { savedOriginal(for: item.id) }
+
+    private static func savedOriginal(for id: String) -> Bool {
+        UserDefaults.standard.bool(forKey: "score.original.\(id)")
+    }
+
+    private static func saveOriginal(_ on: Bool, for id: String) {
+        UserDefaults.standard.set(on ? true : nil, forKey: "score.original.\(id)")
     }
 
     /// The key the chart is shown in now, written the way a player reads
@@ -4721,7 +4753,8 @@ extension ScoreStandModel {
         let hint = ScoreChordText.keyHint(in: item.attachment.name) ?? ScoreChordText.keyHint(in: item.song)
         guard let root = hint?.root ?? ScoreChordText.likelyRoot(of: symbols) else { return nil }
         let fallback = ScoreRecognition.shift(fromRoot: root, toKey: item.teamKey) ?? 0
-        let target = ((root + (savedShift(for: item.id) ?? fallback)) % 12 + 12) % 12
+        let shift = savedOriginal(for: item.id) ? 0 : (savedShift(for: item.id) ?? fallback)
+        let target = ((root + shift) % 12 + 12) % 12
         let name = Self.name(target, flats: [5, 10, 3, 8, 1, 6].contains(target))
         guard name.count == 2 else { return name }
         return String(name.prefix(1)) + (name.hasSuffix("b") ? "♭" : "♯")
@@ -4737,7 +4770,8 @@ extension ScoreStandModel {
         let corrected = saved?.edited == true || !lyrics.isEmpty
         return .init(title: item.song, videoId: videoId, key: playedKey(item) ?? item.teamKey,
                      fileId: item.attachment.fileId, pages: item.pages, chart: text,
-                     correctedAt: corrected ? saved?.correctedAt : nil)
+                     correctedAt: corrected ? saved?.correctedAt : nil,
+                     original: savedOriginal(for: item.id) ? true : nil)
     }
 
     /// Reads a chart's chords on this device and keeps them — before a 콘티
@@ -4761,13 +4795,18 @@ extension ScoreStandModel {
     /// later — and, the first time a version is seen, the key it gives: a
     /// key chosen here for an older version gives way to the new one.
     static func adopt(_ manifest: ContiManifest, items: [ScoreStandItem]) {
+        // When it was put up too: a version taken down and made again
+        // under the same number is a new 콘티, its keys and 원본 to adopt.
         let key = ContiManifest.fileKey(scope: manifest.scope, version: manifest.version)
+            + "@\(Int(manifest.at.timeIntervalSince1970))"
         for song in manifest.songs {
             guard let item = items.first(where: { $0.attachment.fileId == song.fileId && $0.pages == song.pages })
             else { continue }
             let mark = "conti.adopted.\(item.id)"
             if UserDefaults.standard.string(forKey: mark) != key {
                 saveShift(nil, for: item.id)
+                // Played from the print, if the leader's was.
+                saveOriginal(song.original == true, for: item.id)
                 UserDefaults.standard.set(key, forKey: mark)
             }
             guard let text = song.chart,

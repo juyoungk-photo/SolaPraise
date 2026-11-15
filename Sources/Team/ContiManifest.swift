@@ -41,6 +41,9 @@ struct ContiManifest: Codable, Equatable {
         /// When the leader last corrected that chart by hand; the later of
         /// this and a member's own correction is the one shown.
         var correctedAt: Date?
+        /// Played from the print: the leader's stand was on 원본 — the page
+        /// as printed, its own key, no chord drawn over it.
+        var original: Bool?
     }
 
     var format = 1
@@ -233,6 +236,8 @@ struct ContiManifest: Codable, Equatable {
         case removed(String)
         case key(String, from: String?, to: String?)
         case chart(String)
+        /// Played from the print (원본), or no longer.
+        case original(String, on: Bool)
         case order
     }
 
@@ -242,8 +247,10 @@ struct ContiManifest: Codable, Equatable {
         var key: String?
         var fileId: String?
         var pages: [Int]?
-        init(title: String, key: String?, fileId: String?, pages: [Int]? = nil) {
-            self.title = title; self.key = key; self.fileId = fileId; self.pages = pages
+        /// On 원본; nil where it is not compared — like a member's key.
+        var original: Bool?
+        init(title: String, key: String?, fileId: String?, pages: [Int]? = nil, original: Bool? = nil) {
+            self.title = title; self.key = key; self.fileId = fileId; self.pages = pages; self.original = original
         }
     }
 
@@ -266,6 +273,8 @@ struct ContiManifest: Codable, Equatable {
             }
             if before.fileId != song.fileId || before.pages != song.pages {
                 out.append(.chart(song.title))
+            } else if let was = before.original, let now = song.original, was != now {
+                out.append(.original(song.title, on: now))
             }
         }
         // The songs both have, in each one's order.
@@ -276,7 +285,7 @@ struct ContiManifest: Codable, Equatable {
     }
 
     var working: [Working] {
-        songs.map { Working(title: $0.title, key: $0.key, fileId: $0.fileId, pages: $0.pages) }
+        songs.map { Working(title: $0.title, key: $0.key, fileId: $0.fileId, pages: $0.pages, original: $0.original == true) }
     }
 
     /// 「+곡 · −곡 · 곡 G→A · 곡 악보 · 순서」, for one line under the row.
@@ -287,6 +296,7 @@ struct ContiManifest: Codable, Equatable {
             case .removed(let song): return "−\(title(song))"
             case .key(let song, let from, let to): return "\(title(song)) \(from ?? "?")→\(to ?? "?")"
             case .chart(let song): return "\(title(song)) 악보"
+            case .original(let song, let on): return "\(title(song)) " + (on ? "원본으로" : "원본 해제")
             case .order: return "순서"
             }
         }.joined(separator: " · ")

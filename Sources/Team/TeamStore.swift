@@ -2752,6 +2752,58 @@ final class TeamStore: ObservableObject {
         }
     }
 
+    /// 「콘티 vN 내리기」: a 콘티 put up, taken back — its rows of the 교정
+    /// tab blanked (every device's, a clash's too) and its PDFs out of the
+    /// 콘티 folder, so it is gone from every member's 전체 악보 and the next
+    /// one made takes its number again when it was the newest (user,
+    /// 2026-11-14: a v1 to be made again, with nothing changed to allow it).
+    func takeDownConti(version: Int, files: [Attachment], service: TeamService, sheetId: String) async -> String? {
+        guard ensureAccount("콘티를 내리려면") else { return Self.accountMessage }
+        let scope = ContiChoice.scope(service)
+        let key = ContiManifest.fileKey(scope: scope, version: version)
+        #if DEBUG
+        if isSample {
+            contiRecords.manifests[key] = nil
+            contiManifests[key] = nil
+            for file in files { _ = await removeConti(file, sheetId: sheetId) }
+            return nil
+        }
+        #endif
+        guard let client else { return "시트에 연결되어 있지 않습니다." }
+        let tab = CorrectionsTab.tab
+        let width = CorrectionsTab.header.count
+        let lastColumn = TeamSheet.columnLetter(width - 1)
+        let fileIds = Set(files.map(\.fileId))
+        do {
+            // Read just now, not as indexed at load: rows found by what they
+            // hold, so nothing else on the tab is blanked.
+            let columns = try await client.readColumns(sheetId: sheetId, ranges: ["\(tab)!A:A", "\(tab)!C:C"])
+            guard columns.count == 2 else { return "교정 탭을 읽지 못했습니다." }
+            let rows = columns[0].indices.dropFirst().filter { index in
+                let file = columns[0][index].trimmingCharacters(in: .whitespaces)
+                let part = columns[1].indices.contains(index) ? columns[1][index].trimmingCharacters(in: .whitespaces) : ""
+                return file == key || (part == ContiManifest.builtPart && fileIds.contains(file))
+            }.map { $0 + 1 }
+            if !rows.isEmpty {
+                try await client.batchWrite(sheetId: sheetId, updates: rows.map { row in
+                    ("\(tab)!A\(row):\(lastColumn)\(row)", [[String](repeating: "", count: width)])
+                })
+            }
+        } catch SheetsClient.SheetsError.http(403, _) {
+            isReadOnly = true
+            return "이 계정은 팀 시트를 고칠 수 없어 내리지 못했습니다."
+        } catch {
+            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        contiManifests[key] = nil
+        var failures: [String] = []
+        for file in files {
+            if let failure = await removeConti(file, sheetId: sheetId) { failures.append(failure) }
+        }
+        await loadContiRecords(sheetId: sheetId, client: client)
+        return failures.isEmpty ? nil : "콘티는 내렸지만 PDF를 지우지 못했습니다: " + failures.joined(separator: " ")
+    }
+
     enum PublishError: Error {
         case noAccess, failed(String)
         var message: String {

@@ -128,6 +128,20 @@ struct CheckContiManifest {
                                      same: { $0.trimmingCharacters(in: .whitespaces) == $1.trimmingCharacters(in: .whitespaces) }).isEmpty,
                "F♯ is F#, and the title is the same song")
 
+        // 원본 chosen is a change of its own, even in the same key; not
+        // compared (nil, a member's) it is none.
+        expect(ContiManifest.changes(from: [W(title: "A", key: "G", fileId: "a", original: false)],
+                                     to: [W(title: "A", key: "G", fileId: "a", original: true)]) == [.original("A", on: true)],
+               "A on 원본")
+        expect(ContiManifest.changes(from: [W(title: "A", key: "G", fileId: "a", original: false)],
+                                     to: [W(title: "A", key: "G", fileId: "a", original: nil)]).isEmpty,
+               "원본 not compared")
+        // A 콘티 put up before 원본 was kept reads as not on it.
+        let older = #"{"format":1,"version":1,"scope":"s","by":"","at":0,"songs":[{"title":"A","fileId":"a"}]}"#
+        let decoded = try? JSONDecoder().decode(ContiManifest.self, from: Data(older.utf8))
+        expect(decoded?.songs.first?.original == nil && decoded?.working.first?.original == false,
+               "an older 콘티 decodes, not on 원본")
+
         if failures == 0 { print("check-conti-manifest: all passed") }
         exit(failures == 0 ? 0 : 1)
     }

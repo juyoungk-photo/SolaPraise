@@ -196,6 +196,8 @@ struct ServicePrepView: View {
     @AppStorage("team.seenAssignments") private var seenAssignmentsRaw = ""
     /// A 콘티 version asked to be taken off, waiting for 「지우기」.
     @State private var removingConti: (file: Attachment, service: TeamService)?
+    /// 「콘티 vN 내리기」, asked before it is done.
+    @State private var takingDown: (version: ContiVersion, service: TeamService)?
     struct StandOpen: Identifiable {
         let service: TeamService
         var startSong: String? = nil
@@ -344,6 +346,29 @@ struct ServicePrepView: View {
             // An alert, not a confirmation dialog: on an iPad that is a
             // popover pointing at the view it hangs from — here the whole
             // screen — and it came up clipped, its button hard to find.
+            .alert(takingDown.map { "콘티 v\($0.version.version) 내리기" } ?? "",
+                   isPresented: Binding(get: { takingDown != nil }, set: { if !$0 { takingDown = nil } }),
+                   presenting: takingDown) { target in
+                Button("내리기", role: .destructive) {
+                    Task {
+                        guard let sheetId else { return }
+                        if let failure = await team.takeDownConti(version: target.version.version, files: target.version.files,
+                                                                  service: target.service, sheetId: sheetId) {
+                            pushNote = failure
+                        } else {
+                            Toast.shared.show("콘티 v\(target.version.version) 내림")
+                        }
+                    }
+                }
+                Button("취소", role: .cancel) {}
+            } message: { target in
+                let newest = target.version.version == team.latestManifest(for: target.service)?.version
+                Text("멤버 앱의 전체 악보에서 이 콘티가 빠지고"
+                     + (target.version.files.isEmpty ? "" : ", 콘티 폴더의 PDF도 지워집니다")
+                     + ". "
+                     + (newest ? "다음에 만드는 콘티의 번호는 다시 v\(target.version.version)입니다. " : "")
+                     + "순서와 악보 선택은 그대로입니다.")
+            }
             .alert("이 콘티를 지울까요?",
                    isPresented: Binding(get: { removingConti != nil }, set: { if !$0 { removingConti = nil } }),
                    presenting: removingConti) { target in
@@ -2003,7 +2028,14 @@ struct ServicePrepView: View {
                     Label("공유", systemImage: "square.and.arrow.up")
                 }
             }
-            if !team.isReadOnly {
+            // The whole version back: off every member's 전체 악보 and out
+            // of the folder — for a 콘티 to be made again unchanged.
+            if version.manifest != nil, canPublish {
+                Button(role: .destructive) { takingDown = (version, service) } label: {
+                    Label("콘티 v\(version.version) 내리기", systemImage: "arrow.uturn.down")
+                }
+            }
+            if !team.isReadOnly, version.manifest == nil {
                 ForEach(version.files, id: \.fileId) { file in
                     Button(role: .destructive) { removingConti = (file, service) } label: {
                         Label(version.files.count > 1 ? "지우기 — \((file.name as NSString).deletingPathExtension)" : "PDF 지우기",
@@ -2382,7 +2414,8 @@ struct ServicePrepView: View {
             let item = versions[song.title].flatMap { pick($0, scope: scope, song: song.title) }
             return .init(title: song.title,
                          key: keys ? (item.flatMap { ScoreStandModel.playedKey($0) } ?? song.key) : nil,
-                         fileId: item?.attachment.fileId, pages: item?.pages)
+                         fileId: item?.attachment.fileId, pages: item?.pages,
+                         original: keys ? item.map(ScoreStandModel.playsOriginal) ?? false : nil)
         }
     }
 
@@ -2392,7 +2425,8 @@ struct ServicePrepView: View {
         guard let latest = team.latestManifest(for: service) else { return [] }
         let preparer = isPreparer(service)
         let before = latest.working.map { song in
-            ContiManifest.Working(title: song.title, key: preparer ? song.key : nil, fileId: song.fileId, pages: song.pages)
+            ContiManifest.Working(title: song.title, key: preparer ? song.key : nil, fileId: song.fileId, pages: song.pages,
+                                  original: preparer ? song.original : nil)
         }
         return ContiManifest.changes(from: before, to: workingSongs(service, keys: preparer), same: PlanSongTitle.sameSong)
     }
@@ -2512,7 +2546,7 @@ struct ServicePrepView: View {
             lines.append(since.isEmpty ? "지난 버전과 같습니다."
                          : "바뀐 것: " + ContiManifest.summary(since) { PlanSongTitle.split($0).title })
         }
-        lines.append("지금 보이는 키와 코드·가사 교정, 그림 그대로 PDF를 만들어 콘티 폴더에 올립니다. 멤버 앱의 전체 악보도 이 콘티로 열립니다.")
+        lines.append("지금 보이는 키와 코드·가사 교정, 그림 그대로 PDF를 만들어 콘티 폴더에 올립니다. 「원본」으로 둔 곡은 인쇄된 그대로 들어갑니다. 멤버 앱의 전체 악보도 이 콘티로 열립니다.")
         return lines.joined(separator: "\n")
     }
 
