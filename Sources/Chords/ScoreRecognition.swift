@@ -38,8 +38,9 @@ enum ScoreRecognition {
     /// 21: what the model read is not dropped for standing near the clef or
     /// touching the staff, nor given a ♭ for a stem beside it.
     /// 22: staves found under dense notes — lines also found from thin
-    /// runs of ink, at the spacing the page's columns measure.
-    static let version = 22
+    /// runs of ink, at the spacing the page's columns measure. 23: a
+    /// chord's box no longer runs along a beam rising into its row.
+    static let version = 23
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {

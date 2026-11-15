@@ -489,9 +489,45 @@ enum ChordReader {
         }
         guard let run = runs(x0..<x1).max(by: { (overlap($0), $0.ink) < (overlap($1), $1.ink) }) else { return rough }
 
+        // The row's own ink: pieces of ink that stay within the row's
+        // height. A beam or a stem rising into the row from the notes
+        // below runs on past it and is no part of the chord: boxes grown
+        // along a beam came out two and three times a chord's width on
+        // blog prints, and a chord in the wrong box is no chord read
+        // there (2026-11-15).
+        let rowHeight = run.bottom - run.top + 1
+        let reach = max(1, rowHeight / 4)
+        let span = hi - lo + 1
+        var own = [Bool](repeating: false, count: span * h)
+        var seen = [Bool](repeating: false, count: span * h)
+        var stack: [Int] = [], piece: [Int] = []
+        for start in 0..<(span * h) where !seen[start] && inked(lo + start % span, start / span) {
+            stack = [start]; piece = []; seen[start] = true
+            var top = h, bottom = -1
+            while let i = stack.popLast() {
+                piece.append(i)
+                let px = i % span, py = i / span
+                top = min(top, py); bottom = max(bottom, py)
+                for dy in -1...1 { for dx in -1...1 {
+                    let nx = px + dx, ny = py + dy
+                    guard nx >= 0, nx < span, ny >= 0, ny < h else { continue }
+                    let j = ny * span + nx
+                    if !seen[j], inked(lo + nx, ny) { seen[j] = true; stack.append(j) }
+                } }
+            }
+            if top >= run.top - reach && bottom <= run.bottom + reach { for i in piece { own[i] = true } }
+        }
         // Across: from the ink in the rough columns, outwards while the ink
-        // goes on — a gap wider than a letter's spacing ends it.
-        func column(_ x: Int) -> Bool { (run.top...run.bottom).contains { inked(x, $0) } }
+        // goes on — a gap wider than a letter's spacing ends it. Past the
+        // rough columns, only the row's own ink, or any ink within a
+        // letter of them: a letter that touches a beam is still all boxed.
+        let letter = max(2, rowHeight * 3 / 5)
+        let roughLo = Int(rough.minX), roughHi = Int(rough.maxX)
+        func column(_ x: Int) -> Bool {
+            if (run.top...run.bottom).contains(where: { own[$0 * span + x - lo] }) { return true }
+            let near = x < roughLo ? roughLo - x <= letter : x > roughHi ? x - roughHi <= letter : true
+            return near && (run.top...run.bottom).contains { inked(x, $0) }
+        }
         guard var left = (x0..<x1).first(where: column), var right = (x0..<x1).last(where: column) else { return rough }
         let gapLimit = max(2, (run.bottom - run.top + 1) * 2 / 5)
         var gap = 0, x = left - 1
