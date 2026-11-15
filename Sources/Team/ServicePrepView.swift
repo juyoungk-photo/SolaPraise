@@ -1947,6 +1947,15 @@ struct ServicePrepView: View {
                     }
                     .disabled(true)
                 }
+                // Beside it, not only under 버전: nothing changed is when a
+                // 콘티 is taken down to be made again, and the way was two
+                // menus deep where nobody looked (user, 2026-11-14).
+                if let latest, canPublish,
+                   let version = versions.first(where: { $0.version == latest.version && $0.manifest != nil }) {
+                    Button(role: .destructive) { takingDown = (version, service) } label: {
+                        Label("콘티 v\(latest.version) 내리기", systemImage: "arrow.uturn.down")
+                    }
+                }
                 if let shared, let file = shared.files.first {
                     Button { shareConti(service, file, version: shared.version) } label: {
                         Label("콘티 공유 — v\(shared.version)", systemImage: "square.and.arrow.up")
