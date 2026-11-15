@@ -26,8 +26,13 @@ enum ContiChoice {
         UserDefaults.standard.string(forKey: key(scope, song))
     }
 
-    static func choose(_ id: String?, scope: String, song: String) {
+    /// - overridesTeam: the choice could not reach the sheet — a device
+    ///   that may not change it, or a write that failed — and is to win
+    ///   over the team's mark on this device, as it says it does. Without
+    ///   it, the sheet's ✓ came back the next time the stand opened.
+    static func choose(_ id: String?, scope: String, song: String, overridesTeam: Bool = false) {
         UserDefaults.standard.set(id, forKey: key(scope, song))
+        UserDefaults.standard.set(overridesTeam && id != nil ? true : nil, forKey: key(scope, song) + ".own")
     }
 
     /// The version the 콘티 takes: the one the team marked on the sheet;
@@ -38,10 +43,12 @@ enum ContiChoice {
     /// shown until someone chooses it.
     static func pick(_ versions: [ScoreStandItem], scope: String, song: String,
                      isProposal: ((ScoreStandItem) -> Bool)? = nil) -> ScoreStandItem? {
+        let id = chosen(scope: scope, song: song)
+        if UserDefaults.standard.bool(forKey: key(scope, song) + ".own"),
+           let own = versions.first(where: { $0.id == id }) { return own }
         if let marked = versions.first(where: { $0.attachment.chosenForConti && $0.pages == nil && $0.earlierDay == nil }) {
             return marked
         }
-        let id = chosen(scope: scope, song: song)
         if let chosen = versions.first(where: { $0.id == id }) { return chosen }
         if let isProposal, let settled = versions.first(where: { !isProposal($0) }) { return settled }
         return versions.first

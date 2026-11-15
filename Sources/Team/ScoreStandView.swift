@@ -91,6 +91,9 @@ struct ScoreStandView: View {
     private var setFileName: String? { nextSetName?() }
     /// Make that file as soon as the stand opens — from 「새 콘티 버전 만들기」.
     var exportOnOpen = false
+    /// A 콘티 put up: its charts as put up, kept from the opening — what
+    /// its PDF is made of, whatever is picked on the stand since.
+    private var fixedItems: [ScoreStandItem]?
     /// Each song's corner line on the whole-set PDF, by song as written:
     /// 「2026/10/18 주일2부 - 1. 곡」 (ContiCaption).
     var setCaptions: [String: String] = [:]
@@ -298,6 +301,7 @@ struct ScoreStandView: View {
 
     init(items: [ScoreStandItem], startAt: Int = 0, setTitle: String? = nil,
          versions: [String: [ScoreStandItem]] = [:], nextSetName: (() -> String)? = nil, exportOnOpen: Bool = false,
+         fixedSet: Bool = false,
          setCaptions: [String: String] = [:],
          notices: [String: String] = [:],
          songInfo: ((String, @escaping () -> Void) -> AnyView?)? = nil,
@@ -319,6 +323,7 @@ struct ScoreStandView: View {
         self.uploadSet = uploadSet
         self.nextSetName = nextSetName
         self.exportOnOpen = exportOnOpen
+        self.fixedItems = fixedSet ? items.filter { !$0.isBlank } : nil
         self.setCaptions = setCaptions
         self.givenNotices = notices
         self.songInfo = songInfo
@@ -502,7 +507,14 @@ struct ScoreStandView: View {
     private func keyCardName(_ item: ScoreStandItem, stepped delta: Int) -> String {
         guard var state = model.states[item.id] else { return "원키" }
         if delta != 0 {
-            state.shift = ScoreStandModel.stepped(state.shift, delta)
+            // As the press will land (stepAsking): a chart not yet read goes
+            // to the team's key first, and no further; otherwise a step from
+            // the key on screen — the print, on 원본.
+            if !state.isRead, let team = state.defaultShift, team != 0 {
+                state.shift = team
+            } else {
+                state.shift = ScoreStandModel.stepped(state.showsOriginal ? 0 : state.shift, delta)
+            }
             state.showsOriginal = false
         }
         return ScoreStandModel.keyName(state) ?? shiftLabel(state)
@@ -538,6 +550,8 @@ struct ScoreStandView: View {
     /// Whether there is a page — or a song — that way.
     private func canTurn(_ step: Int) -> Bool {
         guard let item else { return false }
+        // The 코드표 is one scroll, not pages: sideways is the next song.
+        if showsChartFor(item) { return items.indices.contains(index + step) }
         let count = model.states[item.id]?.pages.count ?? 1
         return (0..<count).contains((pagePositions[item.id] ?? 0) + step) || items.indices.contains(index + step)
     }
@@ -545,6 +559,9 @@ struct ScoreStandView: View {
     /// A page on, or back — and past a song's last page, the next song.
     private func turn(_ step: Int, animated: Bool = true) {
         guard let item else { return }
+        // On the 코드표 a swipe turned a PDF page nobody could see — and,
+        // leading, sent it to the room. The next song, straight away.
+        if showsChartFor(item) { go(step, animated: animated); return }
         let count = model.states[item.id]?.pages.count ?? 1
         let page = (pagePositions[item.id] ?? 0) + step
         if (0..<count).contains(page) {
@@ -1167,10 +1184,16 @@ struct ScoreStandView: View {
                                 if let shareChoice {
                                     Task {
                                         let failure = await shareChoice(item)
-                                        if let failure { model.note = failure }
+                                        if let failure {
+                                            model.note = failure
+                                            // Not the team's: this device's own, and it holds here.
+                                            ContiChoice.choose(item.id, scope: contiScope, song: item.song, overridesTeam: true)
+                                        }
                                         Toast.shared.sheet(failure,
                                                            saved: "「\(PlanSongTitle.split(item.song).title)」 콘티 버전 — 시트에 저장됨")
                                     }
+                                } else {
+                                    ContiChoice.choose(item.id, scope: contiScope, song: item.song, overridesTeam: true)
                                 }
                                 choiceTick += 1
                             } label: {
@@ -1251,6 +1274,7 @@ struct ScoreStandView: View {
     /// looked at. Charts of songs taken out of the 순서, and an old 콘티's
     /// leftover pages, went into new 콘티s too.
     private var contiItems: [ScoreStandItem] {
+        if let fixedItems { return fixedItems }
         let charts = items.filter { !$0.isBlank }
         let songs = setCaptions.isEmpty ? charts : charts.filter { setCaptions[$0.song] != nil }
         guard let contiScope else { return songs }
@@ -1664,6 +1688,12 @@ struct ScoreStandView: View {
                         LazyHStack(spacing: 0) {
                             ForEach(Array(items.enumerated()), id: \.offset) { position, song in
                                 songContent(song)
+                                    // The pager's own scroll is off in 연주 모드;
+                                    // scrollDisabled reaches every scroll view
+                                    // inside it too — the page's two-finger
+                                    // scroll and the 코드표's — so they are
+                                    // put back, as on a stand of one song.
+                                    .scrollDisabled(false)
                                     .frame(width: pager.size.width, height: pager.size.height)
                                     .task { await model.load(song) }
                                     .id(position)
@@ -2849,6 +2879,12 @@ final class ScoreStandModel: ObservableObject {
                 note = "코드를 읽지 못했습니다."
                 return
             }
+            // The room's chords came while this read: theirs stand — a raw
+            // reading written over them, and saved as unedited, lost them.
+            if state.isRead {
+                update(item) { $0.isReading = false }
+                return
+            }
             for index in state.pages.indices { state.pages[index].chords = read.pages[index].chords }
             // Read as well as it can be, a page this small still gives a
             // fifth to two fifths of its chords wrong or not at all: said,
@@ -2915,9 +2951,15 @@ final class ScoreStandModel: ObservableObject {
 
     func step(_ item: ScoreStandItem, _ delta: Int) {
         update(item) { state in
-            state.shift = Self.stepped(state.shift, delta)
+            // From the key on screen: on 원본 that is the print, not the
+            // team's key hidden under it (audit, 2026-11-14).
+            state.shift = Self.stepped(state.showsOriginal ? 0 : state.shift, delta)
             state.showsOriginal = false
         }
+        // In 연주 모드 a step is for now — the last chorus up a semitone —
+        // not the song's key: kept, it opened a step up next time and went
+        // into the next 콘티. The key is set in 일반.
+        guard !performing else { return }
         Self.saveOriginal(false, for: item.id)
         if let shift = states[item.id]?.shift { Self.saveShift(shift, for: item.id) }
         recordKey(item)
@@ -3439,13 +3481,12 @@ final class ScoreStandModel: ObservableObject {
     /// The pages with their drawings and corrected lyrics laid on, for a
     /// PDF or photos. The lyrics from the disk: a song in the 콘티 not opened
     /// yet has none loaded here.
-    /// The pages as they go out of the app. On 원본, the print with no
-    /// chord drawn over it — corrected ones included, as the stand shows
-    /// it — and the drawings kept: they are the player's marks.
+    /// The pages as they go out of the app. On 원본, the print alone, as
+    /// the stand shows 원본 — no chord, drawing or lyric fix over it — so
+    /// the PDF and every stand agree on what the song is played from.
     private func exportPages(_ item: ScoreStandItem, _ state: State) -> [ScoreTransposer.Page] {
-        let pages = inked(item, state.pages)
-        guard state.showsOriginal else { return pages }
-        return pages.map { page in
+        guard state.showsOriginal else { return inked(item, state.pages) }
+        return state.pages.map { page in
             var page = page
             page.chords = []
             return page
@@ -3558,13 +3599,12 @@ final class ScoreStandModel: ObservableObject {
               state.targetRoot != root else { return }
         var shift = ((root - from) % 12 + 12) % 12
         if shift > 6 { shift -= 12 }
+        // Following the leader's key is for this session, not this
+        // device's key for the song.
         update(item) { state in
             state.shift = shift
             state.showsOriginal = false
         }
-        Self.saveOriginal(false, for: item.id)
-        Self.saveShift(shift, for: item.id)
-        recordKey(item)
     }
 
     private func heardLead(_ message: RehearsalLink.Message) {
@@ -3750,11 +3790,11 @@ final class ScoreStandModel: ObservableObject {
             }
             let who = message.from.isEmpty ? "팀원" : message.from
             if message.kind != .chords {
-                shareStatus[item.id] = "\(who) 님이 고친 것을 바로 받았습니다"
+                sayForAWhile("\(who) 님이 고친 것을 바로 받았습니다", for: item.id)
             } else if message.corrected != nil {
                 // The room's chart replaced this stand's: said, so nobody
                 // wonders where their copy went.
-                shareStatus[item.id] = "\(who) 님이 마지막으로 고친 악보로 맞췄습니다"
+                sayForAWhile("\(who) 님이 마지막으로 고친 악보로 맞췄습니다", for: item.id)
             }
         }
     }
@@ -3778,14 +3818,21 @@ final class ScoreStandModel: ObservableObject {
     /// Another device's chart, whole: its chords and lyric fixes.
     private func takeChords(_ item: ScoreStandItem, pages: [[ScoreChord]], lyrics: [LyricFix], corrected: Date?,
                             root: Int?) {
-        if let at = tookChords[item.id], Date().timeIntervalSince(at) < 2 { return }
+        // Every stand with a reading answers a 「want」, the first one was
+        // taken and the rest dropped, none of it by date: a reading never
+        // corrected wiped a fix made here or taken a moment ago (audit,
+        // 2026-11-14). Only a chart at least as recently corrected is taken.
+        let theirs = corrected ?? .distantPast
+        if let taken = tookChords[item.id], Date().timeIntervalSince(taken.at) < 2,
+           theirs <= (taken.corrected ?? .distantPast) { return }
+        if let mine = ScoreEditStore.load(item.id), mine.edited, let mineAt = mine.correctedAt, theirs < mineAt { return }
         keep(item, pages: pages, corrected: corrected)
         if let root { useRoot(item, root) }
         takeLyricFixes(item, lyrics)
-        tookChords[item.id] = Date()
+        tookChords[item.id] = (Date(), corrected)
         waitingForRoom.remove(item.id)
     }
-    private var tookChords: [String: Date] = [:]
+    private var tookChords: [String: (at: Date, corrected: Date?)] = [:]
     private var waitingForRoom: Set<String> = []
 
     /// Asks the room for a chart's chords; reads them here only if nobody
@@ -3871,6 +3918,16 @@ final class ScoreStandModel: ObservableObject {
     /// A line for the header: what just came from the room.
     @Published var shareStatus: [String: String] = [:]
 
+    /// A teammate's fix arriving, said and then gone: the line stayed, and
+    /// on a phone the header grew by it and the page moved down mid-song.
+    private func sayForAWhile(_ text: String, for id: String) {
+        shareStatus[id] = text
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            if self?.shareStatus[id] == text { self?.shareStatus[id] = nil }
+        }
+    }
+
     private var knownItems: [String: ScoreStandItem] = [:]
 
     /// Chords from the room, on the chart on screen.
@@ -3889,6 +3946,9 @@ final class ScoreStandModel: ObservableObject {
         states[item.id] = state
         Self.cache[item.id] = state
         charts[item.id] = nil
+        // ↩ went back to a chart from before a teammate's fix, and sent
+        // that to the room — undoing their fix everywhere.
+        history[item.id] = nil
     }
 
     private func update(_ item: ScoreStandItem, _ change: (inout State) -> Void) {
@@ -4160,6 +4220,10 @@ final class ScoreStandModel: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(100))
                 waited += 1
             }
+            // Read, as the 콘티 put up was: an unread chart has no key to
+            // move from, and went into the PDF in its printed key while the
+            // 콘티 said the team's (audit, 2026-11-14).
+            await ensureRead(item)
             guard let data = await pdf(item, caption: captions[item.song], notice: notices[item.song]),
                   let document = PDFDocument(data: data) else {
                 skipped.append(item.song.isEmpty ? item.attachment.name : item.song)
@@ -4787,6 +4851,7 @@ extension ScoreStandModel {
         guard let data, ScoreFileCache.isChart(data),
               let read = await ScoreTransposer.read(data: data, only: item.pages) else { return false }
         ScoreEditStore.save(read.pages.map(\.chords), edited: false, for: item.id)
+        cache[item.id] = nil
         return true
     }
 
@@ -4808,6 +4873,8 @@ extension ScoreStandModel {
                 // Played from the print, if the leader's was.
                 saveOriginal(song.original == true, for: item.id)
                 UserDefaults.standard.set(key, forKey: mark)
+                // A state kept from earlier in this launch had the old key.
+                cache[item.id] = nil
             }
             guard let text = song.chart,
                   let chart = try? JSONDecoder().decode(ContiManifestChart.self, from: Data(text.utf8)) else { continue }

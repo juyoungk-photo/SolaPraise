@@ -234,7 +234,8 @@ struct AddPlanItemSheet: View {
         }
         if name.isEmpty { dismiss(); return }
         // No Plan tab: the 순서 is the Songs tab's 찬양, and a song goes there.
-        if (isSong || kind == .song), !team.hasPlanTab {
+        // By this service's day: Songs unless its 순서 is on Plan rows.
+        if (isSong || kind == .song), !team.usesPlanTab(service) {
             let result = await team.appendSong(
                 title: name, videoId: picked?.videoId, key: picked?.key, channel: nil,
                 notes: songNotes, to: service, sheetId: sheetId)
@@ -272,7 +273,7 @@ struct AddPlanItemSheet: View {
     /// One song of the last service into this one, with its video and key —
     /// not its notes: last week's 헌금찬양 mark is last week's.
     private func carry(_ song: PlanItem, sheetId: String) async -> Bool {
-        if !team.hasPlanTab {
+        if !team.usesPlanTab(service) {
             switch await team.appendSong(
                 title: song.title, videoId: song.videoId, key: song.key, channel: nil,
                 notes: nil, to: service, sheetId: sheetId) {

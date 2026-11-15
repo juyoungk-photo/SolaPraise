@@ -176,7 +176,8 @@ struct ReorderPlanSheet: View {
         .sheet(isPresented: Binding(get: { addingSong != nil }, set: { if !$0 { addingSong = nil } }), onDismiss: merge) {
             AddPlanItemSheet(service: service, mode: addingSong ?? .plain).environmentObject(team)
         }
-        .sheet(isPresented: $showsLibrary) { SongLibraryView() }
+        // Songs added from the library show here when it closes.
+        .sheet(isPresented: $showsLibrary, onDismiss: merge) { SongLibraryView() }
         .sheet(item: $editingSong) { line in
             SongInfoSheet(item: line.item,
                           churchPrayer: team.churchNote(for: service)?.offeringPrayer,

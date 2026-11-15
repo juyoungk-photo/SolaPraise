@@ -400,7 +400,7 @@ struct WatchScreen: View {
                             // stand. Grey with none. Searching lives under
                             // the song playing.
                             if isWorship(item) {
-                                let chart = charts(for: item.title, videoId: item.id).first
+                                let chart = charts(for: searchTitle(item), videoId: item.id).first
                                 Button { standChart = chart.map { var chart = $0; chart.videoId = item.id; return chart } } label: {
                                     Image(systemName: "music.note.list")
                                         .font(.dense(.footnote).weight(chart == nil ? .regular : .semibold))
@@ -831,7 +831,9 @@ struct WatchScreen: View {
                 AddToServiceMenu(
                     title: searchTitle(current),
                     videoId: current.id,
-                    key: existingSheet(forVideo: current.id)?.keyLabel,
+                    // The key the team put up, not one a listening run
+                    // detected: that beat the team's last key (lastKey).
+                    key: existingSheet(forVideo: current.id)?.publishedKey,
                     channel: current.channelTitle
                 ) {
                     Label("콘티에 추가", systemImage: "calendar.badge.plus")
@@ -1037,7 +1039,9 @@ struct WatchScreen: View {
             }
 
             // Uploaded: each opens on the stand, in the 순서's key.
-            ForEach(current.map { charts(for: $0.title, videoId: $0.id) } ?? []) { chart in
+            // By the named song, as the section's own check: a chart filed
+            // under the chosen title showed the header with no rows.
+            ForEach(current.map { charts(for: searchTitle($0), videoId: $0.id) } ?? []) { chart in
                 Button {
                     var chart = chart
                     chart.videoId = current?.id

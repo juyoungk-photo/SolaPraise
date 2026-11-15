@@ -719,11 +719,11 @@ final class TeamStore: ObservableObject {
         #endif
         guard let client else { return "시트에 연결되어 있지 않습니다." }
         guard let row = item.row, row >= 2 else { return "줄 번호를 알 수 없습니다. 새로 고친 뒤 다시 시도해 주세요." }
-        let tab = hasPlanTab ? TeamSheet.planTab : TeamSheet.songsTab
+        let tab = usesPlanTab(service) ? TeamSheet.planTab : TeamSheet.songsTab
         do {
             let rows = try await client.readTable(sheetId: sheetId, tab: tab)
             guard let header = rows.first,
-                  let titleColumn = hasPlanTab
+                  let titleColumn = usesPlanTab(service)
                     ? TeamSheet.column(header, ["title", "내용", "순서"])
                     : TeamSheet.column(header, ["title", "곡", "곡명", "찬양"]) else {
                 return "\(tab) 탭에서 제목 열을 찾지 못했습니다."
@@ -747,7 +747,7 @@ final class TeamStore: ObservableObject {
             }
             if notes != item.notes, let notesColumn { updates.append((range(notesColumn), [[notes ?? ""]])) }
             // Unmarked: an Order cell that said 헌금찬양 says its place again.
-            if unlabel, let orderColumn = TeamSheet.column(header, hasPlanTab ? ["order", "#"] : ["order", "순서", "#"]) {
+            if unlabel, let orderColumn = TeamSheet.column(header, usesPlanTab(service) ? ["order", "#"] : ["order", "순서", "#"]) {
                 updates.append((range(orderColumn), [[String(item.order)]]))
             }
             guard !updates.isEmpty else { return nil }
@@ -823,7 +823,7 @@ final class TeamStore: ObservableObject {
             let known = services.filter { $0.date < start }.sorted { $0.date > $1.date }
                 .lazy.flatMap { self.plan(for: $0) }
                 .first { $0.kind == .song && $0.url != nil && PlanSongTitle.sameSong($0.title, song) }
-            if hasPlanTab {
+            if usesPlanTab(service) {
                 let ok = await appendPlanItem(title: song, kind: .song, minutes: known?.minutes, key: known?.key,
                                               url: known?.url, notes: DedicationNote.marker, to: service, sheetId: sheetId)
                 done.append(ok ? "헌신찬양 「\(song)」 추가" : "헌신찬양을 넣지 못했습니다")
@@ -962,6 +962,21 @@ final class TeamStore: ObservableObject {
         return nil
     }
 
+    /// The song's title as the team's sheet has it for this video, hymn
+    /// number and all — 「어려운 일 당할 때 (찬송가 543장)」 — when it is the
+    /// same song as `title`. What songTitle(forVideo:) strips for searching
+    /// is put back when the song goes on the sheet again.
+    func sheetTitle(forVideo id: String, sameAs title: String) -> String? {
+        let today = Calendar.current.startOfDay(for: Date())
+        let nearest = services.sorted { abs($0.date.timeIntervalSince(today)) < abs($1.date.timeIntervalSince(today)) }
+        for service in nearest {
+            if let item = plan(for: service).first(where: { $0.kind == .song && $0.videoId == id }) {
+                return PlanSongTitle.sameSong(item.title, title) ? item.title : nil
+            }
+        }
+        return nil
+    }
+
     func plan(for service: TeamService) -> [PlanItem] {
         let day = Calendar.current.startOfDay(for: service.date)
         if let items = plans[day], !items.isEmpty {
@@ -975,6 +990,16 @@ final class TeamStore: ObservableObject {
     }
 
     var hasPlanTab: Bool { !plans.isEmpty }
+
+    /// Whether this service's 순서 lives on the Plan tab: by its own day,
+    /// as plan(for:) reads it. A sheet with Plan rows for some Sundays
+    /// keeps the others' songs on Songs, and an edit, removal or reorder
+    /// judged by the sheet as a whole went to the other tab's row of the
+    /// same number — refused every time, or blanking another Sunday's line
+    /// when the titles matched (audit, 2026-11-14).
+    func usesPlanTab(_ service: TeamService) -> Bool {
+        !(plans[Calendar.current.startOfDay(for: service.date)]?.isEmpty ?? true)
+    }
 
     /// Clock times for a plan, from a start time and the planned lengths.
     ///
@@ -1809,6 +1834,9 @@ final class TeamStore: ObservableObject {
     /// Returns an error message, or nil.
     func chooseForConti(_ item: ScoreStandItem, service: TeamService, sheetId: String) async -> String? {
         guard ensureAccount("콘티에 넣으려면") else { return Self.accountMessage }
+        // The team's mark: whoever may change this 콘티. Anyone else's
+        // choice stays on their own device (ContiChoice).
+        guard mayEditConti(service) else { return Self.contiClosedMessage + " 이 기기에서만 콘티에 넣습니다." }
         beginWrite()
         defer { endWrite() }
         let day = Calendar.current.startOfDay(for: service.date)
@@ -2669,6 +2697,12 @@ final class TeamStore: ObservableObject {
                 }
             }
         }
+        // Only what the sheet still holds, as it holds it: a version taken
+        // down, or taken down and made again under its number, kept its
+        // old text here and was served as the new one — offline too.
+        kept.texts = kept.texts.filter { key, text in
+            records.manifests[key].map { ContiManifestKept.signature($0) == text.signature } ?? false
+        }
         kept.records = records
         kept.save()
         contiRecords = records
@@ -2704,6 +2738,16 @@ final class TeamStore: ObservableObject {
         let layout = CorrectionsTab.Layout.standard
         let width = CorrectionsTab.header.count
         let lastColumn = TeamSheet.columnLetter(width - 1)
+        // Rows of this attempt, taken back if it fails partway: a 콘티 of
+        // several cells half written still took its number.
+        var written: [Int] = []
+        func takeBack() async {
+            guard !written.isEmpty else { return }
+            try? await client.batchWrite(sheetId: sheetId, updates: written.map { row in
+                ("\(CorrectionsTab.tab)!A\(row):\(lastColumn)\(row)", [[String](repeating: "", count: width)])
+            })
+            written = []
+        }
         do {
             try await ensureCorrectionsTab(sheetId: sheetId, client: client)
             for _ in 0..<3 {
@@ -2725,12 +2769,15 @@ final class TeamStore: ObservableObject {
                     cells[layout.by] = name
                     cells[layout.at] = stamp
                     guard let row = try await client.append(sheetId: sheetId, tab: CorrectionsTab.tab, row: cells) else {
+                        await takeBack()
                         return .failure(.failed("콘티를 시트에 쓰지 못했습니다."))
                     }
                     rows.append(row)
+                    written.append(row)
                 }
                 await loadContiRecords(sheetId: sheetId, client: client)
                 if contiRecords.manifests[key]?.first?.stamp == stamp, contiRecords.isComplete(key) {
+                    written = []
                     var kept = ContiManifestKept.load()
                     kept.texts[key] = .init(signature: ContiManifestKept.signature(contiRecords.manifests[key]!), text: text)
                     kept.save()
@@ -2742,12 +2789,15 @@ final class TeamStore: ObservableObject {
                 try? await client.batchWrite(sheetId: sheetId, updates: rows.map { row in
                     ("\(CorrectionsTab.tab)!A\(row):\(lastColumn)\(row)", [[String](repeating: "", count: width)])
                 })
+                written = []
             }
             return .failure(.failed("다른 기기에서 같은 때 올려 기록하지 못했습니다. 다시 올려 주세요."))
         } catch SheetsClient.SheetsError.http(403, _) {
+            await takeBack()
             isReadOnly = true
             return .failure(.noAccess)
         } catch {
+            await takeBack()
             return .failure(.failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription))
         }
     }
@@ -2801,7 +2851,14 @@ final class TeamStore: ObservableObject {
             if let failure = await removeConti(file, sheetId: sheetId) { failures.append(failure) }
         }
         await loadContiRecords(sheetId: sheetId, client: client)
-        return failures.isEmpty ? nil : "콘티는 내렸지만 PDF를 지우지 못했습니다: " + failures.joined(separator: " ")
+        // Deleting from Drive is best effort (removeAttachment): a PDF put
+        // up by another account stays in the folder, still counted in the
+        // numbering — said, rather than 「내렸습니다」 over it.
+        let left = files.filter { file in contiFiles.contains { $0.id == file.fileId } }.map(\.name)
+        if !left.isEmpty {
+            failures.append("콘티 폴더에 남은 PDF는 드라이브에서 직접 지워 주세요: " + left.joined(separator: ", "))
+        }
+        return failures.isEmpty ? nil : "콘티는 내렸습니다. " + failures.joined(separator: " ")
     }
 
     enum PublishError: Error {
@@ -3296,6 +3353,11 @@ final class TeamStore: ObservableObject {
         }
         #endif
         guard let client else { return false }
+        // As the other writes: a load already reading would put the 순서
+        // from before it back, the line would vanish, and a second tap
+        // write it twice (audit, 2026-11-14).
+        beginWrite()
+        defer { endWrite() }
         let day = Calendar.current.startOfDay(for: service.date)
         let existing = plans[day] ?? []
         let order = (existing.map(\.order).max() ?? 0) + 1
@@ -3428,6 +3490,7 @@ final class TeamStore: ObservableObject {
         sheetId: String
     ) async -> String? {
         guard ensureAccount("순서를 지우려면") else { return Self.accountMessage }
+        guard mayEditConti(service) else { return Self.contiClosedMessage }
         beginWrite()
         defer { endWrite() }
         let day = Calendar.current.startOfDay(for: service.date)
@@ -3443,13 +3506,13 @@ final class TeamStore: ObservableObject {
             return "이 순서가 시트의 몇 번째 줄인지 알 수 없습니다. 새로 고친 뒤 다시 시도해 주세요."
         }
 
-        let tab = hasPlanTab ? TeamSheet.planTab : TeamSheet.songsTab
+        let tab = usesPlanTab(service) ? TeamSheet.planTab : TeamSheet.songsTab
         // Off the screen first; back if the sheet says no. It used to wait
         // for three round trips — the whole tab read for its width — with
         // the swiped row still standing there.
         let keptPlan = plans[day], keptSongs = songs[day]
         plans[day]?.removeAll { $0.id == item.id }
-        if !hasPlanTab {
+        if tab == TeamSheet.songsTab {
             songs[day]?.removeAll { $0.order == item.order && $0.title == item.title }
         }
         func undo() { plans[day] = keptPlan; songs[day] = keptSongs }
@@ -3504,6 +3567,7 @@ final class TeamStore: ObservableObject {
                  in service: TeamService,
                  sheetId: String) async -> String? {
         guard ensureAccount("순서를 바꾸려면") else { return Self.accountMessage }
+        guard mayEditConti(service) else { return Self.contiClosedMessage }
         beginWrite()
         defer { endWrite() }
         let day = Calendar.current.startOfDay(for: service.date)
@@ -3513,7 +3577,7 @@ final class TeamStore: ObservableObject {
             let renumbered = items.enumerated().map { index, item -> PlanItem in
                 var copy = item; copy.order = index + 1; return copy
             }
-            if hasPlanTab { plans[day] = renumbered }
+            if usesPlanTab(service) { plans[day] = renumbered }
             else {
                 songs[day] = renumbered.map {
                     TeamSong(order: $0.order, title: $0.title, url: $0.url,
@@ -3525,7 +3589,7 @@ final class TeamStore: ObservableObject {
         #endif
         guard let client else { return "시트에 연결되어 있지 않습니다." }
 
-        let tab = hasPlanTab ? TeamSheet.planTab : TeamSheet.songsTab
+        let tab = usesPlanTab(service) ? TeamSheet.planTab : TeamSheet.songsTab
         do {
             let table = try await client.readTable(sheetId: sheetId, tab: tab)
             let header = table.first ?? []
@@ -3561,7 +3625,7 @@ final class TeamStore: ObservableObject {
 
             // Re-read, as everywhere else that writes: what is shown is
             // what the sheet holds.
-            if hasPlanTab {
+            if usesPlanTab(service) {
                 plans = Self.parsePlan(try await client.readTable(sheetId: sheetId, tab: TeamSheet.planTab))
             } else {
                 adoptSongRows(try await rawSongRows(sheetId: sheetId))
@@ -3746,6 +3810,8 @@ final class TeamStore: ObservableObject {
         guard mayEditConti(service) else { return .failed(Self.contiClosedMessage) }
         // The key the team last played it in, when nothing else gives one.
         let key = key ?? lastKey(videoId: videoId, title: title, before: service.date)
+        // A hymn's number, kept: the title given may be the searched one.
+        let title = videoId.flatMap { sheetTitle(forVideo: $0, sameAs: title) } ?? title
         #if DEBUG
         // In memory, so the add, its bubble and the duplicate guard can be
         // driven in a simulator without a sheet.
@@ -3764,11 +3830,18 @@ final class TeamStore: ObservableObject {
         // to Songs for it would be on the sheet and nowhere in the app — and
         // was said to be added all the same (SheetAudit plan.hidesSongs).
         if let planned = plans[Calendar.current.startOfDay(for: service.date)], !planned.isEmpty {
-            if let videoId, planned.contains(where: { $0.videoId == videoId }) { return .alreadyThere }
-            let written = await appendPlanItem(title: title, kind: .song, minutes: nil, key: key,
+            // By the video, or by name for a song that has none.
+            if planned.contains(where: { item in
+                if let videoId { return item.videoId == videoId }
+                return item.kind == .song && PlanSongTitle.sameSong(item.title, title)
+            }) { return .alreadyThere }
+            // Tidied as on Songs: the song's title, not the video's.
+            let written = await appendPlanItem(title: PlanSongTitle.forSheet(title, channel: channel).title,
+                                               kind: .song, minutes: nil, key: key,
                                                url: videoId.flatMap(YouTubeID.watchURL), notes: notes,
                                                to: service, sheetId: sheetId)
-            return written ? .added : .failed("Plan 탭에 쓰지 못했습니다.")
+            // appendPlanItem says why — no access, no Plan tab.
+            return written ? .added : .failed(errorMessage ?? "Plan 탭에 쓰지 못했습니다.")
         }
         do {
             let existing = try await rawSongRows(sheetId: sheetId)
@@ -3788,6 +3861,12 @@ final class TeamStore: ObservableObject {
                     && row.contains { TeamSheet.videoKey($0) == videoId }
             }
             if already { return .alreadyThere }
+            // A song with no video, by name: a 곡 목록 song or a typed 헌금
+            // 찬양 got a new row on every tap, each said to be added.
+            if videoId == nil,
+               (Self.parseSongs(existing)[day] ?? []).contains(where: { PlanSongTitle.sameSong($0.title, title) }) {
+                return .alreadyThere
+            }
 
             // Numbered from the sheet as it stands NOW, not from what this
             // device last loaded. The local copy was why three appends in a

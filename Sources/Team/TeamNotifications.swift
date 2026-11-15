@@ -82,9 +82,9 @@ enum TeamNotifications {
             let manifests = team.manifests(for: entry.service)
             guard let latest = manifests.first, latest.by != me else { continue }
             let scope = ContiChoice.scope(entry.service)
-            let key = ContiManifest.fileKey(scope: scope, version: latest.version)
-            guard !said.contains(key),
-                  UserDefaults.standard.integer(forKey: "conti.seen." + scope) < latest.version else { continue }
+            // By identity: a version taken down and made again is said again.
+            let key = ContiManifest.fileKey(scope: scope, version: latest.version) + "@" + latest.identity
+            guard !said.contains(key), ContiManifest.isUnseen(latest) else { continue }
             let what = manifests.dropFirst().first.map {
                 ContiManifest.summary(ContiManifest.changes(from: $0.working, to: latest.working, same: PlanSongTitle.sameSong)) {
                     PlanSongTitle.split($0).title

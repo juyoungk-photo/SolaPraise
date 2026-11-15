@@ -206,6 +206,11 @@ struct ServicePrepView: View {
         var published = false
         /// Which version put up, from the 콘티 menu's list; nil, the latest.
         var version: Int? = nil
+        /// Made into a PDF for the 콘티 folder as it opens — this opening
+        /// only. A flag kept on the screen instead stayed up after the
+        /// first, and every stand opened later made and put up another
+        /// PDF, of the 콘티 being prepared too (audit, 2026-11-14).
+        var exportOnOpen = false
         let id = UUID()
     }
     /// One song's chart on the stand — its 악보 button.
@@ -218,7 +223,6 @@ struct ServicePrepView: View {
     }
     @State private var preparingStand = false
     /// The stand was opened to make the next 콘티 version.
-    @State private var makingConti = false
     /// 「새 콘티 vN 만들기」 asked, waiting for its yes.
     @State private var publishing: TeamService?
     @State private var publishBusy = false
@@ -1209,7 +1213,7 @@ struct ServicePrepView: View {
             canEdit: canEditSongs,
             onSignIn: team.isGuest && !canEditSongs ? { after { AccountPrompter.shared.ask("곡을 고치려면") } } : nil,
             onOpenChart: hasCharts
-                ? { after { makingConti = false; openStand(service, startSong: item.title) } }
+                ? { after { openStand(service, startSong: item.title) } }
                 : made.map { chart in { after { openChart = chart } } },
             onPlay: item.videoId.map { id in { songInfo = nil; play(item, in: service, videoId: id) } },
             onSave: { title, key, role, form in
@@ -1366,9 +1370,16 @@ struct ServicePrepView: View {
                     // needed this. Never a full swipe: removing a song from
                     // Sunday by brushing the screen is not a mistake worth
                     // allowing, so the button has to be tapped.
-                    SwipeToRemoveRow {
-                        Task { await removeItem(item, from: service) }
-                    } content: {
+                    // Only for whoever may change this 콘티 (mayEditConti),
+                    // and not a service already held: the swipe took
+                    // songs off for anyone, past Sundays too (audit).
+                    if !team.isReadOnly, team.mayEditConti(service), !hasHappened(service) {
+                        SwipeToRemoveRow {
+                            Task { await removeItem(item, from: service) }
+                        } content: {
+                            planRow(item, startsAt: times[item.id], in: service)
+                        }
+                    } else {
                         planRow(item, startsAt: times[item.id], in: service)
                     }
                 }
@@ -1898,7 +1909,6 @@ struct ServicePrepView: View {
                 preparingStand = true
                 await placeContiPages(service, waitingAtMost: 4)
                 preparingStand = false
-                makingConti = false
                 openStand(service)
             }
         } label: {
@@ -1932,7 +1942,7 @@ struct ServicePrepView: View {
                     } label: {
                         Label("새 콘티 v\(next) 만들기", systemImage: "doc.badge.plus")
                     }
-                    .disabled(standItems(service).isEmpty || publishBusy || !canPublish)
+                    .disabled(standItems(service).isEmpty || publishBusy || !canPublish || !isPreparer(service))
                 } else if let latestWithoutFile {
                     // Put up before every version had its file.
                     Button {
@@ -1950,7 +1960,7 @@ struct ServicePrepView: View {
                 // Beside it, not only under 버전: nothing changed is when a
                 // 콘티 is taken down to be made again, and the way was two
                 // menus deep where nobody looked (user, 2026-11-14).
-                if let latest, canPublish,
+                if let latest, canPublish, isPreparer(service),
                    let version = versions.first(where: { $0.version == latest.version && $0.manifest != nil }) {
                     Button(role: .destructive) { takingDown = (version, service) } label: {
                         Label("콘티 v\(latest.version) 내리기", systemImage: "arrow.uturn.down")
@@ -2039,7 +2049,8 @@ struct ServicePrepView: View {
             }
             // The whole version back: off every member's 전체 악보 and out
             // of the folder — for a 콘티 to be made again unchanged.
-            if version.manifest != nil, canPublish {
+            // The team's 콘티: whoever prepares it, or a leader (isPreparer).
+            if version.manifest != nil, canPublish, isPreparer(service) {
                 Button(role: .destructive) { takingDown = (version, service) } label: {
                     Label("콘티 v\(version.version) 내리기", systemImage: "arrow.uturn.down")
                 }
@@ -2229,9 +2240,13 @@ struct ServicePrepView: View {
     /// rehearsal before it that week — its time and whoever leads its
     /// 시편 or 기도.
     private func summaryText(_ service: TeamService) -> String {
-        let songs = team.plan(for: service).filter { $0.kind == .song }.map {
-            ContiSummary.Song(title: PlanSongTitle.split($0.title).title, key: $0.key,
-                              role: SongRole.of(notes: $0.notes, orderLabel: $0.orderLabel))
+        // The key a song is played in once a 콘티 is put up — what every
+        // stand opens in — not the 순서's, which can say G over a stand in A.
+        let published = team.latestManifest(for: service)?.songs ?? []
+        let songs = team.plan(for: service).filter { $0.kind == .song }.map { song in
+            let key = published.first { PlanSongTitle.sameSong($0.title, song.title) }?.key ?? song.key
+            return ContiSummary.Song(title: PlanSongTitle.split(song.title).title, key: key,
+                                     role: SongRole.of(notes: song.notes, orderLabel: song.orderLabel))
         }
         let calendar = Calendar.current
         let weekBefore = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: service.date)) ?? service.date
@@ -2302,6 +2317,16 @@ struct ServicePrepView: View {
 
     /// Each song's corner line on a 콘티 made here, by song as written:
     /// 「2026/10/18 주일2부 - 1. 곡」 — numbered among the songs, as sung.
+    /// A 콘티 put up, numbered as it was put up.
+    private func contiCaptions(_ service: TeamService, manifest: ContiManifest) -> [String: String] {
+        var out: [String: String] = [:]
+        for (index, song) in manifest.songs.enumerated() where out[song.title] == nil {
+            out[song.title] = ContiCaption.text(date: service.date, service: service.title,
+                                                order: index + 1, song: PlanSongTitle.split(song.title).title)
+        }
+        return out
+    }
+
     private func contiCaptions(_ service: TeamService) -> [String: String] {
         let songs = team.plan(for: service).filter { $0.kind == .song }
         var out: [String: String] = [:]
@@ -2367,17 +2392,24 @@ struct ServicePrepView: View {
     /// team plays from — unless this is the person preparing it and the
     /// 콘티 has moved on since; they carry on with their work.
     private func openStand(_ service: TeamService, startSong: String? = nil, published: Bool? = nil,
-                           version: Int? = nil) {
+                           version: Int? = nil, exportOnOpen: Bool = false) {
         let manifest = shownManifest(service, version: version)
         let usePublished = manifest != nil
             && (published ?? !(isPreparer(service) && !changesSincePublished(service).isEmpty))
         if usePublished, let manifest {
-            ScoreStandModel.adopt(manifest, items: publishedSet(service, manifest).items)
-            markSeen(service, version: manifest.version)
+            // The latest is adopted — its keys, 원본, readings. An older one
+            // looked at is not: adopting it reset the keys being worked on
+            // now, and again on going back. A PDF of an older one is made
+            // as it was, so that one is adopted.
+            let latest = team.latestManifest(for: service)
+            if manifest.version == latest?.version || exportOnOpen {
+                ScoreStandModel.adopt(manifest, items: publishedSet(service, manifest).items)
+            }
+            if manifest.version == latest?.version { ContiManifest.markSeen(manifest) }
         }
         markChartsSeen(service)
         standOpen = StandOpen(service: service, startSong: startSong, published: usePublished,
-                              version: usePublished ? version : nil)
+                              version: usePublished ? version : nil, exportOnOpen: exportOnOpen && usePublished)
     }
 
     /// A version put up, by its number; nil, the latest.
@@ -2393,6 +2425,13 @@ struct ServicePrepView: View {
         if team.isSample { return !DebugHarness.args.contains("-uiTestGuest") }
         #endif
         return sheetId != nil && !team.isReadOnly && !team.isGuest
+    }
+
+    /// Put up by this person, on any of their devices.
+    private func isMine(_ manifest: ContiManifest) -> Bool {
+        let me = team.actingEmail(auth: auth, planning: planning)
+        let name = me.flatMap { team.rosterName(for: $0) } ?? me ?? ""
+        return !name.isEmpty && manifest.by == name
     }
 
     /// Whether this account can put a 콘티 up: write to the team sheet.
@@ -2478,8 +2517,11 @@ struct ServicePrepView: View {
                        versions: set.versions,
                        // A PDF is always of a 콘티 put up, named for it.
                        nextSetName: { manifest.map { contiName(service, version: $0.version) } ?? nextContiName(service) },
-                       exportOnOpen: makingConti,
-                       setCaptions: contiCaptions(service),
+                       exportOnOpen: open.exportOnOpen,
+                       // A 콘티 put up is exported as it was put up: its
+                       // charts, its order — not picked again from now.
+                       fixedSet: manifest != nil,
+                       setCaptions: manifest.map { contiCaptions(service, manifest: $0) } ?? contiCaptions(service),
                        notices: offeringNotices(service),
                        songInfo: standSongInfo(service),
                        contiScope: ContiChoice.scope(service),
@@ -2601,7 +2643,7 @@ struct ServicePrepView: View {
         let who = team.actingEmail(auth: auth, planning: planning) ?? ""
         switch await team.publishConti(songs: songs, service: service, by: who) {
         case .success(let manifest):
-            markSeen(service, version: manifest.version)
+            ContiManifest.markSeen(manifest)
             publishNote = "콘티 v\(manifest.version)을 만들었습니다. 멤버 앱의 전체 악보가 이 콘티로 열립니다."
             return manifest
         case .failure(let error):
@@ -2614,18 +2656,7 @@ struct ServicePrepView: View {
     /// file named v3 is what v3 is (ContiManifest) — made on the stand and
     /// put into the 콘티 folder.
     private func exportPublished(_ service: TeamService, version: Int? = nil) {
-        makingConti = true
-        openStand(service, published: true, version: version)
-    }
-
-    /// The version a member last saw of a service's 콘티, on this device.
-    private func seenVersion(_ service: TeamService) -> Int {
-        UserDefaults.standard.integer(forKey: "conti.seen." + ContiChoice.scope(service))
-    }
-
-    private func markSeen(_ service: TeamService, version: Int) {
-        guard seenVersion(service) < version else { return }
-        UserDefaults.standard.set(version, forKey: "conti.seen." + ContiChoice.scope(service))
+        openStand(service, published: true, version: version, exportOnOpen: true)
     }
 
     /// Charts put on the service's songs by someone else since this device
@@ -2684,7 +2715,8 @@ struct ServicePrepView: View {
             } else if let latest = manifests.first {
                 let since = changesSincePublished(service)
                 let day = latest.at.formatted(.dateTime.month(.defaultDigits).day())
-                if seenVersion(service) < latest.version {
+                // Not news to whoever put it up, on their other device either.
+                if ContiManifest.isUnseen(latest), !isMine(latest) {
                     let what = manifests.dropFirst().first.map {
                         ContiManifest.summary(ContiManifest.changes(from: $0.working, to: latest.working,
                                                                     same: PlanSongTitle.sameSong), title: short)
@@ -2870,7 +2902,10 @@ struct ServicePrepView: View {
         let lastKey = team.lastKeys(before: service.date)
         let songs: [TeamSong] = items.enumerated().compactMap { index, item -> TeamSong? in
             guard !item.isUnavailable, let id = item.videoId else { return nil }
-            let chart = existingSheet(forTitle: item.title)
+            // This video's chart, else one of the same song — a loose
+            // substring match took 「은혜」's key for any title with it.
+            let chart = sheets.first { $0.videoId == id }
+                ?? sheets.first { PlanSongTitle.sameSong($0.title, item.title) }
             return TeamSong(
                 order: index + 1,
                 title: item.title,
@@ -2924,6 +2959,12 @@ struct ServicePrepView: View {
         }
         #endif
         guard let sheetId else { return }
+        // Its 순서 on Plan rows: songs written to Songs would not show, under
+        // a note saying they were sent (audit, 2026-11-14).
+        if team.usesPlanTab(service) {
+            pushNote = "이 예배의 순서는 Plan 탭에 있어 재생목록으로 한 번에 채우지 못합니다 — 「순서 추가 및 조정」에서 한 곡씩 넣어 주세요."
+            return
+        }
         isPushing = true
         pushNote = nil
         defer { isPushing = false }

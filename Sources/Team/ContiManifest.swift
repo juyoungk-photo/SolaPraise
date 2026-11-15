@@ -54,6 +54,27 @@ struct ContiManifest: Codable, Equatable {
     var at: Date
     var songs: [Song]
 
+    /// This 콘티 and no other: its number and when it was put up — one
+    /// taken down and made again under the same number is another.
+    var identity: String { "v\(version)@\(Int(at.timeIntervalSince1970))" }
+
+    // MARK: - Seen on this device
+
+    /// Not yet seen on this device: a member is told it arrived. By
+    /// identity, not number — a v1 made again is news too; a device that
+    /// kept only a number (before identities) compares numbers.
+    static func isUnseen(_ latest: ContiManifest, defaults: UserDefaults = .standard) -> Bool {
+        if let seen = defaults.string(forKey: "conti.seenId." + latest.scope) { return seen != latest.identity }
+        return defaults.integer(forKey: "conti.seen." + latest.scope) < latest.version
+    }
+
+    static func markSeen(_ manifest: ContiManifest, defaults: UserDefaults = .standard) {
+        defaults.set(manifest.identity, forKey: "conti.seenId." + manifest.scope)
+        if defaults.integer(forKey: "conti.seen." + manifest.scope) < manifest.version {
+            defaults.set(manifest.version, forKey: "conti.seen." + manifest.scope)
+        }
+    }
+
     // MARK: - Rows of the 교정 tab
 
     /// The 파일 cell of a manifest's rows: 「conti:2026-11-01|주일2부#v2」.

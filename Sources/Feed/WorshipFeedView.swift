@@ -413,25 +413,7 @@ struct WorshipFeedView: View {
                                 PinnedSetBar(video: video)
                                 .contentShape(Rectangle())
                                 .onTapGesture { play(video, in: pinnedVideos) }
-                                .contextMenu {
-                                    pinToggle(video)
-                                    SheetMusicMenu(title: video.title, channel: video.channelTitle) {
-                                        Label("악보 검색",
-                                              systemImage: "doc.text.magnifyingglass")
-                                    }
-                                    AudioSourceMenu(title: video.title,
-                                                    seconds: video.durationSeconds,
-                                                    artist: video.channelTitle) {
-                                        Label("음원 찾기",
-                                              systemImage: "waveform.badge.magnifyingglass")
-                                    }
-                                    AddToServiceMenu(title: video.title,
-                                                     videoId: video.videoId,
-                                                     channel: video.channelTitle) {
-                                        Label("콘티에 추가",
-                                              systemImage: "calendar.badge.plus")
-                                    }
-                                }
+                                .contextMenu { songActions(video) }
                                 }
                             }
                         }
@@ -459,7 +441,9 @@ struct WorshipFeedView: View {
                                               hasSheet: sheetedVideoIds.contains(video.videoId))
                                 }
                                 .buttonStyle(.plain)
-                                .contextMenu { pinToggle(video) }
+                                // The same as a pinned video's: a feed card
+                                // offered only the pin (audit, 2026-11-14).
+                                .contextMenu { songActions(video) }
                             }
                         }
                         .padding(.horizontal, 16)
@@ -643,6 +627,24 @@ struct WorshipFeedView: View {
     /// are not listed twice.
     private var pinnedVideos: [CachedVideo] {
         allVideos.filter { $0.isPinned }
+    }
+
+    /// A video's long-press: pin, and the song's 악보 · 음원 · 콘티 — by the
+    /// song a person named (곡 제목 확인, the team's 순서), not the
+    /// upload's title, as the player does.
+    @ViewBuilder
+    private func songActions(_ video: CachedVideo) -> some View {
+        let song = SongTitleChoices.title(for: video.videoId) ?? team.songTitle(forVideo: video.videoId) ?? video.title
+        pinToggle(video)
+        SheetMusicMenu(title: song, channel: video.channelTitle) {
+            Label("악보 검색", systemImage: "doc.text.magnifyingglass")
+        }
+        AudioSourceMenu(title: song, seconds: video.durationSeconds, artist: video.channelTitle) {
+            Label("음원 찾기", systemImage: "waveform.badge.magnifyingglass")
+        }
+        AddToServiceMenu(title: song, videoId: video.videoId, channel: video.channelTitle) {
+            Label("콘티에 추가", systemImage: "calendar.badge.plus")
+        }
     }
 
     private func pinToggle(_ video: CachedVideo) -> some View {
