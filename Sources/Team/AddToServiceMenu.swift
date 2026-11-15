@@ -23,7 +23,10 @@ struct AddToServiceMenu<Label: View>: View {
     @EnvironmentObject private var team: TeamStore
 
     var body: some View {
-        let services = team.services.filter { !$0.isPast && !$0.isRehearsal }.prefix(8)
+        let upcoming = team.services.filter { !$0.isPast && !$0.isRehearsal }
+        // Only the services this person plays in (TeamStore.mayEditConti);
+        // the others are not offered at all.
+        let services = upcoming.filter(team.mayEditConti).prefix(8)
         // There whenever the app has a team, whatever has been read so far.
         // It used to vanish until the sheet had been read, which on a device
         // not yet past the 예배 tab was a button that simply did not exist.
@@ -40,6 +43,8 @@ struct AddToServiceMenu<Label: View>: View {
                     }
                 } else if team.isLoading {
                     Text("예배 일정을 읽는 중…")
+                } else if !upcoming.isEmpty {
+                    Text("「가능」으로 답했거나 배정된 예배가 없습니다")
                 } else if !team.services.isEmpty {
                     Text("다가오는 예배가 없습니다")
                 } else {

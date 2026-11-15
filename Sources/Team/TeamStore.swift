@@ -618,6 +618,30 @@ final class TeamStore: ObservableObject {
         }
     }
 
+    /// The Signup 계정 is not on the Members tab: answers go in as 미응답.
+    func actingOffRoster(auth: GoogleAuthManager, planning: PlanningAuth) -> Bool {
+        guard !memberEmails.isEmpty, let email = actingEmail(auth: auth, planning: planning) else { return false }
+        return !memberEmails.contains(email.lowercased())
+    }
+
+    /// 「명단에 있는 다른 계정으로 로그인」: the second sign-in, with the
+    /// account chosen on Google's screen — the one that answers once it is
+    /// on the roster (ActingAccount). It was reachable only as 「찬양팀
+    /// Archive 올리기 (Drive) 연결」, which a member wanting to answer as
+    /// their listed address did not take for the way (2026-11-14).
+    /// Connected already as an address not on the roster, it is replaced.
+    func signInListedAccount(auth: GoogleAuthManager, planning: PlanningAuth) async {
+        if planning.isSignedIn, let email = planning.email, !memberEmails.contains(email.lowercased()) {
+            planning.signOut()
+        }
+        await planning.signIn()
+        configure(auth: auth, planning: planning)
+        if let id = TeamSheetSource.current { await load(sheetId: id) }
+        if planning.isSignedIn, actingOffRoster(auth: auth, planning: planning) {
+            errorMessage = "\(planning.email ?? "그 계정")도 Members 탭에 없습니다. 명단에 있는 주소로 로그인하거나, 설정에서 명단에 올리세요."
+        }
+    }
+
     /// Both sign-ins' addresses are on the roster, so which one answers is
     /// the person's to choose (설정 › Signup 계정).
     func bothOnRoster(auth: GoogleAuthManager, planning: PlanningAuth) -> Bool {
@@ -2829,6 +2853,44 @@ final class TeamStore: ObservableObject {
         }
     }
 
+    /// May this device's person change the service's 콘티 — 콘티에 추가 from
+    /// a video, 순서 추가 및 조정, the church line's 헌신찬양?
+    ///
+    /// WHY: 콘티에 추가 sits under every video in the app, and any member
+    /// could put a song into any service. The 콘티 is for the people playing
+    /// it (user, 2026-11-14): an active member on the Members tab who has
+    /// answered 가능 for that day or is on one of its parts — and the
+    /// leaders, always. 가능 and not 배정 alone, because the songs are often
+    /// chosen before the parts are filled in.
+    ///
+    /// Asked as the acting account (the Signup 계정). Where there is nothing
+    /// to judge by — no roster read, nobody signed in — it is left as it
+    /// was: the write's own sign-in asks, and the sheet decides.
+    func mayEditConti(_ service: TeamService) -> Bool {
+        let acting: String? = {
+            #if DEBUG
+            if let sampleActingEmail { return sampleActingEmail }
+            #endif
+            guard let mainAuth, let archiveAuth else { return lastActingEmail }
+            return actingEmail(auth: mainAuth, planning: archiveAuth)
+        }()
+        guard !members.isEmpty, let email = acting?.lowercased(), !email.isEmpty else { return true }
+        guard let me = members.first(where: { $0.email.lowercased() == email }), me.isActive else { return false }
+        if me.isLeader { return true }
+        let name = me.name.replacingOccurrences(of: " ", with: "")
+        let day = Calendar.current.startOfDay(for: service.date)
+        // On the 응답 tab a member answers by name, address or not.
+        let answered = (signups[day] ?? []).contains {
+            $0.isAvailable && ($0.email.lowercased() == email
+                || (!name.isEmpty && $0.name.replacingOccurrences(of: " ", with: "") == name))
+        }
+        if answered { return true }
+        let cells = service.assignments.map { (part: $0.key, cell: $0.value) }
+        return !RosterMessage.parts(of: me.name, in: cells, names: TeamSheet.names(inCell:)).isEmpty
+    }
+
+    static let contiClosedMessage = "이 예배에 「가능」으로 답했거나 배정된 멤버, 리더만 콘티를 바꿀 수 있습니다."
+
     /// A leader on the Members tab — whoever this device is signed in as.
     /// For telling a leader's chart from a member's proposal.
     func isLeader(email: String) -> Bool {
@@ -3124,6 +3186,7 @@ final class TeamStore: ObservableObject {
         sheetId: String
     ) async -> Bool {
         guard ensureAccount("순서를 추가하려면") else { return false }
+        guard mayEditConti(service) else { errorMessage = Self.contiClosedMessage; return false }
         #if DEBUG
         if isSample {
             let day = Calendar.current.startOfDay(for: service.date)
@@ -3581,6 +3644,7 @@ final class TeamStore: ObservableObject {
         sheetId: String
     ) async -> AppendResult {
         guard ensureAccount("콘티에 곡을 넣으려면") else { return .failed(Self.accountMessage) }
+        guard mayEditConti(service) else { return .failed(Self.contiClosedMessage) }
         // The key the team last played it in, when nothing else gives one.
         let key = key ?? lastKey(videoId: videoId, title: title, before: service.date)
         #if DEBUG
@@ -4382,13 +4446,25 @@ final class TeamStore: ObservableObject {
         init(header: [String]) {
             guard !header.isEmpty else { return }
             width = max(header.count, 7)
-            date = TeamSheet.column(header, ["date", "날짜"]) ?? 0
-            order = TeamSheet.column(header, ["order", "순서", "#"]) ?? 1
-            title = TeamSheet.column(header, ["title", "곡", "곡명", "찬양"]) ?? 2
-            url = TeamSheet.column(header, ["youtubeurl", "url", "link", "링크", "영상"]) ?? 3
-            key = TeamSheet.column(header, ["key", "키", "원키", "원곡키"]) ?? 4
-            transpose = TeamSheet.column(header, ["transpose", "연주키", "조옮김"]) ?? 5
-            notes = TeamSheet.column(header, ["notes", "note", "비고", "메모"]) ?? 6
+            let named = [
+                TeamSheet.column(header, ["date", "날짜"]),
+                TeamSheet.column(header, ["order", "순서", "#"]),
+                TeamSheet.column(header, ["title", "곡", "곡명", "찬양"]),
+                TeamSheet.column(header, ["youtubeurl", "url", "link", "링크", "영상"]),
+                TeamSheet.column(header, ["key", "키", "원키", "원곡키"]),
+                TeamSheet.column(header, ["transpose", "연주키", "조옮김"]),
+                TeamSheet.column(header, ["notes", "note", "비고", "메모"])
+            ]
+            // A column not found by name goes to its usual place — unless a
+            // column found by name is there. 「YouTubeURL (참고용)」 not
+            // recognised fell back onto Title, and the 헌신 찬양 was written
+            // three times with its title blank. Then it is not written (-1).
+            let taken = Set(named.compactMap { $0 })
+            let place = named.enumerated().map { usual, found in
+                found ?? (taken.contains(usual) ? -1 : usual)
+            }
+            date = place[0]; order = place[1]; title = place[2]; url = place[3]
+            key = place[4]; transpose = place[5]; notes = place[6]
             reference = TeamSheet.column(header, TeamSheet.referenceColumnNames)
         }
 

@@ -476,10 +476,20 @@ enum TeamSheet {
     /// A Schedule cell holding these people.
     static func cell(of names: [String]) -> String { names.joined(separator: ", ") }
 
+    /// The column a header names — by name, with a note in brackets after
+    /// it left out: 「YouTubeURL (참고용)」 is the YouTubeURL column. Matched
+    /// exactly, that one header was no column at all, and every song was
+    /// read without its video and written with its title blank (2026-11-14).
     static func column(_ header: [String], _ names: [String]) -> Int? {
-        header.firstIndex {
-            names.contains($0.trimmingCharacters(in: .whitespaces).lowercased())
+        header.firstIndex { names.contains(headerName($0)) }
+    }
+
+    static func headerName(_ cell: String) -> String {
+        var name = cell
+        if let open = name.firstIndex(where: { $0 == "(" || $0 == "（" || $0 == "[" }), open != name.startIndex {
+            name = String(name[..<open])
         }
+        return name.trimmingCharacters(in: .whitespaces).lowercased()
     }
 }
 

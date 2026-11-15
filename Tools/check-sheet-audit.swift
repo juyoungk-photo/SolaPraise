@@ -146,6 +146,30 @@ struct CheckSheetAudit {
         check("a blank row between songs is noted", blank?.severity == .note,
               "got \(String(describing: blank?.severity))")
 
+        // A header renamed with a note: 「YouTubeURL (참고용)」 is still the
+        // video column — it was none, and the 헌신 찬양 went in untitled.
+        s = healthy
+        if var header = s.songs?.first, let i = header.firstIndex(of: "YouTubeURL") {
+            header[i] = "YouTubeURL (참고용)"
+            s.songs?[0] = header
+        }
+        check("a header with a bracketed note is still read", !ids(s).contains("songs.missingColumn"))
+        check("…by the column matcher too",
+              TeamSheet.column(["Date", "Title", "YouTubeURL (참고용)"], ["youtubeurl"]) == 2)
+        s = healthy
+        if var header = s.songs?.first, let i = header.firstIndex(of: "YouTubeURL") {
+            header[i] = "참고 영상주소"
+            s.songs?[0] = header
+        }
+        check("a video column the app cannot name is a problem", ids(s).contains("songs.missingColumn"))
+        check("the healthy sheet has no missing column", !ids(healthy).contains("songs.missingColumn"))
+
+        // A line with a date and a mark and no song (what the fallback wrote).
+        s = healthy
+        s.songs?.append(["2026-10-11", "", "2", "", "", "", "", "헌신찬양"])
+        check("a dated line with no title is reported", ids(s).contains("songs.untitled"))
+        check("the healthy sheet has no untitled line", !ids(healthy).contains("songs.untitled"))
+
         // SCHEDULE.
         var c = healthy
         c.schedule?.append(["2026-10-11", "주일 2부", "", ""])

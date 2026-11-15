@@ -270,6 +270,35 @@ enum SheetAudit {
 
         out += undatedRows(rows, tab: "Songs", id: "songs.undated", ignoringShifted: shifted.map(\.row))
 
+        // A header the app cannot read by name: renamed to 「YouTubeURL
+        // (참고용)」, the video column was no column — every song read
+        // without its video, and the 헌신 찬양 written with no title.
+        if let header = rows.first, !header.isEmpty {
+            let missing = [("Title", ["title", "곡", "곡명", "찬양"]),
+                           ("YouTubeURL", ["youtubeurl", "url", "link", "링크", "영상"])]
+                .filter { TeamSheet.column(header, $0.1) == nil }.map(\.0)
+            if !missing.isEmpty {
+                out.append(.init(id: "songs.missingColumn", severity: .problem, area: area,
+                                 title: "머리줄에서 찾지 못한 열: " + missing.joined(separator: ", "),
+                                 detail: "1번 줄의 열 이름을 \(missing.joined(separator: "·"))(으)로 두세요. 그때까지 앱은 곡의 제목이나 영상을 읽고 쓰지 못합니다."))
+            }
+            // A line with its date and something on it, and no song.
+            if let titleColumn = TeamSheet.column(header, ["title", "곡", "곡명", "찬양"]) {
+                let dateColumn = TeamSheet.column(header, ["date", "날짜"]) ?? 0
+                let untitled = rows.enumerated().compactMap { offset, cells -> Int? in
+                    guard offset > 0, TeamSheet.day(cell(cells, dateColumn)) != nil,
+                          cell(cells, titleColumn).isEmpty else { return nil }
+                    let rest = cells.indices.filter { $0 != titleColumn && $0 != dateColumn }
+                    return rest.contains { !cell(cells, $0).isEmpty } ? offset + 1 : nil
+                }
+                if !untitled.isEmpty {
+                    out.append(.init(id: "songs.untitled", severity: .warning, area: area,
+                                     title: "곡 이름이 빈 줄 \(untitled.count)개",
+                                     detail: "\(list(untitled))번 줄은 콘티에 보이지 않습니다. 곡 이름을 적거나 줄을 지우세요."))
+                }
+            }
+        }
+
         // Two songs claiming one place in the order: the 콘티 shows them,
         // but which plays first is a coin toss.
         if let header = rows.first {

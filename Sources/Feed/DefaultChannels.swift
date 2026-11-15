@@ -129,26 +129,12 @@ enum DefaultChannels {
         )
     ]
 
-    /// Long-form sets pinned to 찬양 out of the box.
-    ///
-    /// These are single videos, not playlists — a three-hour 찬송가 연속 듣기
-    /// is a set list that happens to be one upload. They are the thing you
-    /// put on and leave on, so they belong at the top of the tab rather than
-    /// sinking under this week's uploads.
-    static let defaultPinnedVideos: [(videoId: String, title: String, channelId: String, channelTitle: String)] = [
-        (
-            "EwY1Z6_6H3I",
-            "일상에 틀어 놓는 잔잔한 찬송가 연속 듣기ㅣ어쿠스틱 편곡ㅣ3시간",
-            "UCwmy8BC5ng0a0PWKDuRH08Q",
-            "ALL THAT HYMN 올댓힘"
-        ),
-        (
-            "Xsnhus5FkKw",
-            "신나는 찬송가 리스트 1-5 총집합 (피아편곡 / 54곡 연속듣기)",
-            "UCmDCtLeqOzF7_uf_UXoNiYA",
-            "F.I.A WORSHIP"
-        )
-    ]
+    /// Long-form sets that were pinned to 찬양 out of the box — a three-hour
+    /// 찬송가 연속 듣기 and a 54-song medley. Not any more (user,
+    /// 2026-11-14): the pinned list is the team's 콘티 and what each person
+    /// pins. A device that was given them has them taken off once
+    /// (`unpinRetiredDefaults`); pinned again by hand, they stay.
+    static let retiredPinnedVideoIds = ["EwY1Z6_6H3I", "Xsnhus5FkKw"]
 
     /// The channel whose psalm readings pair with the 시편 screen.
     static let psalmAudioChannelId = "UCISl2wEDnzYeg-k_kElfN4Q"   // 공동체성경읽기
@@ -187,7 +173,7 @@ enum DefaultChannels {
         }
 
         seedPlaylists(context: context, defaults: defaults)
-        seedPinnedVideos(context: context, defaults: defaults)
+        unpinRetiredDefaults(context: context, defaults: defaults)
         refilePreachingSeries(context: context, defaults: defaults)
 
         guard added > 0 else { return }
@@ -199,38 +185,17 @@ enum DefaultChannels {
     }
 
     @MainActor
-    private static func seedPinnedVideos(context: ModelContext, defaults: UserDefaults) {
-        let key = "videos.seededPinned"
-        var seeded = Set(defaults.stringArray(forKey: key) ?? [])
-
-        let existing = (try? context.fetch(FetchDescriptor<CachedVideo>())) ?? []
-        var added = 0
-
-        for entry in defaultPinnedVideos {
-            guard !seeded.contains(entry.videoId) else { continue }
-            if let known = existing.first(where: { $0.videoId == entry.videoId }) {
-                // Already fetched by a feed refresh — just pin it.
-                known.isPinned = true
-            } else {
-                let video = CachedVideo(
-                    videoId: entry.videoId,
-                    title: entry.title,
-                    channelId: entry.channelId,
-                    channelTitle: entry.channelTitle,
-                    // i.ytimg serves art for every video at a fixed path, so
-                    // the card is complete before any API call is made.
-                    thumbnailURLString: "https://i.ytimg.com/vi/\(entry.videoId)/mqdefault.jpg",
-                    source: .manual
-                )
-                video.isPinned = true
-                context.insert(video)
-            }
-            seeded.insert(entry.videoId)
-            added += 1
+    private static func unpinRetiredDefaults(context: ModelContext, defaults: UserDefaults) {
+        let key = "videos.retiredDefaultPins"
+        guard !defaults.bool(forKey: key) else { return }
+        defaults.set(true, forKey: key)
+        // Only where the app pinned them: a device never given them keeps
+        // whatever its person chose.
+        let given = Set(defaults.stringArray(forKey: "videos.seededPinned") ?? [])
+        let videos = (try? context.fetch(FetchDescriptor<CachedVideo>())) ?? []
+        for video in videos where retiredPinnedVideoIds.contains(video.videoId) && given.contains(video.videoId) {
+            video.isPinned = false
         }
-
-        guard added > 0 else { return }
-        defaults.set(Array(seeded), forKey: key)
         try? context.save()
     }
 

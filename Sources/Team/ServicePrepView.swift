@@ -657,12 +657,21 @@ struct ServicePrepView: View {
                             }
                         }
                     }
+                    // Answering as an address not on the roster: the way
+                    // to the listed one, said as that.
+                    if team.actingOffRoster(auth: auth, planning: planning) {
+                        Button {
+                            Task { await team.signInListedAccount(auth: auth, planning: planning) }
+                        } label: {
+                            Label("명단에 있는 다른 계정으로 로그인", systemImage: "person.crop.circle.badge.checkmark")
+                        }
+                    }
                     if planning.isSignedIn {
                         Button("찬양팀 Archive 연결 해제") {
                             planning.signOut()
                             team.configure(auth: auth, planning: planning)
                         }
-                    } else {
+                    } else if !team.actingOffRoster(auth: auth, planning: planning) {
                         Button("찬양팀 Archive 올리기 (Drive) 연결") {
                             Task {
                                 await planning.signIn()
@@ -1131,7 +1140,7 @@ struct ServicePrepView: View {
     @ViewBuilder
     private func churchApplyRow(_ service: TeamService) -> some View {
         let pending = team.churchPending(for: service)
-        if !pending.isEmpty, !team.isReadOnly, !hasHappened(service), let sheetId {
+        if !pending.isEmpty, !team.isReadOnly, team.mayEditConti(service), !hasHappened(service), let sheetId {
             let parts = [pending.dedication.map { "헌신찬양 「\($0)」" }, pending.prayer.map { "헌금기도 \($0)" }]
                 .compactMap { $0 }
             Button {
@@ -1235,7 +1244,8 @@ struct ServicePrepView: View {
             // line added at the end is usually moved next. Filling from a
             // playlist and the 키별 찬양 목록 live inside it too (user,
             // 2026-10-31): all of choosing the songs in one place.
-            if !team.isReadOnly {
+            // Only for those playing in it, as 콘티에 추가 (mayEditConti).
+            if !team.isReadOnly, team.mayEditConti(service) {
                 Button {
                     // Asked here, before the sheet: a sign-in cannot come up
                     // over a sheet that is already open.

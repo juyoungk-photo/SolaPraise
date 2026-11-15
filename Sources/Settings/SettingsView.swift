@@ -890,7 +890,7 @@ struct SettingsView: View {
         } header: {
             Text("Signup 계정")
         } footer: {
-            Text("팀 시트 Members 탭에 적힌 주소가 Signup 계정입니다. 교회 주소가 아니어도 됩니다 — 개인 Gmail이면 충분합니다. 아래 두 로그인 중 명단에 있는 쪽으로 정해지고, 다른 쪽을 연결해도 바뀌지 않습니다.")
+            Text("팀 시트 Members 탭에 적힌 주소로 응답합니다 — 개인 Gmail이어도 됩니다. 로그인한 계정이 명단에 없으면 「명단에 있는 다른 계정으로 로그인」으로 그 주소를 하나 더 연결하세요(아래 찬양팀 Archive 자리에 들어갑니다). 두 계정이 모두 명단에 있으면 응답할 주소를 고를 수 있습니다.")
         }
 
         Section {
@@ -1023,9 +1023,23 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
                 if member == nil, !team.members.isEmpty {
-                    Text("이 주소는 Members 탭에 없어 응답이 「미응답」으로 보입니다. 명단에 올리거나, 명단에 적힌 계정으로 로그인하세요.")
+                    Text("이 주소는 Members 탭에 없어 응답이 「미응답」으로 보입니다. 명단에 적힌 계정으로 로그인하거나, 이 주소를 명단에 올리세요.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                    // The way to the listed address, by what it does: it is
+                    // the second sign-in (찬양팀 Archive), which nobody took
+                    // for "answer as my other account".
+                    Button {
+                        Task { await team.signInListedAccount(auth: auth, planning: planning) }
+                    } label: {
+                        Label("명단에 있는 다른 계정으로 로그인", systemImage: "person.crop.circle.badge.checkmark")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .font(.caption)
+                    .padding(.top, 2)
+                    if let message = team.errorMessage, message.contains("Members 탭에 없습니다") {
+                        Text(message).font(.caption2).foregroundStyle(.orange)
+                    }
                 }
                 if let nameNote {
                     Text(nameNote).font(.caption2).foregroundStyle(.orange)

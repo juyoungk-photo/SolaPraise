@@ -87,13 +87,21 @@ done
 if [ "${1:-}" = "--live" ]; then
     echo
     echo "── live team sheet (read-only) ──"
-    # The tool's own header gives its compile line; this follows it.
-    if swiftc -O -o /tmp/liveaudit Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
-        Sources/Feed/SongSearchSuggestions.swift Sources/Feed/PlanSongTitle.swift \
-        Sources/Team/SongTitleTidy.swift Sources/Team/AvailabilityGrid.swift Sources/Team/SheetAudit.swift \
-        Tools/audit-live-sheet.swift 2>/dev/null; then
+    # The tool's own header gives its compile line, read as each check's
+    # is: a copy written out here went stale when SheetAudit gained sources.
+    spec=$(awk '
+        /swiftc -O -o/ { on = 1 }
+        on {
+            sub(/^\/\/[[:space:]]*/, "")
+            cont = ($0 ~ /\\[[:space:]]*$/)
+            sub(/\\[[:space:]]*$/, "")
+            printf "%s ", $0
+            if (!cont) exit
+        }' Tools/audit-live-sheet.swift)
+    words=($spec)
+    if swiftc -O -o "${words[3]}" "${words[@]:4}" 2>/dev/null; then
         # Addresses are masked: this output ends up in logs and chats.
-        /tmp/liveaudit | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<address>/g'
+        "${words[3]}" | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<address>/g'
         [ "${PIPESTATUS[0]}" -eq 1 ] && failed=$((failed + 1))
     else
         echo "FAIL audit-live-sheet.swift — does not build"

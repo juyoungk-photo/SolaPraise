@@ -241,7 +241,10 @@ struct AddPlanItemSheet: View {
             switch result {
             case .added: dismiss()
             case .alreadyThere: failure = "이 곡은 이미 이 예배에 있습니다."
-            case .misplaced: failure = "시트의 다른 칸에 들어갔습니다 — 예배 준비에서 확인하세요."
+            // Written, only not where the app reads it: the sheet closes and
+            // says so. Left open, it was pressed again — three blank 헌신찬양
+            // lines on one Sunday — while the 워크플로 점검 shows the row.
+            case .misplaced: Self.sayMisplaced(); dismiss()
             case .failed(let message): failure = message
             }
             return
@@ -261,6 +264,11 @@ struct AddPlanItemSheet: View {
         if ok { dismiss() }
     }
 
+    private static func sayMisplaced() {
+        Toast.shared.show("시트에 썼지만 앱이 읽는 칸이 아닙니다 — 예배 준비의 점검을 확인하세요",
+                          symbol: "exclamationmark.triangle.fill", tint: .orange)
+    }
+
     /// One song of the last service into this one, with its video and key —
     /// not its notes: last week's 헌금찬양 mark is last week's.
     private func carry(_ song: PlanItem, sheetId: String) async -> Bool {
@@ -269,7 +277,7 @@ struct AddPlanItemSheet: View {
                 title: song.title, videoId: song.videoId, key: song.key, channel: nil,
                 notes: nil, to: service, sheetId: sheetId) {
             case .added, .alreadyThere: return true
-            case .misplaced: failure = "시트의 다른 칸에 들어갔습니다 — 예배 준비에서 확인하세요."; return false
+            case .misplaced: Self.sayMisplaced(); return true
             case .failed(let message): failure = message; return false
             }
         }
