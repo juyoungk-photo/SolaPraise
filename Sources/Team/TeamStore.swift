@@ -1191,6 +1191,7 @@ final class TeamStore: ObservableObject {
         songMemos = SongMemos.parse(rawSongMemos)
         hasWeekTab = t.titles?.contains(WeekTab.tab) ?? false
         hasCorrectionsTab = t.titles?.contains(CorrectionsTab.tab) ?? false
+        hasGuideTab = t.titles?.contains(SheetGuide.tab) ?? false
         applyAttachments(t.attachments)
     }
 
@@ -1569,6 +1570,8 @@ final class TeamStore: ObservableObject {
 
     /// Whether the sheet has the 이번 주 tab, as of the last check.
     @Published private(set) var hasWeekTab = false
+    /// The 「사용법」 tab for members with only the sheet (SheetGuide).
+    @Published private(set) var hasGuideTab = false
 
     /// Writes the 이번 주 tab (WeekTab): made the first time, its formulas
     /// written again after — the columns may have moved. Read back after,
@@ -3855,6 +3858,76 @@ final class TeamStore: ObservableObject {
         } catch SheetsClient.SheetsError.http(403, _) {
             isReadOnly = true
             return "이 시트에 편집 권한이 없어 정리하지 못했습니다."
+        } catch {
+            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    // MARK: - Songs 탭 정리 and 사용법
+
+    /// 「Songs 탭 정리」 (SongsCompaction): the tab rewritten in date and
+    /// service order, without blank lines or lines that name no song. From
+    /// a button only, from a read made just before the write, values only,
+    /// in one write. Returns what was done, or why not.
+    func compactSongs(sheetId: String) async -> String {
+        #if DEBUG
+        if isSample { return "샘플 모드에서는 시트를 바꾸지 않습니다." }
+        #endif
+        guard let client else { return "시트에 연결되어 있지 않습니다." }
+        do {
+            let raw = (try? await client.read(sheetId: sheetId, range: TeamSheet.songsTab)) ?? []
+            if let index = TeamSheet.headerIndex(raw, tab: TeamSheet.songsTab), index != 0 {
+                return "Songs 탭의 머리글이 첫 줄에 있지 않아 정리하지 않았습니다."
+            }
+            let rows = try await rawSongRows(sheetId: sheetId)
+            // Rows in the wrong columns are moved back first, by their own
+            // button: here they would read as undated and wait at the end.
+            if !TeamSheet.shiftedRows(in: rows).isEmpty {
+                return "칸이 밀린 줄이 있습니다. 먼저 「제자리로 옮기기」를 누르세요."
+            }
+            let result = SongsCompaction.compact(rows)
+            guard result.changes else { return result.summary }
+            let width = max(rows.map(\.count).max() ?? 0, SongLayout(header: rows.first ?? []).width)
+            let height = max(rows.count, raw.count)
+            let padded = (result.rows + [[String]](repeating: [], count: max(0, height - result.rows.count)))
+                .map { $0 + [String](repeating: "", count: max(0, width - $0.count)) }
+            try await client.batchWrite(sheetId: sheetId, updates: [
+                ("\(TeamSheet.songsTab)!A1:\(TeamSheet.columnLetter(width - 1))\(height)", padded)
+            ])
+            await load(sheetId: sheetId)
+            return result.summary
+        } catch SheetsClient.SheetsError.http(403, _) {
+            isReadOnly = true
+            return "이 시트에 편집 권한이 없어 정리하지 못했습니다."
+        } catch {
+            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+
+    /// Writes 「사용법」 — added as a tab when there is none, rewritten
+    /// when there is. From a button only.
+    func writeGuide(sheetId: String) async -> String {
+        #if DEBUG
+        if isSample { return "샘플 모드에서는 시트를 바꾸지 않습니다." }
+        #endif
+        guard let client else { return "시트에 연결되어 있지 않습니다." }
+        do {
+            if try await client.tabGid(sheetId: sheetId, title: SheetGuide.tab) == nil {
+                try await client.formatUpdate(sheetId: sheetId, requests: [
+                    ["addSheet": ["properties": ["title": SheetGuide.tab, "index": 0,
+                                                 "gridProperties": ["frozenRowCount": 1]]]]
+                ])
+            }
+            let rows = SheetGuide.rows.map { $0 + [String](repeating: "", count: 2 - min(2, $0.count)) }
+            try await client.batchWrite(sheetId: sheetId, updates: [
+                ("\(SheetGuide.tab)!A1:B\(rows.count + 5)", rows + [[String]](repeating: ["", ""], count: 5))
+            ])
+            await load(sheetId: sheetId)
+            return "「\(SheetGuide.tab)」 탭을 썼습니다."
+        } catch SheetsClient.SheetsError.http(403, _) {
+            isReadOnly = true
+            return "이 시트에 편집 권한이 없어 쓰지 못했습니다."
         } catch {
             return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
