@@ -24,6 +24,9 @@ struct SheetHealthView: View {
     @State private var confirmingWeek = false
     @State private var confirmingSongs = false
     @State private var confirmingGuide = false
+    @State private var confirmingRecords = false
+    /// What 「앱 기록 탭 정리」 would do, read when the screen opens.
+    @State private var recordPlan: RecordTabs.Plan?
     @Environment(\.dismiss) private var dismiss
 
     let sheetId: String?
@@ -148,6 +151,24 @@ struct SheetHealthView: View {
                     Text("앱이 없는 팀원(안드로이드 등)을 위해 시트 맨 앞에 응답하는 곳, 찬양 넣는 곳을 몇 줄로 적어 둡니다.")
                 }
 
+                // Tabs kept only for the app, cut to what it still reads —
+                // shown only when there is something to cut.
+                if let recordPlan, !recordPlan.lines.isEmpty {
+                    Section {
+                        ForEach(recordPlan.lines, id: \.self) { line in Text(line).font(.callout) }
+                        Button {
+                            confirmingRecords = true
+                        } label: {
+                            Label("앱 기록 탭 정리", systemImage: "archivebox")
+                        }
+                        .disabled(working || sheetId == nil || team.isReadOnly || recordPlan.isEmpty)
+                    } header: {
+                        Text("앱 기록 탭 정리")
+                    } footer: {
+                        Text("앱이 더 읽지 않는 탭과 줄을 지워, 시트만 쓰는 팀원이 엉뚱한 곳에 적지 않게 합니다.")
+                    }
+                }
+
                 ForEach(areas(all), id: \.self) { area in
                     Section(area) {
                         ForEach(all.filter { $0.area == area }) { finding in
@@ -206,6 +227,24 @@ struct SheetHealthView: View {
                 Button("취소", role: .cancel) {}
             } message: {
                 Text(team.hasGuideTab ? "「사용법」 탭을 다시 씁니다 — 그 탭에 손으로 적은 것은 지워집니다." : "팀 시트 맨 앞에 「사용법」 탭을 더합니다. 다른 탭은 바꾸지 않습니다.")
+            }
+            .confirmationDialog("앱 기록 탭을 정리할까요?", isPresented: $confirmingRecords, titleVisibility: .visible) {
+                Button("정리하기", role: .destructive) {
+                    Task {
+                        guard let sheetId else { return }
+                        working = true
+                        defer { working = false }
+                        note = await team.cleanRecordTabs(sheetId: sheetId)
+                        recordPlan = await team.recordTabsPlan(sheetId: sheetId)
+                    }
+                }
+                Button("취소", role: .cancel) {}
+            } message: {
+                Text((recordPlan?.lines ?? []).joined(separator: "\n") + "\n\n지운 탭은 시트의 버전 기록에서 되돌릴 수 있습니다.")
+            }
+            .task(id: sheetId) {
+                guard let sheetId else { return }
+                recordPlan = await team.recordTabsPlan(sheetId: sheetId)
             }
             .confirmationDialog("곡 제목을 정리할까요?", isPresented: $confirmingTitles, titleVisibility: .visible) {
                 Button("정리하기") { Task { await tidyTitles() } }
@@ -381,5 +420,6 @@ struct SheetHealthView: View {
         working = true
         defer { working = false }
         await team.load(sheetId: sheetId)
+        recordPlan = await team.recordTabsPlan(sheetId: sheetId)
     }
 }

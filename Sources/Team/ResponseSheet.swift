@@ -129,7 +129,7 @@ struct ResponseSheet: View {
                         } label: {
                             HStack {
                                 Image(systemName: "arrow.uturn.backward")
-                                Text("응답 취소 (미지정으로)")
+                                Text("응답 취소")
                                 Spacer()
                             }
                         }

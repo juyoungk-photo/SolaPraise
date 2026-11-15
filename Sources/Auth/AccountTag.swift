@@ -47,7 +47,7 @@ struct AccountTag: View {
         case .youtube:
             return auth.email.map { "YouTube 계정 \($0)" } ?? "YouTube 계정 로그인 안 됨"
         case .team:
-            return team.actingEmail(auth: auth, planning: planning).map { "Signup 계정 \($0)" } ?? "로그인 안 됨"
+            return team.actingEmail(auth: auth, planning: planning).map { "응답 계정 \($0)" } ?? "로그인 안 됨"
         }
     }
 }

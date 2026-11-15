@@ -94,6 +94,8 @@ enum SheetAudit {
         var attachments: [[String]]? = nil
         /// The 응답 tab, when there is one (AvailabilityGrid).
         var grid: [[String]]? = nil
+        /// The sheet's tabs, when known.
+        var titles: [String]? = nil
         var accounts = Accounts()
         /// What the app knows of 콘티s: the 교정 tab's records, the 콘티s
         /// put up that were read, and the files a 콘티 may be. Nil from
@@ -169,7 +171,7 @@ enum SheetAudit {
             // on it was never connected.
             out.append(.init(id: "account.connectChurch", severity: .problem, area: area,
                              title: "명단에 없는 계정으로 응답하고 있습니다",
-                             detail: "\(main) 은 Members 탭에 없습니다. 명단에 적힌 계정을 연결하거나, 설정 › Signup 계정에서 이 주소를 명단에 올리세요.",
+                             detail: "\(main) 은 Members 탭에 없습니다. 명단에 적힌 계정을 연결하거나, 설정 › 응답 계정에서 이 주소를 명단에 올리세요.",
                              fix: .connectChurchAccount))
         } else {
             out.append(.init(id: "account.actingNotListed", severity: .problem, area: area,
@@ -213,6 +215,22 @@ enum SheetAudit {
                 out.append(.init(id: "structure.header.\(tab)", severity: .warning, area: "시트 구조",
                                  title: "\(tab) 탭에서 열 이름을 찾지 못했습니다",
                                  detail: "\(missing.joined(separator: ", ")) — 기본 위치로 읽고 있어, 열 순서가 다르면 엉뚱한 칸을 읽습니다."))
+            }
+        }
+        // Copies Sheets leaves when two devices add one tab at once, and a
+        // Signups tab nobody reads: places a member with only the sheet may
+        // write into, for nothing (RecordTabs, 「앱 기록 탭 정리」).
+        if let titles = input.titles {
+            let copies = titles.filter(RecordTabs.isConflictCopy)
+            if !copies.isEmpty {
+                out.append(.init(id: "structure.conflictCopy", severity: .warning, area: "시트 구조",
+                                 title: "같은 탭의 사본이 있습니다: " + copies.joined(separator: ", "),
+                                 detail: "두 기기가 한 탭을 동시에 만들 때 생깁니다. 앱은 읽지 않습니다 — 「앱 기록 탭 정리」에서 지울 수 있습니다."))
+            }
+            if input.grid != nil, titles.contains(TeamSheet.signupsTab) {
+                out.append(.init(id: "structure.retiredSignups", severity: .note, area: "시트 구조",
+                                 title: "Signups 탭은 더 읽지 않습니다",
+                                 detail: "응답은 「응답」 탭에서 읽습니다. Signups에 적은 응답은 앱에 보이지 않습니다 — 「앱 기록 탭 정리」에서 지울 수 있습니다."))
             }
         }
         // Attachments is optional — created on the first upload — but a tab

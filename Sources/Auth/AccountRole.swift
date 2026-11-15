@@ -33,7 +33,7 @@ enum AccountRole {
     var name: String {
         switch self {
         case .youtube:        return "YouTube 계정"
-        case .church:         return "찬양팀 Archive (Drive)"
+        case .church:         return "교회 계정 (Drive)"
         case .churchYouTube:  return "교회 계정 YouTube"
         case .channelManager: return "채널 관리 계정"
         }
@@ -43,7 +43,7 @@ enum AccountRole {
     var purpose: String {
         switch self {
         case .youtube:
-            return "Signup(응답), 내 재생목록, 공동 작업자로 팀 재생목록"
+            return "응답, 내 재생목록, 공동 작업자로 팀 재생목록"
         case .church:
             return "악보 · 콘티 PDF를 찬양팀 Archive(드라이브)에 올리기"
         case .churchYouTube:
@@ -70,7 +70,7 @@ enum AccountRole {
     var signInLabel: String {
         switch self {
         case .youtube:        return "YouTube 계정으로 로그인"
-        case .church:         return "찬양팀 Archive 올리기 (Drive) 연결"
+        case .church:         return "교회 계정 연결 (Drive)"
         case .churchYouTube:  return "교회 계정으로 YouTube 연결"
         case .channelManager: return "채널 관리 계정 연결"
         }

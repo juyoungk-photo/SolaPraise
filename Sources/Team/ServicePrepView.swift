@@ -29,6 +29,11 @@ struct ServicePrepView: View {
     /// 「이 계정을 명단에 추가」: the name, asked before the row is written.
     @State private var askingJoinName = false
     @State private var joinName = ""
+    /// The address 「팀 명단에 올리기」 adds.
+    @State private var joiningEmail: String?
+    /// An answer given before the account was on the roster, saved once
+    /// it is — rather than asking for the same tap twice.
+    @State private var pendingAnswer: (status: SignupStatus, service: TeamService)?
 
     @Query(sort: [SortDescriptor(\CachedPlaylist.title)])
     private var allPlaylists: [CachedPlaylist]
@@ -255,62 +260,28 @@ struct ServicePrepView: View {
                     // there were no services at all.
                     content()
                 } else if team.isGuest, team.errorMessage != nil {
-                    ContentUnavailableView {
-                        Label("로그인해야 볼 수 있는 팀 시트입니다", systemImage: "lock")
-                    } description: {
-                        // Google's reason too: unshared and a key without
-                        // the Sheets API have different fixes.
-                        Text("로그인 없이 보려면 팀 시트가 「링크가 있는 모든 사용자」에게 보기로 공유되어 있어야 합니다."
-                             + (team.errorMessage.map { "\n\n\($0)" } ?? ""))
-                    } actions: {
-                        Button("로그인") { AccountPrompter.shared.ask("팀 시트를 보려면") }
-                            .buttonStyle(.borderedProminent)
-                    }
+                    // The first screen a new member sees. It used to speak
+                    // to the leader — link sharing, and Google's English —
+                    // which is kept, folded, for whoever needs it.
+                    signInFirst(detail: "로그인 없이 보려면 팀 시트가 「링크가 있는 모든 사용자」에게 보기로 공유되어 있어야 합니다."
+                                + (team.errorMessage.map { "\n\n\($0)" } ?? ""))
                 } else if case .notAMember(let email) = access {
                     ContentUnavailableView {
                         Label("명단에 없는 계정입니다", systemImage: "person.crop.circle.badge.questionmark")
                     } description: {
-                        Text("\(email) 은 팀 시트의 Members 탭에 없습니다. 앱에 로그인한 주소와 명단에 적힌 주소가 다른 경우가 대부분입니다.")
+                        Text("\(email) 은 팀 시트의 Members 탭에 없습니다. 처음이면 명단에 올리고, 명단에 다른 주소로 올라 있으면 그 주소로 로그인하세요.")
                     } actions: {
-                        VStack(spacing: 10) {
-                            // The name asked first: the Google profile's —
-                            // 「Juyoung Kim」 — is not what the team calls
-                            // anyone, and it is the name every answer and
-                            // part is shown under (rosterName).
-                            Button("이 계정을 명단에 추가") {
-                                joinName = ""
-                                askingJoinName = true
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .alert("명단에 올리기", isPresented: $askingJoinName) {
-                                TextField("팀에서 부르는 이름", text: $joinName)
-                                Button("취소", role: .cancel) {}
-                                Button("올리기") {
-                                    let name = joinName.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    guard !name.isEmpty, let sheetId else { return }
-                                    Task {
-                                        await team.addMember(email: email, name: name, sheetId: sheetId)
-                                        await team.load(sheetId: sheetId)
-                                    }
-                                }
-                                .disabled(joinName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            } message: {
-                                Text("\(email)과 이 이름이 팀 시트 Members 탭에 들어가고, 응답 탭에 내 열이 생깁니다. 응답과 배정은 이 이름으로 보입니다.")
-                            }
-
-                            NavigationLink("팀원 명단 보기") { MembersView() }
-                                .buttonStyle(.bordered)
-
-                            if let message = team.errorMessage {
-                                Text(message)
-                                    .font(.caption2)
-                                    .foregroundStyle(.orange)
-                                    .multilineTextAlignment(.center)
-                            }
-                        }
+                        joinActions(email: email)
                     }
-                } else if auth.isSignedIn, !auth.canUseSheets || team.needsAuthorization {
+                } else if (auth.isSignedIn && !auth.canUseSheets) || (team.needsAuthorization && (auth.isSignedIn || planning.isSignedIn)) {
+                    // Signed in only as the church account too: its refusal
+                    // read as 「예정된 예배가 없습니다」.
                     sheetTrouble
+                } else if team.actingEmail(auth: auth, planning: planning) == nil, !team.isGuest {
+                    // Signed out, and a build that cannot read without a
+                    // sign-in: this said there were no services, with no
+                    // way to sign in on the screen.
+                    signInFirst(detail: nil)
                 } else {
                     ContentUnavailableView(
                         "예정된 예배가 없습니다",
@@ -321,6 +292,15 @@ struct ServicePrepView: View {
                 }
             }
             .bottomChrome()
+            .alert("팀 명단에 올리기", isPresented: $askingJoinName) {
+                TextField("팀에서 부르는 이름", text: $joinName)
+                Button("취소", role: .cancel) { pendingAnswer = nil }
+                Button("올리기") { Task { await join() } }
+                    .disabled(joinName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } message: {
+                Text("\(joiningEmail ?? "이 계정")과 이 이름이 팀 시트 Members 탭에 올라가고, 응답 탭에 내 열이 생깁니다. 응답과 배정은 이 이름으로 보입니다."
+                     + (pendingAnswer.map { "\n올리고 나면 \(RosterMessage.day($0.service.date)) 「\($0.status.label)」 응답을 이어서 저장합니다." } ?? ""))
+            }
             .navigationTitle("예배 준비")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
@@ -466,6 +446,120 @@ struct ServicePrepView: View {
         }
     }
 
+    // MARK: - Joining the team
+
+    /// Signed out: what to do, in a member's words; the leader's details
+    /// folded under it.
+    private func signInFirst(detail: String?) -> some View {
+        ContentUnavailableView {
+            Label("로그인하면 팀 일정이 보입니다", systemImage: "person.crop.circle")
+        } description: {
+            Text("찬양팀 Members 탭에 적힌 Google 계정으로 로그인하세요. 처음이면 로그인한 뒤 이 화면에서 명단에 올릴 수 있고, 시트를 아직 공유받지 못했으면 리더에게 보낼 요청이 나옵니다.")
+        } actions: {
+            VStack(spacing: 12) {
+                Button("로그인") { AccountPrompter.shared.ask("팀 일정을 보려면") }
+                    .buttonStyle(.borderedProminent)
+                if let detail {
+                    DisclosureGroup("자세히") {
+                        Text(detail).multilineTextAlignment(.center)
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: 320)
+                }
+            }
+        }
+    }
+
+    /// Under the account line, while the answering account is off the
+    /// roster: the screen reads as a member's, and it is not one yet. In
+    /// the bar, not the list — the list opens scrolled to the next service,
+    /// past anything above it.
+    @ViewBuilder
+    private var joinBanner: some View {
+        if case .notAMember = access, let email = team.actingEmail(auth: auth, planning: planning) {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("아직 팀 명단에 없는 계정입니다 — 응답하고 찬양을 넣으려면 먼저 명단에 올리세요.",
+                      systemImage: "person.crop.circle.badge.questionmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+                joinActions(email: email, compact: true)
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    /// 명단에 올리기 · 명단에 있는 주소로 로그인 — and, when this account
+    /// cannot write to the sheet, a message for the leader instead.
+    @ViewBuilder
+    private func joinActions(email: String, compact: Bool = false) -> some View {
+        let layout = compact ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 10))
+        VStack(alignment: compact ? .leading : .center, spacing: 8) {
+            layout {
+                if team.isReadOnly {
+                    ShareLink(item: Self.joinRequest(email: email, name: nil)) {
+                        Label("리더에게 요청 보내기", systemImage: "paperplane")
+                    }
+                    .buttonStyle(.borderedProminent)
+                } else {
+                    Button("명단에 올리기") { askToJoin(email) }
+                        .buttonStyle(.borderedProminent)
+                }
+                Button("다른 주소로 로그인") {
+                    Task { await team.signInListedAccount(auth: auth, planning: planning) }
+                }
+                .buttonStyle(.bordered)
+            }
+            .controlSize(compact ? .small : .regular)
+            if team.isReadOnly {
+                Text("이 계정은 팀 시트를 편집할 수 없어 직접 올리지 못합니다. 리더가 시트를 이 주소와 공유하고 명단에 올려 주면 됩니다.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(compact ? .leading : .center)
+            } else if let message = team.errorMessage {
+                Text(message)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(compact ? .leading : .center)
+            }
+            if !compact {
+                NavigationLink("팀원 명단 보기") { MembersView() }
+                    .font(.footnote)
+            }
+        }
+    }
+
+    private func askToJoin(_ email: String) {
+        joiningEmail = email
+        // The name the team calls them by is asked, not the Google
+        // profile's 「Juyoung Kim」: every answer and part shows under it.
+        joinName = ""
+        askingJoinName = true
+    }
+
+    private func join() async {
+        let name = joinName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let email = joiningEmail, let sheetId else { pendingAnswer = nil; return }
+        await team.addMember(email: email, name: name, sheetId: sheetId)
+        await team.load(sheetId: sheetId)
+        let answer = pendingAnswer
+        pendingAnswer = nil
+        if let answer, !team.actingOffRoster(auth: auth, planning: planning) {
+            await record(answer.status, for: answer.service)
+        } else if !team.actingOffRoster(auth: auth, planning: planning) {
+            Toast.shared.show("명단에 올렸습니다 — 이제 응답할 수 있습니다")
+        }
+    }
+
+    /// What a member sends the leader to be let in: who, and the two
+    /// things only the leader can do.
+    static func joinRequest(email: String, name: String?) -> String {
+        "찬양팀 시트에 저를 추가해 주세요.\n"
+            + (name.map { "이름: \($0)\n" } ?? "")
+            + "Google 주소: \(email)\n\n"
+            + "1) 시트 › 공유에서 이 주소를 편집자로 추가\n2) Members 탭에 이름과 주소 추가"
+    }
+
     /// Two different failures used to share one screen.
     ///
     /// "This token never asked for spreadsheets" and "Google refused this
@@ -480,7 +574,7 @@ struct ServicePrepView: View {
     /// say which account was being used.
     @ViewBuilder
     private var sheetTrouble: some View {
-        let missingScope = !auth.canUseSheets
+        let missingScope = auth.isSignedIn && !auth.canUseSheets
         ContentUnavailableView {
             Label(missingScope ? "시트 권한이 없습니다" : "시트를 열 수 없습니다",
                   systemImage: missingScope ? "lock.rotation" : "person.badge.key")
@@ -488,7 +582,7 @@ struct ServicePrepView: View {
             if missingScope {
                 Text("로그인할 때는 없던 권한입니다. 아래에서 허용하면 바로 열립니다.")
             } else {
-                Text("권한은 있는데 Google이 이 시트에 대해 이 계정을 거절했습니다. 시트가 아래 주소와 공유되어 있는지, 아니면 시트가 공유된 다른 계정을 연결해야 하는지 확인하세요.")
+                Text("팀 시트가 이 계정과 공유되어 있지 않습니다. 리더에게 내 Google 주소를 보내 시트를 공유받거나, 시트가 공유된 다른 계정으로 로그인하세요.")
             }
         } actions: {
             VStack(spacing: 10) {
@@ -508,7 +602,14 @@ struct ServicePrepView: View {
                     }
                     .buttonStyle(.borderedProminent)
 
-                    Button("시트가 공유된 계정 연결") {
+                    if let email = team.actingEmail(auth: auth, planning: planning) {
+                        ShareLink(item: Self.joinRequest(email: email, name: nil)) {
+                            Label("리더에게 공유 요청 보내기", systemImage: "paperplane")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    Button("시트가 공유된 다른 계정으로 로그인") {
                         Task {
                             await planning.signIn()
                             team.configure(auth: auth, planning: planning)
@@ -531,24 +632,28 @@ struct ServicePrepView: View {
                 }
                 .buttonStyle(.bordered)
 
-                VStack(spacing: 2) {
-                    if let email = team.actingEmail(auth: auth, planning: planning) {
-                        Text("Signup 계정: \(email)")
+                // What a leader or I need to look into, out of a member's way.
+                DisclosureGroup("자세히") {
+                    VStack(spacing: 2) {
+                        if let email = team.actingEmail(auth: auth, planning: planning) {
+                            Text("응답 계정: \(email)")
+                        }
+                        Text("spreadsheets 권한: \(auth.canUseSheets ? "있음" : "없음")")
+                        if let sheetId {
+                            Text("시트: \(sheetId.prefix(10))…")
+                        }
+                        if let message = team.errorMessage {
+                            Text(message).foregroundStyle(.orange)
+                        }
+                        if let message = planning.lastError {
+                            Text(message).foregroundStyle(.orange)
+                        }
                     }
-                    Text("spreadsheets 권한: \(auth.canUseSheets ? "있음" : "없음")")
-                    if let sheetId {
-                        Text("시트: \(sheetId.prefix(10))…")
-                    }
-                    if let message = team.errorMessage {
-                        Text(message).foregroundStyle(.orange)
-                    }
-                    if let message = planning.lastError {
-                        Text(message).foregroundStyle(.orange)
-                    }
+                    .multilineTextAlignment(.center)
                 }
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
             }
         }
     }
@@ -620,7 +725,7 @@ struct ServicePrepView: View {
                     // here goes in under (ActingAccount) — by the name the
                     // team knows, and the address.
                     if let email = team.actingEmail(auth: auth, planning: planning) {
-                        Text("Signup: ").foregroundStyle(.secondary)
+                        Text("응답: ").foregroundStyle(.secondary)
                             + Text(team.rosterName(for: email).map { "\($0) · " } ?? "")
                             + Text(email)
                     } else {
@@ -646,7 +751,7 @@ struct ServicePrepView: View {
                     // the person's to say.
                     if team.bothOnRoster(auth: auth, planning: planning) {
                         let current = team.actingKind(auth: auth, planning: planning)
-                        Section("Signup 계정") {
+                        Section("응답 계정") {
                             ForEach([ActingAccount.main, .archive], id: \.self) { kind in
                                 Button {
                                     team.chooseActing(kind, auth: auth, planning: planning)
@@ -667,12 +772,12 @@ struct ServicePrepView: View {
                         }
                     }
                     if planning.isSignedIn {
-                        Button("찬양팀 Archive 연결 해제") {
+                        Button("교회 계정 연결 해제") {
                             planning.signOut()
                             team.configure(auth: auth, planning: planning)
                         }
                     } else if !team.actingOffRoster(auth: auth, planning: planning) {
-                        Button("찬양팀 Archive 올리기 (Drive) 연결") {
+                        Button("교회 계정 연결 (Drive)") {
                             Task {
                                 await planning.signIn()
                                 team.configure(auth: auth, planning: planning)
@@ -722,6 +827,7 @@ struct ServicePrepView: View {
                     .foregroundStyle(.orange)
             }
 
+            joinBanner
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -819,7 +925,14 @@ struct ServicePrepView: View {
     /// "점검 · 문제 1 · 확인 2", or nil when clean — short enough to sit at
     /// the end of the account line.
     private var sheetHealthCounts: String? {
-        let found = attention
+        // Not for a newcomer to fix: signed out or off the roster, the
+        // sign-in and the join line are the way on, and a red 「문제」 on a
+        // first look read as the app being broken. A member who is not a
+        // leader sees only what stops the team, not tidying.
+        guard let email = team.actingEmail(auth: auth, planning: planning),
+              !team.actingOffRoster(auth: auth, planning: planning) else { return nil }
+        var found = attention
+        if team.hasLeaderColumn, !team.isLeader(email: email) { found = found.filter { $0.severity == .problem } }
         guard !found.isEmpty else { return nil }
         let problems = found.filter { $0.severity == .problem }.count
         let warnings = found.count - problems
@@ -1213,7 +1326,9 @@ struct ServicePrepView: View {
             churchNoteBlock(service)
 
             if items.isEmpty {
-                Text("아직 순서가 없습니다. 아래 「순서 추가 및 조정」에서 한 줄씩 더하거나, 재생목록으로 찬양을 한 번에 채울 수 있습니다.")
+                Text(!team.isReadOnly && team.mayEditConti(service)
+                     ? "아직 순서가 없습니다. 아래 「순서 추가 및 조정」에서 한 줄씩 더하거나, 재생목록으로 찬양을 한 번에 채울 수 있습니다."
+                     : "아직 순서가 없습니다.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
@@ -1254,6 +1369,12 @@ struct ServicePrepView: View {
                     Label("순서 추가 및 조정", systemImage: "list.bullet.indent")
                 }
                 .buttonStyle(.borderless)
+            } else if !team.isReadOnly, !hasHappened(service) {
+                // Said, not just hidden: a member who has not answered
+                // looked for the button and found nothing.
+                Label(team.contiClosedReason(inPrep: true), systemImage: "lock")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             // The fill runs here, after 순서 추가 및 조정 has closed: what
             // was written is said under the 순서.
@@ -3115,7 +3236,7 @@ struct ServicePrepView: View {
     /// The part is the schedule's when the leader has put me on one — the
     /// part my answer was filed under is only what I offered.
     private func answerLabel(_ mine: TeamSignup?, shown: SignupStatus?, service: TeamService) -> String {
-        guard let shown else { return "미지정" }
+        guard let shown else { return "미응답" }
         if shown == .available {
             if let me = team.rosterName(for: team.actingEmail(auth: auth, planning: planning) ?? ""),
                let parts = team.assignments(of: me).first(where: { $0.service.id == service.id })?.parts {
@@ -3146,6 +3267,14 @@ struct ServicePrepView: View {
         }
         guard let email = team.actingEmail(auth: auth, planning: planning) else {
             AccountPrompter.shared.ask("참석 응답을 남기려면")
+            return
+        }
+        // Off the roster, an answer used to go through under the Google
+        // profile's name — a new column on the 응답 tab for somebody the
+        // team does not know. The roster first; the answer then follows.
+        if team.actingOffRoster(auth: auth, planning: planning) {
+            pendingAnswer = (status, upcoming)
+            askToJoin(email)
             return
         }
 
@@ -3612,6 +3741,11 @@ struct ServicePrepView: View {
                         for upcoming: TeamService, role: String?) async {
         guard let sheetId, let email = team.actingEmail(auth: auth, planning: planning)
         else { return }
+        if team.actingOffRoster(auth: auth, planning: planning) {
+            pendingAnswer = (status, upcoming)
+            askToJoin(email)
+            return
+        }
         // Declining does not need a part — "I cannot come" is true of every
         // part at once. It used to open the picker and ask which one you
         // were not doing.

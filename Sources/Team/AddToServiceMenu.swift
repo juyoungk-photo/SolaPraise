@@ -44,7 +44,7 @@ struct AddToServiceMenu<Label: View>: View {
                 } else if team.isLoading {
                     Text("예배 일정을 읽는 중…")
                 } else if !upcoming.isEmpty {
-                    Text("「가능」으로 답했거나 배정된 예배가 없습니다")
+                    Text(team.contiClosedReason())
                 } else if !team.services.isEmpty {
                     Text("다가오는 예배가 없습니다")
                 } else {

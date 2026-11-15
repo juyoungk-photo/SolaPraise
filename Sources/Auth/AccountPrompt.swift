@@ -72,7 +72,7 @@ struct AccountPrompt: View {
                     // YouTube, so that comes first.
                     Section {
                         choice("Google 계정으로 로그인", symbol: AccountRole.youtube.symbol,
-                               detail: "Members 탭에 적힌 개인 계정이면 이쪽입니다. YouTube 재생목록도 이 계정으로 씁니다.") {
+                               detail: "Members 탭에 적힌 개인 계정이면 이쪽입니다. Google이 YouTube와 시트 권한을 함께 묻습니다 — 재생목록과 응답에 씁니다.") {
                             await auth.signIn()
                             return auth.isSignedIn
                         }
@@ -86,7 +86,7 @@ struct AccountPrompt: View {
                             return planning.isSignedIn
                         }
                     } footer: {
-                        Text("Members 탭에 적힌 주소가 Signup 계정이 됩니다. 명단에 없으면 설정 › 계정에서 이름을 적어 올릴 수 있습니다.")
+                        Text("Members 탭에 적힌 주소가 응답 계정이 됩니다. 명단에 없으면 로그인한 뒤 「예배 준비」에서 바로 올릴 수 있습니다.")
                     }
                 case .youtube:
                     Section {

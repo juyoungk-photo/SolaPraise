@@ -568,7 +568,7 @@ struct SettingsView: View {
                 Text("「예배」 탭: 팀 시트를 연결하면 나타납니다.")
                     .font(.caption).foregroundStyle(.secondary)
             } else if !auth.isSignedIn, !planning.isSignedIn {
-                Text("「예배」 탭: 로그인 없이 읽기 전용으로 보입니다. 응답하려면 맨 위 「Signup 계정」에서 로그인하세요.")
+                Text("「예배」 탭: 로그인 없이 읽기 전용으로 보입니다. 응답하려면 설정 › 계정 › 「응답 계정」에서 로그인하세요.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
@@ -588,14 +588,14 @@ struct SettingsView: View {
                 // Leaving it implicit meant sharing with the wrong address and
                 // wondering why nothing changed.
                 if let email = team.actingEmail(auth: auth, planning: planning) {
-                    (Text("Signup 계정: ").foregroundStyle(.secondary)
+                    (Text("응답 계정: ").foregroundStyle(.secondary)
                      + Text(email).bold()
                      + Text(team.actingKind(auth: auth, planning: planning).map { " (\($0.role.name))" } ?? "").foregroundStyle(.secondary))
                         .font(.caption)
                 } else {
                     Text("로그인하지 않아 읽기만 합니다.").font(.caption)
                 }
-                Text("시트가 누구 소유라도 상관없습니다. 위 주소가 그 시트를 편집할 수 있으면 됩니다. 로그인한 계정 중 Members 탭에 적힌 주소가 Signup 계정이 됩니다 — 맨 위 「Signup 계정」.")
+                Text("시트가 누구 소유라도 상관없습니다. 위 주소가 그 시트를 편집할 수 있으면 됩니다. 로그인한 계정 중 Members 탭에 적힌 주소가 응답 계정이 됩니다 — 설정 › 계정 › 「응답 계정」.")
                 Text("Schedule · Roles · Songs · 응답 탭을 읽고, Members 탭에는 앱에 로그인하는 주소를 적습니다. Members 탭이 없으면 시트를 열 수 있는 사람 모두에게 「예배」 탭이 보입니다 — 실제로 지키는 것은 이 목록이 아니라 구글 시트의 공유 설정입니다.")
             }
         }
@@ -888,9 +888,9 @@ struct SettingsView: View {
             signupRow
             accountUse("팀 시트", "참석 응답 · 파트 배정 · 순서와 곡 메모", systemImage: "person.2")
         } header: {
-            Text("Signup 계정")
+            Text("응답 계정")
         } footer: {
-            Text("팀 시트 Members 탭에 적힌 주소로 응답합니다 — 개인 Gmail이어도 됩니다. 로그인한 계정이 명단에 없으면 「명단에 있는 다른 계정으로 로그인」으로 그 주소를 하나 더 연결하세요(아래 찬양팀 Archive 자리에 들어갑니다). 두 계정이 모두 명단에 있으면 응답할 주소를 고를 수 있습니다.")
+            Text("팀 시트 Members 탭에 적힌 주소로 응답합니다 — 개인 Gmail이어도 됩니다. 로그인한 계정이 명단에 없으면 「명단에 있는 다른 계정으로 로그인」으로 그 주소를 하나 더 연결하세요(아래 교회 계정 자리에 들어갑니다). 두 계정이 모두 명단에 있으면 응답할 주소를 고를 수 있습니다.")
         }
 
         Section {
@@ -941,7 +941,7 @@ struct SettingsView: View {
                 Text(message).font(.caption2).foregroundStyle(.orange)
             }
             if planning.isSignedIn {
-                Button("찬양팀 Archive 연결 해제") {
+                Button("교회 계정 연결 해제") {
                     planning.signOut()
                     churchYouTube.signOut()
                     team.configure(auth: auth, planning: planning)
@@ -949,7 +949,7 @@ struct SettingsView: View {
                 .font(.caption)
             }
         } header: {
-            Text("찬양팀 Archive 올리기 (Drive)")
+            Text("교회 계정 (Drive)")
         } footer: {
             Text("악보를 올리는 사람만 필요합니다. Google이 YouTube와 드라이브 권한을 한 번에 주지 않아 따로 연결합니다 — 같은 계정이어도 됩니다. 교회 정보 시트(설교 제목 등)도 이 계정으로 읽습니다.")
         }

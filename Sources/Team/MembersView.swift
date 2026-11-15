@@ -24,6 +24,11 @@ struct MembersView: View {
     @State private var email = ""
     @State private var name = ""
     @State private var isWorking = false
+    /// The address just added, until the leader has shared the sheet with
+    /// it: the roster lets a member in, and only the sheet's own sharing
+    /// lets their answers be written — which the app cannot do for them.
+    @State private var toShare: String?
+    @Environment(\.openURL) private var openURL
 
     private var sheetId: String? { TeamSheetSource.current }
 
@@ -49,7 +54,29 @@ struct MembersView: View {
             } header: {
                 Text("추가")
             } footer: {
-                Text("이름만 넣어 두었다가 나중에 주소를 채워도 됩니다. 주소가 없는 사람은 앱에서 응답할 수 없고 「미응답」으로 보입니다. 앱에 로그인할 때 쓰는 주소를 넣으세요 — 교회 주소가 아니어도 되고, 대개 각자의 개인 Gmail입니다. 그 주소가 시트를 편집할 수 있어야 사인업이 저장됩니다.")
+                Text("이름만 넣어 두었다가 나중에 주소를 채워도 됩니다. 주소가 없는 사람은 앱에서 응답할 수 없고 「미응답」으로 보입니다. 앱에 로그인할 때 쓰는 주소를 넣으세요 — 교회 주소가 아니어도 되고, 대개 각자의 개인 Gmail입니다. 그 주소가 시트를 편집할 수 있어야 응답이 저장됩니다 — 명단에 올린 뒤 시트의 「공유」에서 그 주소를 편집자로 추가하세요.")
+            }
+
+            if let toShare {
+                Section {
+                    Text("명단에 올렸습니다. 이제 시트를 \(toShare)와 공유해야 그 사람의 응답이 저장됩니다 — 시트 › 공유 › 주소 붙여넣기 › 편집자.")
+                        .font(.footnote)
+                    HStack {
+                        Button("주소 복사", systemImage: "doc.on.doc") {
+                            UIPasteboard.general.string = toShare
+                            Toast.shared.show("주소를 복사했습니다")
+                        }
+                        Spacer()
+                        if let sheetId, let url = URL(string: "https://docs.google.com/spreadsheets/d/\(sheetId)/edit") {
+                            Button("시트 열기", systemImage: "arrow.up.right.square") { openURL(url) }
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    Button("다 했습니다", role: .cancel) { self.toShare = nil }
+                        .font(.footnote)
+                } header: {
+                    Text("다음: 시트 공유")
+                }
             }
 
             Section {
@@ -121,6 +148,11 @@ struct MembersView: View {
             name: name.trimmingCharacters(in: .whitespaces),
             sheetId: sheetId
         )
-        if team.errorMessage == nil { email = ""; name = "" }
+        if team.errorMessage == nil {
+            let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+            // The leader's own address is shared already; anyone else's not.
+            toShare = address.contains("@") && address.caseInsensitiveCompare(auth.email ?? "") != .orderedSame ? address : nil
+            email = ""; name = ""
+        }
     }
 }

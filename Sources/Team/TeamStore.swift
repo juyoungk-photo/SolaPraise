@@ -332,21 +332,23 @@ final class TeamStore: ObservableObject {
         // On a sheet answered on the 응답 tab, Signups is history: checked
         // as live, its old duplicates counted against a sheet with none.
         let key = AuditKey(schedule: rawSchedule, songs: rawSongs, signups: usesGrid ? nil : rawSignups,
-                           members: rawMembers, plan: rawPlan, grid: rawGrid, accounts: accounts,
-                           contis: auditContis)
+                           members: rawMembers, plan: rawPlan, grid: rawGrid, titles: sheetTabTitles,
+                           accounts: accounts, contis: auditContis)
         // Asked on every redraw of 예배 준비 — scrolling included, where
         // running it each time held up the first frames — so kept until
         // what it reads changes. Unchanged arrays compare by their storage.
         if let lastAudit, lastAudit.key == key { return lastAudit.findings }
         let findings = SheetAudit.run(SheetAudit.Input(
             schedule: key.schedule, songs: key.songs, signups: key.signups,
-            members: key.members, plan: key.plan, grid: key.grid, accounts: accounts, contis: key.contis))
+            members: key.members, plan: key.plan, grid: key.grid, titles: key.titles.isEmpty ? nil : key.titles,
+            accounts: accounts, contis: key.contis))
         lastAudit = (key, findings)
         return findings
     }
 
     private struct AuditKey: Equatable {
         var schedule, songs, signups, members, plan, grid: [[String]]?
+        var titles: [String]
         var accounts: SheetAudit.Accounts
         var contis: SheetAudit.Contis?
     }
@@ -1031,6 +1033,11 @@ final class TeamStore: ObservableObject {
     }
     private var loading: (id: UUID, sheetId: String, task: Task<Void, Never>)?
 
+    /// A read's outcome kept to be judged later, when the others are in.
+    private static func attempt<T>(_ body: () async throws -> T) async -> Result<T, Error> {
+        do { return .success(try await body()) } catch { return .failure(error) }
+    }
+
     private func performLoad(sheetId: String) async {
         guard let client else { return }
         lastSheetId = sheetId
@@ -1050,7 +1057,10 @@ final class TeamStore: ObservableObject {
             async let scheduleRows = client.readTable(sheetId: sheetId, tab: TeamSheet.scheduleTab)
             async let roleRows     = client.readTable(sheetId: sheetId, tab: TeamSheet.rolesTab)
             async let songRows     = client.readTable(sheetId: sheetId, tab: TeamSheet.songsTab)
-            async let signupRows   = client.readTable(sheetId: sheetId, tab: TeamSheet.signupsTab)
+            // Signups may be gone from a sheet answered on the 응답 tab
+            // (RecordTabs) — but a failed read of it is not an empty week:
+            // it is let off only when the tab list says it is not there.
+            async let signupRows   = Self.attempt { try await client.readTable(sheetId: sheetId, tab: TeamSheet.signupsTab) }
             // Optional tab: absent on a sheet made before the order of
             // service existed, which must keep working.
             async let planRows     = try? client.readTable(sheetId: sheetId, tab: TeamSheet.planTab)
@@ -1064,10 +1074,16 @@ final class TeamStore: ObservableObject {
             // with, whoever the Signup 계정 is.
             async let church       = fetchChurchNotes(client: archiveClient ?? client)
 
-            let (schedule, roleData, songData, signupData) =
-                try await (scheduleRows, roleRows, songRows, signupRows)
+            let (schedule, roleData, songData) = try await (scheduleRows, roleRows, songRows)
             let (planRead, memberRead, gridRead, memoRead, titleRead, attachmentRead, churchRead) =
                 await (planRows, memberRows, gridRows, memoRows, titles, attachmentRows, church)
+            let signupData: [[String]]
+            switch await signupRows {
+            case .success(let rows): signupData = rows
+            case .failure(let error):
+                guard gridRead != nil, let titleRead, !titleRead.contains(TeamSheet.signupsTab) else { throw error }
+                signupData = []
+            }
 
             // Read while an answer, an assignment or a removal was being
             // written: this is the sheet from before it, and putting it on
@@ -1192,6 +1208,7 @@ final class TeamStore: ObservableObject {
         hasWeekTab = t.titles?.contains(WeekTab.tab) ?? false
         hasCorrectionsTab = t.titles?.contains(CorrectionsTab.tab) ?? false
         hasGuideTab = t.titles?.contains(SheetGuide.tab) ?? false
+        if let titles = t.titles { sheetTabTitles = titles }
         applyAttachments(t.attachments)
     }
 
@@ -1241,7 +1258,7 @@ final class TeamStore: ObservableObject {
             // and the usual cause — reading with an account the church
             // sheet is not shared with — has a one-tap fix.
             if case SheetsClient.SheetsError.http(let code, _) = error, code == 403 || code == 404 {
-                return ([:], "교회 정보 시트를 이 계정으로 열 수 없습니다. 설정 › 계정에서 그 시트가 공유된 교회 주소로 「찬양팀 Archive 올리기 (Drive)」를 연결하세요.")
+                return ([:], "교회 정보 시트를 이 계정으로 열 수 없습니다. 설정 › 계정에서 그 시트가 공유된 교회 주소로 「교회 계정 연결 (Drive)」을 누르세요.")
             }
             return ([:], "교회 정보 시트를 불러오지 못했습니다.")
         }
@@ -1452,6 +1469,12 @@ final class TeamStore: ObservableObject {
         }
         #endif
         guard let client else { return }
+        // Off the roster, an answer would be filed under a name the team
+        // does not know — on the 응답 tab, a new column of its own.
+        if !memberEmails.isEmpty, !memberEmails.contains(email.lowercased()) {
+            errorMessage = Self.notListedMessage
+            return
+        }
         if usesGrid {
             await setGridAvailability(status, service: service, email: email, name: name,
                                       sheetId: sheetId, client: client)
@@ -1572,6 +1595,8 @@ final class TeamStore: ObservableObject {
     @Published private(set) var hasWeekTab = false
     /// The 「사용법」 tab for members with only the sheet (SheetGuide).
     @Published private(set) var hasGuideTab = false
+    /// The sheet's tabs, as last read.
+    @Published private(set) var sheetTabTitles: [String] = []
 
     /// Writes the 이번 주 tab (WeekTab): made the first time, its formulas
     /// written again after — the columns may have moved. Read back after,
@@ -2869,15 +2894,33 @@ final class TeamStore: ObservableObject {
     /// Asked as the acting account (the Signup 계정). Where there is nothing
     /// to judge by — no roster read, nobody signed in — it is left as it
     /// was: the write's own sign-in asks, and the sheet decides.
+    /// The answering account, as the conti gate judges it.
+    private var contiActingEmail: String? {
+        #if DEBUG
+        if let sampleActingEmail { return sampleActingEmail }
+        #endif
+        guard let mainAuth, let archiveAuth else { return lastActingEmail }
+        return actingEmail(auth: mainAuth, planning: archiveAuth)
+    }
+
+    /// Why no service is offered to add to, in the words of what to do —
+    /// an account off the roster was told to answer 「가능」, which it
+    /// cannot do until it is on it.
+    /// - inPrep: said inside 예배 준비, where 「예배 준비에서」 is no way.
+    func contiClosedReason(inPrep: Bool = false) -> String {
+        if let email = contiActingEmail?.lowercased(), !members.isEmpty {
+            guard let me = members.first(where: { $0.email.lowercased() == email }) else {
+                return inPrep ? "순서를 넣으려면 먼저 위에서 명단에 올리세요"
+                              : "아직 팀 명단에 없는 계정입니다 — 예배 준비에서 명단에 올리세요"
+            }
+            if !me.isActive { return "명단에서 쉬는 중인 계정입니다 — 리더에게 물어보세요" }
+        }
+        return inPrep ? "이 예배에 「가능」으로 답하면 순서를 넣을 수 있습니다"
+                      : "「가능」으로 답한 예배에 넣을 수 있습니다 — 예배 준비에서 먼저 응답하세요"
+    }
+
     func mayEditConti(_ service: TeamService) -> Bool {
-        let acting: String? = {
-            #if DEBUG
-            if let sampleActingEmail { return sampleActingEmail }
-            #endif
-            guard let mainAuth, let archiveAuth else { return lastActingEmail }
-            return actingEmail(auth: mainAuth, planning: archiveAuth)
-        }()
-        guard !members.isEmpty, let email = acting?.lowercased(), !email.isEmpty else { return true }
+        guard !members.isEmpty, let email = contiActingEmail?.lowercased(), !email.isEmpty else { return true }
         guard let me = members.first(where: { $0.email.lowercased() == email }), me.isActive else { return false }
         if me.isLeader { return true }
         let name = me.name.replacingOccurrences(of: " ", with: "")
@@ -2892,6 +2935,7 @@ final class TeamStore: ObservableObject {
         return !RosterMessage.parts(of: me.name, in: cells, names: TeamSheet.names(inCell:)).isEmpty
     }
 
+    static let notListedMessage = "이 계정은 아직 팀 명단(Members 탭)에 없습니다. 예배 준비에서 「명단에 올리기」를 먼저 하세요."
     static let contiClosedMessage = "이 예배에 「가능」으로 답했거나 배정된 멤버, 리더만 콘티를 바꿀 수 있습니다."
 
     /// A leader on the Members tab — whoever this device is signed in as.
@@ -3933,6 +3977,57 @@ final class TeamStore: ObservableObject {
         }
     }
 
+    // MARK: - 앱 기록 탭 정리
+
+    /// What 「앱 기록 탭 정리」 would do, from a read made just now.
+    func recordTabsPlan(sheetId: String) async -> RecordTabs.Plan? {
+        guard let client, let titles = try? await client.tabTitles(sheetId: sheetId) else { return nil }
+        var conflicts: [String: [[String]]] = [:]
+        for title in titles where RecordTabs.isConflictCopy(title) {
+            conflicts[title] = try? await client.read(sheetId: sheetId, range: "'\(title)'")
+        }
+        let signups = titles.contains(TeamSheet.signupsTab)
+            ? try? await client.readTable(sheetId: sheetId, tab: TeamSheet.signupsTab) : nil
+        let corrections = titles.contains(CorrectionsTab.tab)
+            ? try? await client.read(sheetId: sheetId, range: "\(CorrectionsTab.tab)!A:D") : nil
+        return RecordTabs.plan(titles: titles, usesGrid: usesGrid, signups: signups,
+                               conflictContents: conflicts, corrections: corrections)
+    }
+
+    /// Only ever run from a button, after the plan was shown. Planned
+    /// again from a fresh read, so what is removed is what is there now.
+    func cleanRecordTabs(sheetId: String) async -> String {
+        #if DEBUG
+        if isSample { return "샘플 모드에서는 시트를 바꾸지 않습니다." }
+        #endif
+        guard let client else { return "시트에 연결되어 있지 않습니다." }
+        guard let plan = await recordTabsPlan(sheetId: sheetId) else { return "시트를 읽지 못해 바꾸지 않았습니다." }
+        if plan.isEmpty { return "정리할 기록 탭이 없습니다." }
+        do {
+            var requests: [[String: Any]] = []
+            for title in (plan.deletesSignups ? [TeamSheet.signupsTab] : []) + plan.conflictTabs {
+                if let gid = try await client.tabGid(sheetId: sheetId, title: title) {
+                    requests.append(["deleteSheet": ["sheetId": gid]])
+                }
+            }
+            if !requests.isEmpty { try await client.formatUpdate(sheetId: sheetId, requests: requests) }
+            if !plan.legacyCorrectionRows.isEmpty {
+                let width = CorrectionsTab.header.count
+                let last = TeamSheet.columnLetter(width - 1)
+                try await client.batchWrite(sheetId: sheetId, updates: plan.legacyCorrectionRows.map { row in
+                    ("\(CorrectionsTab.tab)!A\(row):\(last)\(row)", [[String](repeating: "", count: width)])
+                })
+            }
+            await load(sheetId: sheetId)
+            return "정리했습니다.\n" + plan.lines.joined(separator: "\n")
+        } catch SheetsClient.SheetsError.http(403, _) {
+            isReadOnly = true
+            return "이 시트에 편집 권한이 없어 바꾸지 못했습니다."
+        } catch {
+            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
     // MARK: - Rows written in the wrong columns
 
     /// Moves every shifted row back into place.
@@ -4210,6 +4305,11 @@ final class TeamStore: ObservableObject {
                 rawGrid?[0].append(name)
             }
             errorMessage = nil
+        } catch SheetsClient.SheetsError.http(403, _) {
+            // Read but not shared to edit: only the leader can let them in
+            // (the join banner then offers a message to send instead).
+            isReadOnly = true
+            errorMessage = "이 계정은 팀 시트를 편집할 수 없어 명단에 올리지 못했습니다."
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }

@@ -17,7 +17,7 @@
 //          Sources/Feed/SongSearchSuggestions.swift Sources/Feed/PlanSongTitle.swift \
 //          Sources/Team/SongTitleTidy.swift Sources/Team/AvailabilityGrid.swift \
 //          Sources/Team/ContiManifest.swift Sources/Team/ActingAccount.swift \
-//          Sources/Team/SheetAudit.swift Tools/check-sheet-audit.swift
+//          Sources/Team/RecordTabs.swift Sources/Team/SheetAudit.swift Tools/check-sheet-audit.swift
 //      /tmp/auditcheck
 //
 
@@ -70,6 +70,23 @@ struct CheckSheetAudit {
               "got \(SheetAudit.needsAttention(clean).map(\.id))")
         check("and says the acting account is listed",
               clean.contains { $0.id == "account.actingListed" })
+
+        // A conflict copy of a tab, and Signups left behind the 응답 tab.
+        var tabs = healthy
+        tabs.titles = ["Schedule", "Songs", "Members", "응답", "교정", "교정_conflict626470976", "Signups"]
+        tabs.grid = [["예배", "날짜", "주영"], ["주일2부", "2026-11-15", "가능"]]
+        let tabFindings = SheetAudit.run(tabs)
+        check("a conflict copy of a tab is a warning",
+              tabFindings.first { $0.id == "structure.conflictCopy" }?.severity == .warning)
+        check("Signups behind the 응답 tab is a note, not a warning",
+              tabFindings.first { $0.id == "structure.retiredSignups" }?.severity == .note)
+        tabs.titles = ["Schedule", "Songs", "Members", "응답", "교정", "Signups_conflict", "My_conflict12a"]
+        check("only a tab name ending in _conflict and digits is a copy",
+              !SheetAudit.run(tabs).contains { $0.id == "structure.conflictCopy" })
+        tabs.grid = nil
+        tabs.titles = ["Schedule", "Songs", "Signups"]
+        check("Signups with no 응답 tab is the place answers are, said nothing of",
+              !SheetAudit.run(tabs).contains { $0.id == "structure.retiredSignups" })
 
         // Songs entered under a video's whole title: a note with the tidy.
         check("a healthy setup has no video titles to tidy",
