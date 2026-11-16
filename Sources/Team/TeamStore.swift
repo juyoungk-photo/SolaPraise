@@ -2720,6 +2720,29 @@ final class TeamStore: ObservableObject {
     /// Puts the 콘티 up for the team: the songs as they stand, under the
     /// next version, as rows of the 교정 tab — read back, and put up again
     /// as the version after if another device put the same one up first.
+    /// Whether this account may write the 콘티's rows, asked before every
+    /// chart is read for it: a view-only share is otherwise learned only
+    /// from the write refused at the end. The 교정 tab's header written
+    /// as it is — nothing changes, but a share that cannot edit is told so.
+    func mayPublishConti() async -> PublishError? {
+        guard ensureAccount("콘티를 올리려면") else { return .failed(Self.accountMessage) }
+        #if DEBUG
+        if isSample { return nil }
+        #endif
+        guard let client, let sheetId = TeamSheetSource.current else { return .failed("시트에 연결되어 있지 않습니다.") }
+        let last = TeamSheet.columnLetter(CorrectionsTab.header.count - 1)
+        do {
+            try await ensureCorrectionsTab(sheetId: sheetId, client: client)
+            try await client.write(sheetId: sheetId, range: "\(CorrectionsTab.tab)!A1:\(last)1", row: CorrectionsTab.header)
+            return nil
+        } catch SheetsClient.SheetsError.http(403, _) {
+            isReadOnly = true
+            return .noAccess
+        } catch {
+            return .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
+    }
+
     func publishConti(songs: [ContiManifest.Song], service: TeamService, by who: String) async -> Result<ContiManifest, PublishError> {
         guard ensureAccount("콘티를 올리려면") else { return .failure(.failed(Self.accountMessage)) }
         let scope = ContiChoice.scope(service)

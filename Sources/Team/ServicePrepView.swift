@@ -1505,7 +1505,7 @@ struct ServicePrepView: View {
         if uploaded || made != nil {
             // The key the chart was last shown in, only when it is not the
             // 순서's: a chart left in the wrong key is caught before Sunday.
-            let off = uploaded ? offKey(item, in: service) : nil
+            let off = uploaded ? offKey(item, versions: versions, in: service) : nil
             let tint = off == nil ? Color.accentColor : .orange
             Button {
                 if uploaded { standSong = SongStand(service: service, song: item.title) } else { openChart = made }
@@ -1544,8 +1544,8 @@ struct ServicePrepView: View {
 
     /// The key the song's chart was last shown in, when it differs from the
     /// key the 순서 gives it.
-    private func offKey(_ item: PlanItem, in service: TeamService) -> String? {
-        guard let planned = item.key, let chartKey = chartKey(for: item, in: service) else { return nil }
+    private func offKey(_ item: PlanItem, versions: [ScoreStandItem], in service: TeamService) -> String? {
+        guard let planned = item.key, let chartKey = chartKey(for: item, versions: versions, in: service) else { return nil }
         let chartRoot = ScoreRecognition.keyRoot(chartKey.replacingOccurrences(of: "♭", with: "b")
             .replacingOccurrences(of: "♯", with: "#"))
         return ScoreRecognition.keyRoot(planned) == chartRoot ? nil : chartKey
@@ -1759,10 +1759,14 @@ struct ServicePrepView: View {
         return WorshipSetParser.sheetMusicLinks(description)
     }
 
-    /// The key this song's attached chart was last shown in on the stand.
-    private func chartKey(for item: PlanItem, in service: TeamService) -> String? {
-        team.attachments(for: service, song: item.title)
-            .lazy.compactMap { ScoreKeyStore.key(for: $0.fileId) }.first
+    /// The key the song's chart was last shown in on the stand — the
+    /// version the stand and the 콘티 play (ContiChoice), not whichever of
+    /// its charts happens to have a key kept. A key kept before keys went
+    /// by the stand's item is the whole file's, read for a chart alone.
+    private func chartKey(for item: PlanItem, versions: [ScoreStandItem], in service: TeamService) -> String? {
+        guard let chosen = pick(versions, scope: ContiChoice.scope(service), song: item.title) else { return nil }
+        return ScoreKeyStore.key(for: chosen.id)
+            ?? (chosen.pages == nil ? ScoreKeyStore.key(for: chosen.attachment.fileId) : nil)
     }
 
     /// One document for the Sunday: the 순서, then every 악보 behind it.
@@ -2628,6 +2632,12 @@ struct ServicePrepView: View {
     private func publish(_ service: TeamService) async -> ContiManifest? {
         publishBusy = true
         defer { publishBusy = false }
+        // Before a chart is read: a view-only share learns it now, not
+        // after every chart has been downloaded and read for nothing.
+        if let refused = await team.mayPublishConti() {
+            publishNote = refused.message
+            return nil
+        }
         await placeContiPages(service, waitingAtMost: 4)
         let versions = songVersions(service)
         let scope = ContiChoice.scope(service)

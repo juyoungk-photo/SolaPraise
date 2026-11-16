@@ -51,6 +51,9 @@ struct AddPlanItemSheet: View {
     @State private var picked: PlanItem?
     /// Songs of the last service ticked to carry on, in its order.
     @State private var carried: [PlanItem] = []
+    /// The song picked is already in this service: it can be marked as
+    /// the 헌금·헌신 찬양 where it stands, rather than added twice.
+    @State private var existing: PlanItem?
 
     private let kinds: [PlanItem.Kind] = [
         .other, .song, .prayer, .reading, .sermon, .announcement, .offering, .transition
@@ -69,7 +72,9 @@ struct AddPlanItemSheet: View {
                 case .dedication: songSections(recent: team.recentDedicationSongs(before: service.date), heading: "최근 헌신 찬양")
                 }
 
-                if let message = failure ?? team.errorMessage {
+                if let existing, mode != .plain {
+                    existingSection(existing)
+                } else if let message = failure ?? team.errorMessage {
                     Section { Text(message).font(.caption).foregroundStyle(.orange) }
                 }
             }
@@ -106,6 +111,7 @@ struct AddPlanItemSheet: View {
                     Button {
                         picked = entry.item
                         title = entry.item.title
+                        existing = nil
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -127,6 +133,7 @@ struct AddPlanItemSheet: View {
             TextField("곡 이름", text: $title)
                 .onChange(of: title) { _, now in
                     if let picked, now != picked.title { self.picked = nil }
+                    existing = nil
                 }
             if mode == .offering {
                 TextField("헌금기도자 (예: 홍길동 형제님)", text: $prayer)
@@ -210,6 +217,51 @@ struct AddPlanItemSheet: View {
                 }
     }
 
+    /// The song is in the service already — the offering song is often one
+    /// of the 콘티's, and 「이미 있습니다」 alone left nowhere to go.
+    private func existingSection(_ item: PlanItem) -> some View {
+        let name = PlanSongTitle.split(item.title).title
+        let role = mode == .offering ? "헌금 찬양" : "헌신 찬양"
+        return Section {
+            Button {
+                Task { await mark(item) }
+            } label: {
+                Label("이 곡을 \(role)으로 표시", systemImage: "checkmark.circle")
+            }
+            .disabled(isSaving)
+        } header: {
+            Text("「\(name)」은 이미 이 예배에 있습니다").textCase(nil)
+        } footer: {
+            Text(mode == .offering
+                 ? "새 줄을 더하지 않고, 있는 줄에 헌금 찬양 표시와 헌금기도자를 적습니다."
+                 : "새 줄을 더하지 않고, 있는 줄에 헌신 찬양 표시를 적습니다.")
+        }
+    }
+
+    private func mark(_ item: PlanItem) async {
+        guard let sheetId = TeamSheetSource.current else { return }
+        isSaving = true
+        defer { isSaving = false }
+        let prayer = prayer.trimmingCharacters(in: .whitespaces)
+        let role: SongRole = mode == .offering ? .offering(prayer: prayer.isEmpty ? nil : prayer) : .dedication
+        if let message = await team.editPlanSong(item, in: service, title: item.title, key: item.key,
+                                                 role: role, sheetId: sheetId) {
+            existing = nil
+            failure = message
+        } else {
+            dismiss()
+        }
+    }
+
+    /// This service's song the one being added already is: by video, or
+    /// by title for one with none.
+    private func alreadyHere(_ name: String) -> PlanItem? {
+        team.plan(for: service).first { line in
+            line.kind == .song && ((picked?.videoId).map { line.videoId == $0 } ?? false
+                || PlanSongTitle.sameSong(line.title, name))
+        }
+    }
+
     /// The song line's notes: the mark that says which song it is.
     private var songNotes: String? {
         switch mode {
@@ -233,6 +285,10 @@ struct AddPlanItemSheet: View {
             carried.removeFirst()
         }
         if name.isEmpty { dismiss(); return }
+        if isSong, let here = alreadyHere(name) {
+            existing = here
+            return
+        }
         // No Plan tab: the 순서 is the Songs tab's 찬양, and a song goes there.
         // By this service's day: Songs unless its 순서 is on Plan rows.
         if (isSong || kind == .song), !team.usesPlanTab(service) {
@@ -241,7 +297,8 @@ struct AddPlanItemSheet: View {
                 notes: songNotes, to: service, sheetId: sheetId)
             switch result {
             case .added: dismiss()
-            case .alreadyThere: failure = "이 곡은 이미 이 예배에 있습니다."
+            case .alreadyThere:
+                if isSong, let here = alreadyHere(name) { existing = here } else { failure = "이 곡은 이미 이 예배에 있습니다." }
             // Written, only not where the app reads it: the sheet closes and
             // says so. Left open, it was pressed again — three blank 헌신찬양
             // lines on one Sunday — while the 워크플로 점검 shows the row.

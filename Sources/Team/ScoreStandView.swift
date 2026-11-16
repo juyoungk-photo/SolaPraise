@@ -1491,6 +1491,11 @@ struct ScoreStandView: View {
     @ViewBuilder
     private func pages(_ item: ScoreStandItem) -> some View {
         let state = model.states[item.id]
+        // The song in front: the pager keeps its neighbours laid out while
+        // editing too, and an edit, a stroke or a popover is the front's.
+        let front = item.id == self.item?.id
+        let editing = self.editing && front
+        let drawing = self.drawing && front
         if let state, state.isReady {
             // On an iPad each page is the screen: the whole page in view,
             // centred, the scroll stopping page by page — a page taller than
@@ -1534,7 +1539,7 @@ struct ScoreStandView: View {
                             onRestore: { id in model.restore(item, page: pageIndex, chord: id) },
                             onTapPage: { point in probe(item, page: pageIndex, at: point) },
                             bare: fullPage && !editing,
-                            popoverAt: sizeClass == .regular && entry?.page == pageIndex ? entry?.point : nil,
+                            popoverAt: sizeClass == .regular && front && entry?.page == pageIndex ? entry?.point : nil,
                             popover: { entry.map { AnyView(chordEntryView($0)) } ?? AnyView(EmptyView()) },
                             onPopoverDismiss: { entry = nil },
                             ink: inkFor(item, page: pageIndex),
@@ -1666,11 +1671,14 @@ struct ScoreStandView: View {
     /// the page's own vertical scroll, which took the touch first, so the
     /// swipe worked only now and then. Each song is a page of its own; the
     /// next is read while the current one is on the stand, so turning to it
-    /// is immediate. While editing there is one song and no pager — a
-    /// sideways drag there moves a chord.
+    /// is immediate. While editing or drawing the pager holds still — a
+    /// sideways drag there moves a chord — but stays the pager: swapped for
+    /// the song alone, the page was a new scroll view, back at the top of
+    /// its page and its zoomed spot lost, every time 편집 or 그리기 came
+    /// or went (audit, 2026-11-15; the 악보 never moves on a mode change).
     @ViewBuilder
     private var songPager: some View {
-        if editing || drawing || items.count < 2, let item {
+        if items.count < 2, let item {
             songContent(item)
         } else {
             // One song a swipe, however fast the flick. A paged TabView let a
@@ -1719,7 +1727,7 @@ struct ScoreStandView: View {
                     .coordinateSpace(name: "pager")
                     .scrollIndicators(.hidden)
                     .scrollTargetBehavior(.paging)
-                    .scrollDisabled(swipeTurns)
+                    .scrollDisabled(swipeTurns || editing || drawing)
                 }
                 // Turned by the arrows, a key, or the session leader: the
                 // scroll is brought there.
@@ -2867,6 +2875,20 @@ final class ScoreStandModel: ObservableObject {
     func ensureRead(_ item: ScoreStandItem) async {
         guard let state = states[item.id], state.isReady, !state.isRead else { return }
         if let running = readingTasks[item.id] { await running.value; return }
+        // The room's chart, kept while this one stayed as printed in 연주
+        // 모드 (adopt): taken as the reading, not read over.
+        if let kept = ScoreEditStore.load(item.id), kept.edited, kept.pages.count == state.pages.count {
+            var state = state
+            for index in state.pages.indices { state.pages[index].chords = kept.pages[index] }
+            state.isRead = true
+            state.isEdited = true
+            applyKeys(&state, item)
+            states[item.id] = state
+            Self.cache[item.id] = state
+            charts[item.id] = nil
+            recordKey(item)
+            return
+        }
         let task = Task { @MainActor in
             update(item) { $0.isReading = true }
             var data = ScoreFileCache.load(item.attachment.fileId)
@@ -2924,10 +2946,12 @@ final class ScoreStandModel: ObservableObject {
     private var keptKeys: [String: String?] = [:]
 
     /// The key the chart is now in, for the 예배표 to show beside the song.
+    /// By the stand's item — one song's pages of a 콘티 file are a chart of
+    /// their own, not the file every song of the 콘티 shares.
     private func recordKey(_ item: ScoreStandItem) {
         guard let state = states[item.id], state.scoreRoot != nil else { return }
         // 원본 is the key it is played in: chosen, it is the printed key.
-        ScoreKeyStore.set(Self.keyName(state), for: item.attachment.fileId)
+        ScoreKeyStore.set(Self.keyName(state), for: item.id)
     }
 
     /// A key change asked of a chart: its chords read first if they have
@@ -3286,6 +3310,7 @@ final class ScoreStandModel: ObservableObject {
     /// same words at once.
     private func shareLyricFixes(_ item: ScoreStandItem, _ fixes: [LyricFix]) {
         ScoreLyricFixStore.save(fixes, for: item.id)
+        ScoreLyricFixStore.setBase(fixes, for: item.id)
         lyricFixes[item.id] = fixes
         if var saved = ScoreEditStore.load(item.id) {
             saved.correctedAt = Date()
@@ -3295,12 +3320,22 @@ final class ScoreStandModel: ObservableObject {
              corrected: ScoreEditStore.load(item.id)?.correctedAt)
     }
 
-    /// Lyric fixes from the room, kept — and on the page at once where its
-    /// lyrics are shown.
+    /// Lyric fixes from the room, merged with this device's own — and on
+    /// the page at once where its lyrics are shown. A fix made here that
+    /// the sender did not have goes back to the room, so every stand ends
+    /// with both.
     private func takeLyricFixes(_ item: ScoreStandItem, _ fixes: [LyricFix]) {
-        ScoreLyricFixStore.save(fixes, for: item.id)
-        lyricFixes[item.id] = fixes
-        charts[item.id] = nil
+        let mine = ScoreLyricFixStore.load(item.id)
+        let merged = LyricFixes.merged(mine: mine, theirs: fixes, base: ScoreLyricFixStore.base(item.id))
+        if merged != fixes {
+            shareLyricFixes(item, merged)
+        } else {
+            ScoreLyricFixStore.save(merged, for: item.id)
+            ScoreLyricFixStore.setBase(merged, for: item.id)
+            lyricFixes[item.id] = merged
+        }
+        guard merged != mine else { return }
+        refreshChart(item)
     }
 
     // MARK: 가사 고치기
@@ -3827,7 +3862,11 @@ final class ScoreStandModel: ObservableObject {
            theirs <= (taken.corrected ?? .distantPast) { return }
         if let mine = ScoreEditStore.load(item.id), mine.edited, let mineAt = mine.correctedAt, theirs < mineAt { return }
         keep(item, pages: pages, corrected: corrected)
-        if let root { useRoot(item, root) }
+        if let root {
+            // Mid-song, the key a teammate's reading gives is not a step on
+            // its own: it waits for 연주 to end.
+            if performing { heldRoots[item.id] = (item, root) } else { useRoot(item, root) }
+        }
         takeLyricFixes(item, lyrics)
         tookChords[item.id] = (Date(), corrected)
         waitingForRoom.remove(item.id)
@@ -3850,8 +3889,34 @@ final class ScoreStandModel: ObservableObject {
         }
     }
 
-    /// 연주 모드 is on: nothing is read that was not asked for.
-    var performing = false
+    /// 연주 모드 is on: nothing is read that was not asked for. What the
+    /// room sent meanwhile that would read a 코드표 again or move the key
+    /// waits for 연주 to end.
+    var performing = false {
+        didSet { if oldValue, !performing { settleAfterPerforming() } }
+    }
+    /// 코드표 shown while 연주 went on, out of date by a teammate's fix.
+    private var staleCharts: Set<String> = []
+    /// A key the room worked out for a chart, held while 연주 goes on.
+    private var heldRoots: [String: (item: ScoreStandItem, root: Int)] = [:]
+
+    /// A chart's 코드표 made again — later, in 연주 모드: a teammate's fix
+    /// mid-song turned the 코드표 into 「읽는 중」 for seconds (audit,
+    /// 2026-11-15). The old one stays on screen until 연주 ends.
+    private func refreshChart(_ item: ScoreStandItem) {
+        if performing, charts[item.id] != nil {
+            staleCharts.insert(item.id)
+        } else {
+            charts[item.id] = nil
+        }
+    }
+
+    private func settleAfterPerforming() {
+        for id in staleCharts { charts[id] = nil }
+        staleCharts = []
+        for (_, held) in heldRoots { useRoot(held.item, held.root) }
+        heldRoots = [:]
+    }
 
     /// The chords for a dark page with 가사 외 흐리게: the room's reading
     /// if there is a room, else this device's — unless 연주 모드 is on.
@@ -3939,13 +4004,17 @@ final class ScoreStandModel: ObservableObject {
     private func adopt(_ item: ScoreStandItem, pages: [[ScoreChord]]) {
         guard var state = states[item.id], state.pages.count == pages.count else { return }
         let first = !state.isRead
+        // Not read here yet, in 연주 모드: it stays as printed. Taken on
+        // screen, it went to the team's key mid-song, and to its 코드표.
+        // The chords are kept (keep) and are there when the key is asked.
+        if first, performing { return }
         for index in pages.indices { state.pages[index].chords = pages[index] }
         state.isEdited = true
         state.isRead = true
         if first { applyKeys(&state, item) }
         states[item.id] = state
         Self.cache[item.id] = state
-        charts[item.id] = nil
+        refreshChart(item)
         // ↩ went back to a chart from before a teammate's fix, and sent
         // that to the room — undoing their fix everywhere.
         history[item.id] = nil
@@ -4363,6 +4432,19 @@ enum ScoreLyricFixStore {
         guard let url = ScoreEditStore.file(id, in: folder) else { return }
         if fixes.isEmpty { try? FileManager.default.removeItem(at: url); return }
         if let data = try? JSONEncoder().encode(fixes) { try? data.write(to: url, options: .atomic) }
+    }
+
+    /// The list last shared with the room or taken from it: what the room's
+    /// next list is merged against (LyricFixes.merged). Nil before any.
+    static func base(_ id: String) -> [LyricFix]? {
+        guard let url = ScoreEditStore.file(id + "~base", in: folder), let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode([LyricFix].self, from: data)
+    }
+
+    static func setBase(_ fixes: [LyricFix], for id: String) {
+        guard let url = ScoreEditStore.file(id + "~base", in: folder),
+              let data = try? JSONEncoder().encode(fixes) else { return }
+        try? data.write(to: url, options: .atomic)
     }
 }
 
@@ -4872,6 +4954,8 @@ extension ScoreStandModel {
                 saveShift(nil, for: item.id)
                 // Played from the print, if the leader's was.
                 saveOriginal(song.original == true, for: item.id)
+                // The 예배표's badge says the key the 콘티 put up gives it.
+                ScoreKeyStore.set(song.key, for: item.id)
                 UserDefaults.standard.set(key, forKey: mark)
                 // A state kept from earlier in this launch had the old key.
                 cache[item.id] = nil
@@ -4889,6 +4973,7 @@ extension ScoreStandModel {
             ScoreEditStore.write(.init(pages: chart.pages, edited: song.correctedAt != nil, version: ScoreRecognition.version,
                                        marksCorrections: true, correctedAt: song.correctedAt), for: item.id)
             ScoreLyricFixStore.save(chart.lyrics, for: item.id)
+            ScoreLyricFixStore.setBase(chart.lyrics, for: item.id)
             cache[item.id] = nil
         }
     }

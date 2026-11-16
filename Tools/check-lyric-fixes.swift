@@ -161,6 +161,29 @@ struct CheckLyricFixes {
         expect((try? JSONDecoder().decode([LyricFix].self, from: Data(old.utf8)))?.first?.isOnPage == false,
                "a fix kept before page fixes still reads")
 
+        // Two stands fixing words at once: neither wipes the other.
+        let f1 = LyricFix(system: 0, bar: 0, cell: 0, verse: 0, from: "가", to: "나")
+        let f2 = LyricFix(system: 0, bar: 1, cell: 0, verse: 0, from: "다", to: "라")
+        let f2b = LyricFix(system: 0, bar: 1, cell: 0, verse: 0, from: "다", to: "마")
+        let base: [LyricFix] = []
+        let one = LyricFixes.merged(mine: [f1], theirs: [f2], base: base)
+        expect(one.count == 2 && one.contains(f1) && one.contains(f2), "both fixes kept: \(one)")
+        // Theirs changed a place this device has as it was: theirs.
+        expect(LyricFixes.merged(mine: [f2], theirs: [f2b], base: [f2]) == [f2b], "their later word wins")
+        // Both changed the same place: theirs, the one that came last.
+        expect(LyricFixes.merged(mine: [f2], theirs: [f2b], base: []) == [f2b], "both changed: theirs")
+        // Taken out by them, unchanged here: out.
+        expect(LyricFixes.merged(mine: [f1, f2], theirs: [f2], base: [f1, f2]) == [f2], "taken out by them, out")
+        // Taken out here, as it was there: stays out.
+        expect(LyricFixes.merged(mine: [f2], theirs: [f1, f2], base: [f1, f2]) == [f2], "taken out here, stays out")
+        // Changed here, theirs as it was: ours.
+        expect(LyricFixes.merged(mine: [f2b], theirs: [f2], base: [f2]) == [f2b], "changed here only: ours")
+        // No base yet: a place only here is kept, theirs wins where both.
+        let loose = LyricFixes.merged(mine: [f1, f2], theirs: [f2b], base: nil)
+        expect(loose.count == 2 && loose.contains(f1) && loose.contains(f2b), "no base: union, theirs first: \(loose)")
+        // The same list both ways: nothing to send back.
+        expect(LyricFixes.merged(mine: [f1], theirs: [f1], base: [f1]) == [f1], "settled stays settled")
+
         if failures == 0 {
             print("all lyric fix checks passed")
         } else {

@@ -213,4 +213,36 @@ enum LyricFixes {
         }
         return fixes
     }
+
+    /// The room's fixes laid over this device's — not in place of them.
+    /// Every message carries its sender's whole list, and taken whole, two
+    /// teammates fixing words at once wiped each other's (audit,
+    /// 2026-11-15). Three-way, by place, against `base` — the list this
+    /// device last shared with the room or took from it:
+    /// - a place changed here and not by them: ours stays;
+    /// - a place they changed, or both did: theirs, the later word;
+    /// - a fix taken out here that they still have as it was: stays out.
+    /// With no base (kept before there was one), a place only this device
+    /// has is kept, and theirs wins wherever both have one.
+    static func merged(mine: [LyricFix], theirs: [LyricFix], base: [LyricFix]?) -> [LyricFix] {
+        func at(_ list: [LyricFix], _ fix: LyricFix) -> LyricFix? { list.first { $0.samePlace(fix) } }
+        var out = theirs
+        for fix in mine {
+            let their = at(theirs, fix)
+            guard let base else {
+                if their == nil { out.append(fix) }
+                continue
+            }
+            let before = at(base, fix)
+            // Not changed here: theirs, or taken out by them.
+            guard before != fix, their == before else { continue }
+            out.removeAll { $0.samePlace(fix) }
+            out.append(fix)
+        }
+        // Taken out here, left as it was by them.
+        for gone in base ?? [] where at(mine, gone) == nil {
+            if let their = at(theirs, gone), their == gone { out.removeAll { $0.samePlace(gone) } }
+        }
+        return out
+    }
 }
