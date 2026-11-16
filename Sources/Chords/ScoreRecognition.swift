@@ -40,7 +40,9 @@ enum ScoreRecognition {
     /// 22: staves found under dense notes — lines also found from thin
     /// runs of ink, at the spacing the page's columns measure. 23: a
     /// chord's box no longer runs along a beam rising into its row.
-    static let version = 23
+    /// 24: the model retrained on stacked chords — a small quality low
+    /// and its number high at one place (Gmaj7, F♯m7, Cadd9; r9b).
+    static let version = 24
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {

@@ -37,6 +37,7 @@ import sys
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 HEIGHT = 64
+STACKED = 0.2
 
 # MARK: - Fonts
 
@@ -158,11 +159,11 @@ KEYS = ["C", "G", "D", "A", "E", "B", "F#", "F", "Bb", "Eb", "Ab", "Db", "Gb"]
 # as 「C°」. It is drawn on IV, I and off the key too.
 DEGREE_QUALITIES = {
     0: [("", 40), ("2", 6), ("maj7", 4), ("M7", 3), ("add9", 3), ("(add2)", 1), ("(add9)", 2), ("sus4", 3),
-        ("6", 2), ("sus2", 2), ("add2", 1), ("Maj7", 1), ("6/9", 0.5), ("9", 0.5)],
+        ("6", 2), ("sus2", 2), ("add2", 3), ("Maj7", 1), ("6/9", 0.5), ("9", 0.5)],
     1: [("m", 30), ("m7", 25), ("m9", 2), ("m11", 1), ("7", 2), ("", 2), ("m(add9)", 0.5)],
     2: [("m", 25), ("m7", 15), ("", 2), ("7", 3)],
     3: [("", 35), ("maj7", 5), ("M7", 4), ("2", 5), ("add9", 3), ("6", 2), ("m", 3), ("m6", 2), ("(add9)", 1),
-        ("sus2", 1), ("maj9", 0.5), ("9", 3)],
+        ("sus2", 1), ("maj9", 0.5), ("9", 3), ("add2", 1)],
     4: [("", 35), ("7", 12), ("sus4", 8), ("sus", 3), ("7sus4", 3), ("(sus4)", 1), ("9", 1), ("13", 0.5),
         ("sus2", 1), ("11", 0.5), ("7(b9)", 0.3)],
     5: [("m", 30), ("m7", 18), ("m9", 1), ("m11", 1), ("", 2), ("7", 2)],
@@ -249,6 +250,20 @@ def sample_row(n):
 class Style:
     """How one chart prints its chords — kept for the whole row."""
 
+    def fit(self, room):
+        """Raised parts kept inside the strip: `room`, in caps, above the
+        baseline. A tall chord near the strip's top had its 7 cut off and
+        still labelled — the label lied."""
+        for rise, scale in (("raised_rise", "raised_scale"), ("high_rise", "high_scale")):
+            r, k = getattr(self, rise), getattr(self, scale)
+            if r + k > room - 0.05:
+                r = max(0.25, room - 0.05 - k)
+                k = max(0.45, min(k, room - 0.05 - r))
+                setattr(self, rise, r)
+                setattr(self, scale, k)
+        if self.stacked and self.acc_up:
+            self.accidental_rise = min(self.accidental_rise, 0.1)
+
     def __init__(self, fonts, cap):
         self.face = fonts.pick(fonts.letters)
         self.cap = cap                                  # letter height, pixels
@@ -273,8 +288,27 @@ class Style:
         self.tracking = random.uniform(-0.04, 0.08)
         # A music font's ♭ set with room either side, 「B ♭ /C」: one chord,
         # read as 「B♭」 and 「/C」 until the model had seen it (2026-11-09).
-        self.accidental_pad = random.uniform(0.08, 0.35) if random.random() < 0.15 else 0.0
+        self.accidental_pad = random.uniform(0.08, 0.35) if random.random() < 0.25 else 0.0
         self.degree_glyph = random.random() < 0.6
+        # STACKED (2026-11-15): a Korean praise print's 「B⁷ₘ」 — the quality
+        # small and low (m, maj, add, sus, dim), the number and often the
+        # root's ♯ small and high, both at one place after the root. Every
+        # such chord read wrong on a chart a team played from (0 of 27).
+        self.stacked = random.random() < STACKED
+        self.low_scale = random.uniform(0.5, 0.75)
+        self.low_drop = random.uniform(-0.12, 0.12)      # the low part's baseline, in caps below the root's
+        self.high_scale = random.uniform(0.5, 0.75)
+        self.high_rise = random.uniform(0.45, 0.8)
+        # Over the low word's start, its end or between: 「D⁴sus」 sets its 4
+        # over 「us」, 「A⁷maj」 its 7 over 「aj」 (2026-11-15).
+        self.high_align = random.choice([0.0, 1.0, random.random()])
+        self.high_shift = random.uniform(-0.05, 0.2)
+        # The bass in the low lane, under the number: 「A⁷/G」 with 「/G」 low
+        # and the 7 over its slash — read 「A/G」 until drawn so.
+        self.bass_low = random.random() < 0.7
+        self.bass_scale = random.uniform(0.6, 0.9)
+        self.acc_up = random.random() < 0.6              # 「F^{#7}_m」: the root's ♯ up with the number
+        self.dash_b5 = random.random() < 0.5             # 「7-5」 for 7♭5
 
 
 def split_chord(chord):
@@ -300,6 +334,22 @@ def split_chord(chord):
     if rest.startswith("m") and not rest.startswith("maj"):
         minor, rest = "m", rest[1:]
     return pre, letter, acc, minor, rest, bass, post
+
+
+LOW_WORDS = ["maj", "Maj", "add", "sus", "dim", "aug", "M", "m"]
+
+
+def stack_parts(quality):
+    """「m7」 → ('m', '7'), 「maj7」 → ('maj', '7'), 「add9」 → ('add', '9'),
+    「7」 → ('', '7'); None for what a stacked print sets otherwise —
+    brackets, 「7sus4」, 「m(maj7)」."""
+    if not quality or "(" in quality or "/" in quality:
+        return None
+    low = next((w for w in LOW_WORDS if quality.startswith(w)), "")
+    high = quality[len(low):]
+    if any(c.isalpha() and c != "b" for c in high):
+        return None
+    return low, high
 
 
 class Measure:
@@ -343,6 +393,36 @@ def draw_chord(img, draw, fonts, style, chord, x, baseline, ink):
 
     text(pre, style.size)
     text(letter, style.size)
+    parts = stack_parts(minor + rest) if style.stacked else None
+    if parts is not None:
+        low, high = parts
+        if not (style.acc_up and acc):
+            accidental(acc)
+        start = x
+        text(low, style.size * style.low_scale, -style.low_drop)
+        low_end = x
+        if bass and style.bass_low:
+            text("/", style.size * style.bass_scale, -style.low_drop)
+            text(bass[1], style.size * style.bass_scale, -style.low_drop)
+            accidental(bass[2:], style.bass_scale, -style.low_drop)
+            bass = ""
+        lane_end = x
+        if style.dash_b5:
+            high = high.replace("b5", "-5")
+        small = fonts.font(style.face, style.size * style.high_scale)
+        high_w = sum(small.getlength(ch) for ch in (acc if style.acc_up else "") + high)
+        x = start + max(0.0, low_end - start - high_w) * style.high_align + style.high_shift * cap
+        if style.acc_up and acc:
+            accidental(acc, style.high_scale, style.high_rise)
+        for i, ch in enumerate(high):
+            if ch in "b#" and i > 0:
+                accidental(ch, style.high_scale, style.high_rise)
+            else:
+                text(ch, style.size * style.high_scale, style.high_rise)
+        x = max(x, lane_end)
+        rest = ""
+        minor = ""
+        acc = ""
     accidental(acc)
     if style.spaced and (minor or rest):
         x += cap * random.uniform(0.2, 0.45)
@@ -566,6 +646,31 @@ def draw_credit(draw, fonts, w, floor, sp, ink):
         draw.text((sp * random.uniform(0.3, 4), y), mark, font=f, fill=ink, anchor="ls")
 
 
+def draw_stray(draw, left, right, baseline, cap, sp, ink):
+    """Ink beside a chord that is not part of it, where a stacked print
+    puts its small parts — a note head, a dot, a slur's end, a stem — so
+    the reader learns a raised 7 by its shape, not by there being ink up
+    there (a quick stacked run read hymns' 「A」 as A7, 2026-11-15)."""
+    x = random.uniform(right - cap * 0.3, right + cap * 0.4)
+    y = baseline - cap * random.uniform(0.9, 1.5) if random.random() < 0.6 else baseline + cap * random.uniform(0.1, 0.45)
+    kind = random.random()
+    if kind < 0.4:
+        w, h = sp * random.uniform(0.9, 1.3), sp * random.uniform(0.7, 0.9)
+        draw.ellipse([x, y - h / 2, x + w, y + h / 2], fill=ink)
+        if random.random() < 0.5:
+            sx = x + w - 1 if random.random() < 0.5 else x
+            draw.line([(sx, y), (sx, y + random.choice([-1, 1]) * sp * 3)], fill=ink, width=max(1, int(sp * 0.1)))
+    elif kind < 0.6:
+        r = max(1.0, sp * random.uniform(0.15, 0.3))
+        draw.ellipse([x - r, y - r, x + r, y + r], fill=ink)
+    elif kind < 0.85:
+        a = random.uniform(1, 3) * sp
+        draw.arc([x - a, y - a * 0.3, x + a, y + a * 0.3], random.choice([0, 180]), random.choice([180, 360]),
+                 fill=ink, width=max(1, int(sp * random.uniform(0.1, 0.2))))
+    else:
+        draw.line([(x, y - sp * 1.5), (x, y + sp * 1.5)], fill=ink, width=max(1, int(sp * 0.1)))
+
+
 def draw_boxed(draw, fonts, x, y, sp, ink):
     face = fonts.pick(fonts.letters)
     f = fonts.font(face, sp * random.uniform(1.2, 1.8))
@@ -625,6 +730,7 @@ def strip(fonts):
     style = Style(fonts, cap)
     baseline = h - sp * random.uniform(0.3, 3.0)
     baseline = max(cap * 1.05, baseline)
+    style.fit(baseline / cap)
     if random.random() < 0.35:   # the system above: its lyrics, at the top, clear of the chords
         size = sp * random.uniform(1.0, 1.6)
         room = baseline - cap * 1.3 - sp * 0.4
@@ -700,6 +806,8 @@ def strip(fonts):
             break
         draw_chord(img, draw, fonts, style, chord, x, baseline + jitter * 0.1, chord_ink)
         shown.append(chord)
+        if random.random() < 0.1:
+            draw_stray(draw, x, right, baseline + jitter * 0.1, cap, sp, ink)
         if chord.startswith("(") and not chord.endswith(")"):
             in_run = True
         if in_run and not chord.endswith(")") and random.random() < 0.5:
