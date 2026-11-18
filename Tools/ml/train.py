@@ -95,6 +95,30 @@ def block(cin, cout):
     return [nn.Conv2d(cin, cout, 3, padding=1, bias=False), nn.BatchNorm2d(cout), nn.ReLU(inplace=True)]
 
 
+class BlurMaxPool(nn.Module):
+    """A max pool that does not alias (r10a): the max over the window at
+    every pixel, then a [1 2 1] blur before keeping every other one. A
+    plain strided max pool reads a strip moved one pixel differently —
+    r9b's greedy reading changed on 4–5% of chords for a 1 px move of its
+    own training strips (2026-11-17). Same output size and centres as
+    MaxPool2d(k), no weights: a checkpoint of the old model loads as is."""
+
+    def __init__(self, k):
+        super().__init__()
+        self.k = k
+        fh = torch.tensor([1.0, 2.0, 1.0]) if k[0] > 1 else torch.tensor([1.0])
+        fw = torch.tensor([1.0, 2.0, 1.0]) if k[1] > 1 else torch.tensor([1.0])
+        f = fh[:, None] * fw[None, :]
+        self.register_buffer("f", (f / f.sum())[None, None], persistent=False)
+
+    def forward(self, x):
+        kh, kw = self.k
+        x = F.max_pool2d(F.pad(x, (0, kw - 1, 0, kh - 1), mode="replicate"), self.k, stride=1)
+        ph, pw = (1 if kh > 1 else 0), (1 if kw > 1 else 0)
+        x = F.pad(x, (pw, 0, ph, 0), mode="replicate")
+        return F.conv2d(x, self.f.expand(x.shape[1], 1, -1, -1), stride=self.k, groups=x.shape[1])
+
+
 class ChordReader(nn.Module):
     """Convolutions down the strip to one column of features every two
     pixels across, then dilated convolutions along the row for context — a
@@ -105,10 +129,10 @@ class ChordReader(nn.Module):
     def __init__(self, classes=len(ALPHABET) + 1):
         super().__init__()
         self.cnn = nn.Sequential(
-            *block(1, 32), nn.MaxPool2d((2, 2)),                               # 32 × W/2
-            *block(32, 64), nn.MaxPool2d((2, 1)),                              # 16
-            *block(64, 96), nn.MaxPool2d((2, 1)),                              # 8
-            *block(96, 128), *block(128, 128), nn.MaxPool2d((2, 1)),           # 4
+            *block(1, 32), BlurMaxPool((2, 2)),                                # 32 × W/2
+            *block(32, 64), BlurMaxPool((2, 1)),                               # 16
+            *block(64, 96), BlurMaxPool((2, 1)),                               # 8
+            *block(96, 128), *block(128, 128), BlurMaxPool((2, 1)),            # 4
             nn.Conv2d(128, 256, (4, 1), bias=False), nn.BatchNorm2d(256), nn.ReLU(inplace=True),   # 1
         )
         context = []

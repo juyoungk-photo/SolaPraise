@@ -42,7 +42,9 @@ enum ScoreRecognition {
     /// chord's box no longer runs along a beam rising into its row.
     /// 24: the model retrained on stacked chords — a small quality low
     /// and its number high at one place (Gmaj7, F♯m7, Cadd9; r9b).
-    static let version = 24
+    /// 25: the model's pooling no longer aliases, so a strip moved a pixel
+    /// is read more alike — a hymnal's 「Am」 is no longer 「A」 (r10a).
+    static let version = 25
 
     /// One chord found on a page.
     struct Found: Identifiable, Equatable {
