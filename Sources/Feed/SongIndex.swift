@@ -53,13 +53,16 @@ enum SongIndex {
 
     /// Where a key was said, most trusted first.
     enum KeySource: Int, Comparable, CaseIterable {
-        case team, library, chart, video, studio
+        // The song catalog's (SongCatalog): songbooks' and collected charts'
+        // keys, apart from the team's own charts.
+        case team, library, chart, catalog, video, studio
 
         var label: String {
             switch self {
             case .team: return "팀 키"
             case .library: return "원키"
             case .chart: return "악보"
+            case .catalog: return "악보집"
             case .video: return "영상"
             case .studio: return "작업실"
             }

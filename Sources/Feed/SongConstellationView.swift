@@ -34,6 +34,8 @@ struct SongConstellationView: View {
     @State private var editing: SongLibrary.Song?
     @State private var adding = false
     @State private var showsFlow = false
+    /// A catalog song the index does not have, opened from a catalog link.
+    @State private var catalogSong: String?
 
     private var centre: String { trail.last ?? start }
 
@@ -70,6 +72,11 @@ struct SongConstellationView: View {
                                      proposing: store.built.entry(centre)?.suggestedThemes ?? [])
             }
             .sheet(isPresented: $showsFlow) { SongFlowView() }
+            .sheet(isPresented: Binding(get: { catalogSong != nil }, set: { if !$0 { catalogSong = nil } })) {
+                SongCatalogSheet(title: catalogSong ?? "") { video, title in
+                    host.play(queue: [store.playable(video, title: title)], startIndex: 0, purpose: .worship)
+                }
+            }
         }
         .onAppear { if trail.isEmpty { trail = [start] } }
     }
@@ -90,6 +97,11 @@ struct SongConstellationView: View {
 
                 facts(entry)
                 actions(entry)
+                SongCatalogPanel(title: entry.title, onOpen: { title in
+                    if let other = store.built.entry(titled: title) { trail.append(other.id) } else { catalogSong = title }
+                }, onPlay: { video, title in
+                    host.play(queue: [store.playable(video, title: title)], startIndex: 0, purpose: .worship)
+                })
 
                 ForEach(groups, id: \.0) { relation, list in
                     if !list.isEmpty { section(relation, list) }

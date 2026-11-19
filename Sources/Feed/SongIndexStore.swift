@@ -117,8 +117,10 @@ final class SongIndexStore: ObservableObject {
         isBuilding = true
         building = Task {
             let built = await Task.detached(priority: .utility) {
-                SongIndex.build(library: library, services: services, videos: inputs,
-                                known: Self.chartKeys(charts) + known)
+                var built = SongIndex.build(library: library, services: services, videos: inputs,
+                                            known: Self.chartKeys(charts) + known)
+                if let catalog = SongCatalog.bundled { built.lend(catalog) }
+                return built
             }.value
             guard !Task.isCancelled else { return }
             self.videos = facts
@@ -215,6 +217,20 @@ final class SongIndexStore: ObservableObject {
             if let url = videos[id]?.thumbnail { return url }
         }
         return entry.videos.first.flatMap { URL(string: "https://i.ytimg.com/vi/\($0)/mqdefault.jpg") }
+    }
+}
+
+extension SongIndex.Built {
+    /// The song catalog's key — a chart's 원키, else the key most charts
+    /// are in — for each song the index has, matched by SongCatalog's own
+    /// rule (exact, never one letter off). Lent only: KnownKey would join
+    /// by the index's looser prefix rule, and the catalog adds no songs.
+    mutating func lend(_ catalog: SongCatalog) {
+        for i in entries.indices where entries[i].otherKeys[.catalog] == nil {
+            guard let song = catalog.match(entries[i].title)?.song,
+                  let key = catalog.lentKey(song).flatMap(SongKey.init) else { continue }
+            entries[i].otherKeys[.catalog] = key
+        }
     }
 }
 
