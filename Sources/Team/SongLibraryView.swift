@@ -300,11 +300,14 @@ struct SongLibraryEditSheet: View {
     @State private var tags: String
     @Environment(\.dismiss) private var dismiss
 
-    init(library: SongLibraryStore, original: SongLibrary.Song) {
+    /// `proposing`: themes the app read for the song, set in the tag field
+    /// beside the ones it has — confirmed by 저장, dropped by deleting them.
+    init(library: SongLibraryStore, original: SongLibrary.Song, proposing: [String] = []) {
         self.library = library
         self.original = original
         _song = State(initialValue: original)
-        _tags = State(initialValue: original.tags.joined(separator: ", "))
+        let proposed = proposing.filter { name in !original.tags.contains { SongThemes.theme(forTag: $0)?.name == name || $0 == name } }
+        _tags = State(initialValue: (original.tags + proposed).joined(separator: ", "))
     }
 
     var body: some View {

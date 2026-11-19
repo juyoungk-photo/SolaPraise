@@ -33,7 +33,17 @@ struct WorshipFeedView: View {
     /// For clients; the counts shown observe it themselves (QuotaCount).
     @Environment(\.quotaLedger) private var quota: QuotaLedger!
     @EnvironmentObject private var team: TeamStore
+    @EnvironmentObject private var planning: PlanningAuth
     @StateObject private var feed = FeedStore()
+    /// The tab by song rather than by upload — 주제, 키, 빠르기, 자리, 팀
+    /// 기억, 지도 (SongIndex). 최신 is the feed as it was.
+    @AppStorage("worship.lens") private var lens: SongIndex.Built.Lens = .latest
+    @ObservedObject private var songIndex = SongIndexStore.shared
+    @ObservedObject private var library = SongLibraryStore.shared
+    @ObservedObject private var draft = SongDraft.shared
+    @State private var openedSong: SongIndex.Entry?
+    @State private var showsFlow = false
+    @State private var showsMap = false
 
     @Query(sort: [SortDescriptor(\Channel.sortOrder), SortDescriptor(\Channel.addedAt)])
     private var allChannels: [Channel]
@@ -114,8 +124,19 @@ struct WorshipFeedView: View {
                     SongLibraryView(onSearch: { searchText = $0 })
                 }
                 .sheet(item: $addTarget) { AddToPlaylistSheet(video: $0) }
+                .sheet(item: $openedSong) { SongConstellationView(start: $0.id) }
+                .sheet(isPresented: $showsFlow) { SongFlowView() }
+                .sheet(isPresented: $showsMap) { SongAtlasView() }
                 .feedRefreshable { await refresh() }
                 .task { await refreshIfNeeded() }
+                // The 곡 목록 is what the lenses know a song's 원키, 빠르기
+                // and 태그 from: read once, as its own screen would.
+                .task {
+                    guard library.songs.isEmpty, library.isConnected else { return }
+                    library.configure(auth: auth, planning: planning)
+                    await library.load()
+                }
+                .task(id: indexKey) { updateSongIndex() }
                 #if DEBUG
                 .onAppear { if let query = DebugHarness.searchQuery { searchText = query } }
                 #endif
@@ -432,8 +453,10 @@ struct WorshipFeedView: View {
                     // upload in the app could be four sections down, and a cap
                     // per section hid better matches behind worse ones.
                     // Channel is a filter now, for when it actually matters.
-                    let feedVideos = browseVideos
-                    if !feedVideos.isEmpty {
+                    let feedVideos = lens == .latest ? browseVideos : []
+                    if lens != .latest {
+                        lensContent
+                    } else if !feedVideos.isEmpty {
                         LazyVGrid(columns: FeedGrid.columns, spacing: 16) {
                             ForEach(feedVideos) { video in
                                 Button { play(video, in: feedVideos) } label: {
@@ -471,7 +494,8 @@ struct WorshipFeedView: View {
                         if !(channels.isEmpty && topics.isEmpty) {
                             WorshipFilterRow(channels: channels, topics: topics,
                                              channelFilter: $channelFilter, topicFilter: $topicFilter,
-                                             length: $length) { showAddTopic = true }
+                                             length: $length, lens: $lens, draftCount: draft.titles.count,
+                                             openFlow: { showsFlow = true }) { showAddTopic = true }
                         }
                     }
                 }
@@ -496,6 +520,10 @@ struct WorshipFeedView: View {
     private var searchScroll: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
+                let asked = SongQuery.parse(trimmedSearch)
+                if asked.isFaceted {
+                    SongFinderSection(query: asked, onChange: { searchText = $0 }, onOpen: { openedSong = $0 })
+                }
                 let local = localMatches
                 if !local.isEmpty {
                     ResultSection(title: "내 채널·주제에서", subtitle: "\(local.count)개 · 저장된 영상", videos: local) { video in
@@ -584,6 +612,72 @@ struct WorshipFeedView: View {
                     )
                 }
             }
+        }
+    }
+
+    // MARK: - By song
+
+    /// What the index is built from. The 곡 목록 by its contents, not its
+    /// length: a theme confirmed from a song's 별자리 changes one row's tags.
+    private var indexKey: String {
+        var library = Hasher()
+        for song in self.library.songs {
+            library.combine(song.title); library.combine(song.key); library.combine(song.tempo); library.combine(song.tags)
+        }
+        return "\(allVideos.count)|\(library.finalize())|\(team.services.count)|\(team.songs.count)"
+    }
+
+    /// The songs of this tab's videos — a song's length, not a set or a
+    /// notice — with the 곡 목록 and the team's 순서.
+    private func updateSongIndex() {
+        let videos = worshipVideos.filter { video in
+            WorshipLength.song.matches(seconds: video.durationSeconds) && !video.isUpcoming
+                && !FeedFilter.isNotice(video.title)
+        }
+        songIndex.update(videos: videos, library: library.songs, team: team)
+    }
+
+    @ViewBuilder
+    private var lensContent: some View {
+        switch lens {
+        case .latest:
+            EmptyView()
+        case .map:
+            Button { showsMap = true } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("곡 지도 열기", systemImage: SongIndex.Built.Lens.map.symbol)
+                        .font(.dense(.headline))
+                    Text("주제마다 한 자리, 곡은 그 주제들 사이에 — 위는 선포·축제, 아래는 고백·묵상. 실험 기능입니다.")
+                        .font(.dense(.footnote))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+        default:
+            SongShelvesView(shelves: songIndex.built.shelves(lens),
+                            empty: songIndex.isBuilding ? "곡을 모으는 중…" : emptyLens,
+                            onOpen: { openedSong = $0 },
+                            onPlay: { entries in
+                                let queue = songIndex.queue(entries)
+                                guard !queue.isEmpty else { return }
+                                host.play(queue: queue, startIndex: 0, purpose: .worship)
+                            })
+        }
+    }
+
+    private var emptyLens: String {
+        switch lens {
+        case .key, .tempo:
+            return "원키와 빠르기는 곡 목록과 예배 순서에서 옵니다. 곡 목록에 적거나 순서에 키를 적으면 여기 모입니다."
+        case .slot, .memory:
+            return "예배 순서가 쌓이면 팀이 어디에 어떤 곡을 불렀는지 여기 모입니다."
+        default:
+            return "아직 주제를 읽은 곡이 없습니다."
         }
     }
 

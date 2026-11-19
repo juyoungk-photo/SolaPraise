@@ -1,0 +1,679 @@
+//
+//  SongIndex.swift
+//  SolaPraise
+//
+//  Every song the app knows of, once, with what connects it to the others:
+//  its key, its 빠르기, its themes, where in a service it is sung, when the
+//  team last sang it, and which songs it was sung beside.
+//
+//  WHY: the 찬양 tab listed videos newest first, and a list in upload
+//  order means nothing about the songs in it. Preparing a 콘티 asks other
+//  questions — what else is about 감사, what is fast and in G, what has
+//  not been sung since spring, what follows this one well — and each of
+//  them needs the song, not the upload: one song is fifteen videos, a row
+//  on the 곡 목록 and twenty Sundays of the 순서.
+//
+//  Three sources, each saying what it knows best:
+//    • 곡 목록 — the leader's word: 원키, 빠르기, 태그.
+//    • the 순서 — the team's history: the key it was played in, when,
+//      first or last or for 헌금, and beside what.
+//    • the feed's videos — the songs out there, and in a description's
+//      lyrics, a suggestion of what each is about.
+//
+//  Foundation only: Tools/check-song-index.swift runs it.
+//
+
+import Foundation
+
+enum SongIndex {
+
+    // MARK: - Inputs
+
+    struct Video {
+        let videoId: String
+        let title: String
+        var channel: String? = nil
+        var channelId: String? = nil
+        var description: String? = nil
+        var published: Date? = nil
+        /// A title chosen by hand for this video (SongTitleChoices).
+        var chosenTitle: String? = nil
+    }
+
+    struct Sung {
+        let title: String
+        var key: String? = nil
+        /// 헌금 or 헌신, as the 순서 marks it.
+        var slot: Slot? = nil
+    }
+
+    /// One service's songs, in their order.
+    struct Service {
+        let date: Date
+        let songs: [Sung]
+    }
+
+    /// Where in a service a song is sung.
+    enum Slot: String, CaseIterable, Identifiable {
+        case opening = "여는 찬양", offering = "헌금 찬양", dedication = "헌신 찬양", closing = "마무리 찬양"
+        var id: String { rawValue }
+
+        /// A 태그 that names a place rather than a theme.
+        init?(tag: String) {
+            switch tag.trimmingCharacters(in: CharacterSet(charactersIn: " #")).lowercased() {
+            case "입례", "여는", "여는찬양", "여는 찬양", "오프닝", "opening": self = .opening
+            case "헌금", "헌금찬양", "헌금 찬양", "봉헌", "헌금송", "offering": self = .offering
+            case "헌신찬양", "헌신 찬양": self = .dedication
+            case "마무리", "마무리찬양", "마무리 찬양", "파송", "closing": self = .closing
+            default: return nil
+            }
+        }
+    }
+
+    // MARK: - The index
+
+    struct Entry: Identifiable, Equatable {
+        /// The song's title with spacing and punctuation gone: what makes two
+        /// spellings one song.
+        let id: String
+        var title: String
+        /// The 곡 목록's 원키.
+        var originalKey: SongKey?
+        /// The key the team last played it in.
+        var teamKey: SongKey?
+        var tempo: Tempo?
+        /// Themes from the 곡 목록's 태그 — the leader's word.
+        var confirmedThemes: [String] = []
+        /// Themes read from the title and lyrics, not already confirmed.
+        var suggestedThemes: [String] = []
+        /// 태그 that are neither a theme nor a place: 「찬송가」.
+        var otherTags: [String] = []
+        var slots: Set<Slot> = []
+        /// The days of the services it was in, oldest first.
+        var sung: [Date] = []
+        /// Its videos, newest first.
+        var videos: [String] = []
+        var libraryRow: Int?
+        var artist: String = ""
+
+        var themes: [String] { confirmedThemes + suggestedThemes }
+        /// The key to choose it by: the team's, else the song's own.
+        var key: SongKey? { teamKey ?? originalKey }
+        var isTeamSong: Bool { !sung.isEmpty }
+        var isInLibrary: Bool { libraryRow != nil }
+        var mood: Double? { SongThemes.mood(themes) }
+
+        func lastSung(before now: Date) -> Date? { sung.last { $0 <= now } }
+        func timesSung(before now: Date) -> Int { sung.filter { $0 <= now }.count }
+        func isComing(after now: Date) -> Bool { sung.contains { $0 > now } }
+    }
+
+    struct Built {
+        var entries: [Entry]
+        /// id → id → services both were in.
+        var together: [String: [String: Int]]
+        /// id → id → times the second was sung straight after the first.
+        var followed: [String: [String: Int]]
+
+        static let empty = Built(entries: [], together: [:], followed: [:])
+
+        func entry(_ id: String) -> Entry? {
+            entries.first { $0.id == id }
+        }
+
+        /// The entry a title names, if the index has it.
+        func entry(titled title: String) -> Entry? {
+            let id = SongIndex.identity(title)
+            return entries.first { $0.id == id }
+        }
+    }
+
+    /// The song a title names: its own words, without spacing, punctuation
+    /// or the recording's packaging. What sameSong compares.
+    static func identity(_ title: String) -> String {
+        SongSearchSuggestions.normalised(PlanSongTitle.split(title).title)
+    }
+
+    /// A title is not a song when it is far too long to be one, or when
+    /// the app could read nothing out of it.
+    private static func usable(_ title: String) -> Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        return !trimmed.isEmpty && trimmed.count <= 40
+    }
+
+    static func build(library: [SongLibrary.Song], services: [Service], videos: [Video]) -> Built {
+        var entries: [Entry] = []
+        var at: [String: Int] = [:]
+
+        func slot(for title: String) -> Int? {
+            let id = identity(title)
+            guard !id.isEmpty else { return nil }
+            if let index = at[id] { return index }
+            // 「곡」 and 「곡 English Title」: one song, as SongGroups reads it.
+            if id.count >= 6, let known = at.first(where: { (key, _) in
+                key.count >= 6 && (id.hasPrefix(key) || key.hasPrefix(id))
+            }) {
+                return known.value
+            }
+            return nil
+        }
+
+        func add(_ title: String) -> Int? {
+            let song = PlanSongTitle.split(title).title
+            guard usable(song) else { return nil }
+            if let index = slot(for: song) { return index }
+            let id = identity(song)
+            guard !id.isEmpty else { return nil }
+            entries.append(Entry(id: id, title: song))
+            at[id] = entries.count - 1
+            return entries.count - 1
+        }
+
+        // The 곡 목록 first: its titles are the ones a leader typed.
+        for song in library {
+            guard let index = add(song.title) else { continue }
+            entries[index].title = PlanSongTitle.split(song.title).title
+            entries[index].libraryRow = song.row
+            entries[index].originalKey = song.songKey
+            entries[index].tempo = song.pace
+            entries[index].artist = song.artist
+            for tag in song.tags {
+                if let theme = SongThemes.theme(forTag: tag) {
+                    if !entries[index].confirmedThemes.contains(theme.name) {
+                        entries[index].confirmedThemes.append(theme.name)
+                    }
+                } else if let place = Slot(tag: tag) {
+                    entries[index].slots.insert(place)
+                } else if !entries[index].otherTags.contains(tag) {
+                    entries[index].otherTags.append(tag)
+                }
+            }
+            if let video = song.videoId, !entries[index].videos.contains(video) {
+                entries[index].videos.append(video)
+            }
+        }
+
+        // The 순서, oldest first, so the last key written is the latest.
+        var together: [String: [String: Int]] = [:]
+        var followed: [String: [String: Int]] = [:]
+        for service in services.sorted(by: { $0.date < $1.date }) {
+            var ids: [String] = []
+            let songs = service.songs.flatMap { sung -> [Sung] in
+                // A medley is its songs, one after another.
+                let parts = PlanSongTitle.split(sung.title).title.components(separatedBy: " + ")
+                guard parts.count > 1 else { return [sung] }
+                return parts.map { Sung(title: $0, key: sung.key, slot: sung.slot) }
+            }
+            for (position, sung) in songs.enumerated() {
+                guard let index = add(sung.title) else { continue }
+                let day = Calendar.current.startOfDay(for: service.date)
+                if entries[index].sung.last != day { entries[index].sung.append(day) }
+                if let key = sung.key.flatMap(SongKey.init) { entries[index].teamKey = key }
+                if let place = sung.slot { entries[index].slots.insert(place) }
+                else if position == 0 { entries[index].slots.insert(.opening) }
+                else if position == songs.count - 1, songs.count >= 3 { entries[index].slots.insert(.closing) }
+                ids.append(entries[index].id)
+            }
+            for (i, a) in ids.enumerated() {
+                for b in ids where b != a { together[a, default: [:]][b, default: 0] += 1 }
+                if i + 1 < ids.count, ids[i + 1] != a { followed[a, default: [:]][ids[i + 1], default: 0] += 1 }
+            }
+        }
+
+        // The videos, newest first, and what their lyrics say.
+        let boilerplate = channelBoilerplate(videos)
+        var lyricHits: [Int: [String: Int]] = [:]
+        for video in videos.sorted(by: { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }) {
+            let title = video.chosenTitle ?? PlanSongTitle.split(video.title, channel: video.channel).title
+            let parts = title.components(separatedBy: " + ")
+            for part in parts {
+                guard let index = add(part) else { continue }
+                if !entries[index].videos.contains(video.videoId) { entries[index].videos.append(video.videoId) }
+                // A medley's description is every song's; read it for none.
+                guard parts.count == 1, let description = video.description else { continue }
+                let lines = SongThemes.lyricLines(description, boilerplate: boilerplate[video.channelId ?? video.channel ?? ""] ?? [])
+                var seen: [String: Int] = [:]
+                for line in lines {
+                    for name in SongThemes.hits(in: line).keys { seen[name, default: 0] += 1 }
+                }
+                // The most a description has said, of all this song's videos.
+                for (name, lines) in seen { lyricHits[index, default: [:]][name] = max(lyricHits[index]?[name] ?? 0, lines) }
+            }
+        }
+
+        // Suggested themes: the title's, then the lyrics' — a theme every
+        // song's lyrics have (사랑) counting for less than one few have.
+        let songsWithLyrics = max(lyricHits.count, 1)
+        var spread: [String: Int] = [:]
+        for hits in lyricHits.values { for name in hits.keys { spread[name, default: 0] += 1 } }
+        for index in entries.indices {
+            var suggested = SongThemes.inTitle(entries[index].title)
+            if let hits = lyricHits[index] {
+                var ranked: [(name: String, score: Double)] = []
+                for (name, lines) in hits where lines >= 2 {
+                    let rarity = log(Double(songsWithLyrics + 1) / Double(spread[name] ?? 1))
+                    let score = Double(lines) * rarity
+                    if score > 0 { ranked.append((name, score)) }
+                }
+                ranked.sort { $0.score != $1.score ? $0.score > $1.score : $0.name < $1.name }
+                for pick in ranked.prefix(2) where !suggested.contains(pick.name) { suggested.append(pick.name) }
+            }
+            entries[index].suggestedThemes = Array(suggested
+                .filter { !entries[index].confirmedThemes.contains($0) }
+                .prefix(max(0, 3 - entries[index].confirmedThemes.count)))
+        }
+
+        return Built(entries: entries, together: together, followed: followed)
+    }
+
+    /// Lines a channel puts under three or more of its videos: its sign-off,
+    /// its links, its team list. Read as lyrics they made every song of the
+    /// channel about 경배.
+    static func channelBoilerplate(_ videos: [Video]) -> [String: Set<String>] {
+        var counts: [String: [String: Int]] = [:]
+        for video in videos {
+            guard let description = video.description else { continue }
+            let channel = video.channelId ?? video.channel ?? ""
+            let lines = Set(description.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty })
+            for line in lines { counts[channel, default: [:]][line, default: 0] += 1 }
+        }
+        return counts.mapValues { lines in Set(lines.filter { $0.value >= 3 }.map(\.key)) }
+    }
+}
+
+// MARK: - Keys, one to the next
+
+/// How a song's key leads into the next's — what a 콘티 has to get across.
+struct KeyMove: Equatable {
+    /// Semitones up, 0…11.
+    let up: Int
+    /// The same signature: 「G」 to 「Em」.
+    let relative: Bool
+
+    init?(from a: SongKey?, to b: SongKey?) {
+        guard let a, let b else { return nil }
+        up = ((b.root - a.root) % 12 + 12) % 12
+        relative = a.minor != b.minor
+            && ((a.minor ? (a.root + 3) % 12 : a.root) == (b.minor ? (b.root + 3) % 12 : b.root))
+    }
+
+    var label: String {
+        if relative { return "나란한조" }
+        switch up {
+        case 0: return "같은 키"
+        case 1: return "반음 위"
+        case 2: return "온음 위"
+        case 3: return "단3도 위"
+        case 4: return "장3도 위"
+        case 5: return "4도 위"
+        case 6: return "증4도"
+        case 7: return "5도 위"
+        case 8: return "장3도 아래"
+        case 9: return "단3도 아래"
+        case 10: return "온음 아래"
+        default: return "반음 아래"
+        }
+    }
+
+    /// Every label a step can have.
+    static let labels: Set<String> = Set((0..<12).flatMap { up in
+        [false, true].compactMap { minor in
+            KeyMove(from: SongKey(root: 0, minor: false), to: SongKey(root: up, minor: minor))?.label
+        }
+    })
+
+    /// 2: no seam to hide. 1: a usual step — a lift, a fourth, a fifth.
+    /// 0: wants a bridge, an interlude or a pause.
+    var ease: Int {
+        if relative || up == 0 { return 2 }
+        switch up {
+        case 1, 2, 5, 7, 10, 11: return 1
+        default: return 0
+        }
+    }
+}
+
+extension Tempo {
+    /// 0 느림 … 2 빠름: where it stands on the flow's axis.
+    var step: Int {
+        switch self {
+        case .slow: return 0
+        case .medium: return 1
+        case .fast: return 2
+        }
+    }
+}
+
+// MARK: - Neighbours
+
+extension SongIndex.Built {
+
+    enum Relation: String, CaseIterable, Identifiable {
+        case together = "함께 불린 곡"
+        case next = "이어 부르기 좋은 곡"
+        case theme = "같은 주제"
+        case key = "같은 키"
+        var id: String { rawValue }
+    }
+
+    struct Neighbour: Identifiable {
+        let entry: SongIndex.Entry
+        let score: Double
+        /// What connects them, said in a few words: 「같은 키」 「감사」
+        /// 「3번 함께」.
+        let reasons: [String]
+        var id: String { entry.id }
+    }
+
+    /// The songs connected to `id`, by one kind of connection, best first.
+    func neighbours(of id: String, by relation: Relation, limit: Int = 12) -> [Neighbour] {
+        guard let song = entry(id) else { return [] }
+        var found: [Neighbour] = []
+        for other in entries where other.id != id {
+            switch relation {
+            case .together:
+                let both = together[id]?[other.id] ?? 0
+                guard both > 0 else { continue }
+                let after = followed[id]?[other.id] ?? 0
+                var reasons = ["\(both)번 함께"]
+                if after > 0 { reasons.append("바로 다음 \(after)번") }
+                found.append(.init(entry: other, score: Double(both + after * 2), reasons: reasons))
+            case .theme:
+                let shared = song.themes.filter(other.themes.contains)
+                guard !shared.isEmpty else { continue }
+                let score = Double(shared.count) * 2 + (other.isTeamSong ? 1 : 0) + (other.isInLibrary ? 0.5 : 0)
+                found.append(.init(entry: other, score: score, reasons: shared))
+            case .key:
+                guard let key = song.key, other.key == key else { continue }
+                var reasons = [key.name]
+                if let pace = other.tempo { reasons.append(pace.rawValue) }
+                found.append(.init(entry: other, score: (other.isTeamSong ? 2 : 0) + (other.isInLibrary ? 1 : 0),
+                                   reasons: reasons))
+            case .next:
+                if let next = nextScore(from: song, to: other) { found.append(next) }
+            }
+        }
+        return Array(found.sorted { $0.score != $1.score ? $0.score > $1.score : $0.entry.title < $1.entry.title }
+            .prefix(limit))
+    }
+
+    /// How well `b` follows `a`: the team's habit, the key, the 빠르기 and
+    /// what they are about. Nil when nothing is known to connect them.
+    func nextScore(from a: SongIndex.Entry, to b: SongIndex.Entry) -> Neighbour? {
+        var score = 0.0
+        var reasons: [String] = []
+        if let after = followed[a.id]?[b.id], after > 0 {
+            score += Double(after) * 2
+            reasons.append("팀이 \(after)번 이어 부름")
+        } else if let both = together[a.id]?[b.id], both > 0 {
+            score += Double(both) * 0.5
+            reasons.append("\(both)번 함께")
+        }
+        if let move = KeyMove(from: a.key, to: b.key) {
+            score += Double(move.ease) * 1.5
+            if move.ease > 0 { reasons.append(move.label) }
+            else { score -= 1 }
+        }
+        if let from = a.tempo, let to = b.tempo {
+            let jump = abs(from.step - to.step)
+            score += jump == 0 ? 1 : jump == 1 ? 0.5 : -1
+            if jump == 0 { reasons.append(to.rawValue) }
+        }
+        let shared = a.themes.filter(b.themes.contains)
+        score += Double(shared.count) * 1.2
+        reasons += shared.prefix(2)
+        guard score > 1, !reasons.isEmpty else { return nil }
+        return Neighbour(entry: b, score: score, reasons: reasons)
+    }
+}
+
+// MARK: - A set's flow
+
+extension SongIndex.Built {
+
+    struct Seam: Identifiable {
+        let index: Int
+        let move: KeyMove?
+        /// Steps of 빠르기 crossed: 2 is 빠름 straight into 느림.
+        let tempoJump: Int?
+        var id: Int { index }
+
+        /// What to get ready for between the two, if anything.
+        var note: String? {
+            var parts: [String] = []
+            if let move, move.ease == 0 { parts.append("\(move.label) — 간주나 전조 준비") }
+            if let tempoJump, tempoJump >= 2 { parts.append("빠르기 급변 — 멈춤이나 기도로 잇기") }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
+    }
+
+    /// Between each song and the next.
+    func seams(_ set: [SongIndex.Entry]) -> [Seam] {
+        guard set.count >= 2 else { return [] }
+        return (0..<(set.count - 1)).map { i in
+            let a = set[i], b = set[i + 1]
+            let jump: Int? = {
+                guard let x = a.tempo, let y = b.tempo else { return nil }
+                return abs(x.step - y.step)
+            }()
+            return Seam(index: i, move: KeyMove(from: a.key, to: b.key), tempoJump: jump)
+        }
+    }
+
+    /// Songs that would sit well between `a` and `b` — or after `a` at the
+    /// end, or before `b` at the start — not already in the set.
+    func bridges(after a: SongIndex.Entry?, before b: SongIndex.Entry?, excluding: Set<String>,
+                 limit: Int = 8) -> [Neighbour] {
+        var found: [Neighbour] = []
+        for c in entries where !excluding.contains(c.id) {
+            var score = 0.0
+            var reasons: [String] = []
+            if let a {
+                guard let n = nextScore(from: a, to: c) else { continue }
+                score += n.score
+                reasons += n.reasons
+            }
+            if let b {
+                guard let n = nextScore(from: c, to: b) else { continue }
+                score += n.score
+                for r in n.reasons where !reasons.contains(r) { reasons.append(r) }
+            }
+            if let from = a?.tempo, let to = b?.tempo, let mid = c.tempo,
+               (min(from.step, to.step)...max(from.step, to.step)).contains(mid.step) {
+                score += 1
+            }
+            if c.isTeamSong { score += 0.5 }
+            // Two key steps said bare — 「온음 위 · 4도 위」 — do not say
+            // which side is which; the path does: 「D → E → A」.
+            var said = reasons.filter { !KeyMove.labels.contains($0) }
+            let path = [a?.key, c.key, b?.key].enumerated()
+                .filter { $0.offset == 1 || ($0.offset == 0 ? a != nil : b != nil) }
+                .map { $0.element?.name ?? "?" }
+            if c.key != nil { said.insert(path.joined(separator: " → "), at: 0) }
+            var unique: [String] = []
+            for reason in said where !unique.contains(reason) { unique.append(reason) }
+            found.append(.init(entry: c, score: score, reasons: Array(unique.prefix(4))))
+        }
+        return Array(found.sorted { $0.score != $1.score ? $0.score > $1.score : $0.entry.title < $1.entry.title }
+            .prefix(limit))
+    }
+}
+
+// MARK: - Shelves
+
+extension SongIndex.Built {
+
+    enum Lens: String, CaseIterable, Identifiable {
+        case latest = "최신"
+        case theme = "주제"
+        case key = "키"
+        case tempo = "빠르기"
+        case slot = "자리"
+        case memory = "팀 기억"
+        case map = "지도"
+        var id: String { rawValue }
+
+        var symbol: String {
+            switch self {
+            case .latest: return "square.grid.2x2"
+            case .theme:  return "tag"
+            case .key:    return "music.quarternote.3"
+            case .tempo:  return "metronome"
+            case .slot:   return "list.number"
+            case .memory: return "calendar"
+            case .map:    return "point.3.connected.trianglepath.dotted"
+            }
+        }
+    }
+
+    struct Shelf: Identifiable {
+        let title: String
+        var subtitle: String? = nil
+        let entries: [SongIndex.Entry]
+        var id: String { title }
+    }
+
+    /// Team songs first — they are the ones a 콘티 is made of — then the
+    /// 곡 목록's, then the rest as the feed has them.
+    private func ranked(_ list: [SongIndex.Entry], now: Date) -> [SongIndex.Entry] {
+        let order = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($1.id, $0) })
+        return list.sorted { a, b in
+            let x = a.timesSung(before: now), y = b.timesSung(before: now)
+            if x != y { return x > y }
+            if a.isInLibrary != b.isInLibrary { return a.isInLibrary }
+            return (order[a.id] ?? 0) < (order[b.id] ?? 0)
+        }
+    }
+
+    func shelves(_ lens: Lens, now: Date = Date()) -> [Shelf] {
+        switch lens {
+        case .latest, .map:
+            return []
+        case .theme:
+            var byTheme: [String: [SongIndex.Entry]] = [:]
+            for entry in entries {
+                for name in entry.themes { byTheme[name, default: []].append(entry) }
+                for tag in entry.otherTags { byTheme[tag, default: []].append(entry) }
+            }
+            return byTheme
+                .sorted { $0.value.count != $1.value.count ? $0.value.count > $1.value.count : $0.key < $1.key }
+                .map { name, list in
+                    let confirmed = list.filter { $0.confirmedThemes.contains(name) || $0.otherTags.contains(name) }.count
+                    return Shelf(title: name, subtitle: confirmed > 0 ? "\(list.count)곡 · 확정 \(confirmed)" : "\(list.count)곡 · 제안",
+                                 entries: ranked(list, now: now))
+                }
+        case .key:
+            let byKey = Dictionary(grouping: entries.filter { $0.key != nil }, by: { $0.key! })
+            return byKey
+                .sorted { $0.value.count != $1.value.count ? $0.value.count > $1.value.count : $0.key < $1.key }
+                .map { key, list in
+                    let paces = Dictionary(grouping: list.compactMap(\.tempo), by: { $0 })
+                    let detail = Tempo.allCases.compactMap { pace in paces[pace].map { "\(pace.rawValue) \($0.count)" } }
+                    return Shelf(title: key.name, subtitle: (["\(list.count)곡"] + detail).joined(separator: " · "),
+                                 entries: ranked(list, now: now))
+                }
+        case .tempo:
+            return Tempo.allCases.compactMap { pace in
+                let list = entries.filter { $0.tempo == pace }
+                guard !list.isEmpty else { return nil }
+                let keys = Set(list.compactMap(\.key)).sorted().map(\.name)
+                return Shelf(title: pace.rawValue, subtitle: "\(list.count)곡" + (keys.isEmpty ? "" : " · " + keys.prefix(6).joined(separator: " ")),
+                             entries: ranked(list, now: now))
+            }
+        case .slot:
+            return SongIndex.Slot.allCases.compactMap { place in
+                let list = entries.filter { $0.slots.contains(place) }
+                guard !list.isEmpty else { return nil }
+                return Shelf(title: place.rawValue, subtitle: "\(list.count)곡", entries: ranked(list, now: now))
+            }
+        case .memory:
+            let calendar = Calendar.current
+            let halfYear = calendar.date(byAdding: .month, value: -6, to: now) ?? now
+            var shelves: [Shelf] = []
+            let coming = entries.filter { $0.isComing(after: now) }
+            if !coming.isEmpty { shelves.append(Shelf(title: "곧 부를 곡", entries: coming)) }
+            let often = entries.filter { $0.timesSung(before: now) >= 2 }
+                .sorted { $0.timesSung(before: now) > $1.timesSung(before: now) }
+            if !often.isEmpty { shelves.append(Shelf(title: "자주 부른 곡", subtitle: "두 번 이상", entries: Array(often.prefix(30)))) }
+            let resting = entries.filter { entry in
+                guard let last = entry.lastSung(before: now) else { return false }
+                return last < halfYear && !entry.isComing(after: now)
+            }.sorted { $0.timesSung(before: now) > $1.timesSung(before: now) }
+            if !resting.isEmpty { shelves.append(Shelf(title: "한동안 안 부른 곡", subtitle: "6개월 넘게", entries: resting)) }
+            let unsung = entries.filter { $0.isInLibrary && !$0.isTeamSong }
+            if !unsung.isEmpty { shelves.append(Shelf(title: "아직 안 불러 본 곡", subtitle: "곡 목록에만 있음", entries: unsung)) }
+            return shelves
+        }
+    }
+}
+
+// MARK: - The map
+
+extension SongIndex.Built {
+
+    struct Anchor: Identifiable {
+        let name: String
+        let x: Double, y: Double
+        let count: Int
+        var id: String { name }
+    }
+
+    struct Placed: Identifiable {
+        let entry: SongIndex.Entry
+        let x: Double, y: Double
+        var id: String { entry.id }
+    }
+
+    /// Every song with a theme placed among its themes: each theme a point
+    /// on a ring — 선포 at the top, 고백 at the bottom — and each song the
+    /// weighted middle of its themes, nudged apart so none sits on another.
+    /// Songs with no theme yet gather at the centre. Unit space, −1…1.
+    func map() -> (anchors: [Anchor], songs: [Placed]) {
+        var counts: [String: Int] = [:]
+        for entry in entries { for name in entry.themes { counts[name, default: 0] += 1 } }
+        // Ordered round the ring by mood, so neighbours on it are alike:
+        // the lively ones over the top, the quiet ones underneath.
+        let names = SongThemes.all.filter { counts[$0.name] != nil }
+            .sorted { $0.mood != $1.mood ? $0.mood > $1.mood : $0.name < $1.name }
+        var anchors: [Anchor] = []
+        var where_: [String: (Double, Double)] = [:]
+        let n = names.count
+        for (i, theme) in names.enumerated() {
+            // Even places round the ring, filled from the top and down both
+            // sides at once — 선포 up, 고백 down whichever side a theme
+            // lands on, and no two on one place.
+            let place = i == 0 ? 0 : i % 2 == 1 ? (i + 1) / 2 : n - i / 2
+            let angle = Double.pi / 2 - 2 * Double.pi * Double(place) / Double(max(n, 1))
+            let point = (cos(angle) * 0.85, sin(angle) * 0.85)
+            where_[theme.name] = point
+            anchors.append(Anchor(name: theme.name, x: point.0, y: point.1, count: counts[theme.name] ?? 0))
+        }
+        var placed: [Placed] = []
+        for entry in entries {
+            var x = 0.0, y = 0.0, w = 0.0
+            for (i, name) in entry.themes.enumerated() {
+                guard let point = where_[name] else { continue }
+                let weight = (entry.confirmedThemes.contains(name) ? 1.0 : 0.7) / Double(i + 1)
+                x += point.0 * weight; y += point.1 * weight; w += weight
+            }
+            let jitter = Self.jitter(entry.id)
+            if w > 0 {
+                placed.append(Placed(entry: entry, x: x / w * 0.85 + jitter.0 * 0.12, y: y / w * 0.85 + jitter.1 * 0.12))
+            } else if entry.isTeamSong || entry.isInLibrary {
+                placed.append(Placed(entry: entry, x: jitter.0 * 0.22, y: jitter.1 * 0.22))
+            }
+        }
+        return (anchors, placed)
+    }
+
+    /// The same small offset for the same song, every time.
+    private static func jitter(_ id: String) -> (Double, Double) {
+        var hash: UInt64 = 1469598103934665603
+        for byte in id.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
+        let a = Double(hash & 0xffff) / 65535 * 2 * Double.pi
+        let r = sqrt(Double((hash >> 16) & 0xffff) / 65535)
+        return (cos(a) * r, sin(a) * r)
+    }
+}

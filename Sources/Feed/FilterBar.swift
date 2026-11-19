@@ -27,11 +27,40 @@ struct WorshipFilterRow: View {
     /// A topic's query; nil for none.
     @Binding var topicFilter: String?
     @Binding var length: WorshipLength
+    @Binding var lens: SongIndex.Built.Lens
+    var draftCount = 0
+    var openFlow: () -> Void = {}
     let addTopic: () -> Void
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                SongLensMenu(lens: $lens)
+                if draftCount > 0 {
+                    Button(action: openFlow) {
+                        Label("후보 \(draftCount)", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                            .font(.dense(.caption2).weight(.medium))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("콘티 후보 \(draftCount)곡 흐름 보기")
+                }
+                // The channel and length chips narrow the 최신 feed; a lens
+                // is by song, across every channel.
+                if lens == .latest { feedChips }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .frame(height: 48)
+        .background(Color(.systemBackground))
+    }
+
+    @ViewBuilder
+    private var feedChips: some View {
                 lengthMenu
                 FilterChip(title: "전체", isSelected: channelFilter == nil && topicFilter == nil) {
                     channelFilter = nil
@@ -61,12 +90,6 @@ struct WorshipFilterRow: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-        }
-        .frame(height: 48)
-        .background(Color(.systemBackground))
     }
 
     /// Length is not one of a kind with the others — it narrows whatever

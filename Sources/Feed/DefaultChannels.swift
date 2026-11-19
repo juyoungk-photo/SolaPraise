@@ -69,6 +69,9 @@ enum DefaultChannels {
         SuggestedChannel(channelId: "UCL_9gxbprEhZm8btBdGq3Yw",
                          title: "더라이트 The Light", handle: "@TheLight_Worship",
                          purpose: .worship, isPinned: false),
+        SuggestedChannel(channelId: "UCza_wp_z20ERwgV6NvheyOw",
+                         title: "WECCLESIA 위클레시아", handle: "@wecclesia",
+                         purpose: .worship, isPinned: false),
 
         // ── 교제 ──────────────────────────────────────────────
         // Id read off @c3sfbay-tv's own page. Its RSS feed 404s, which is the
