@@ -2,10 +2,14 @@
 //  SongLibraryImportSheet.swift
 //  SolaPraise
 //
-//  Filling the 찬양 곡 목록: a list someone posted by key, pasted; or what
-//  the team has sung, from the 보관 재생목록. Either way every song is
-//  shown first — kept or left out, its 원키 corrected — and nothing is
-//  written until 「N곡 넣기」.
+//  Filling the 찬양 곡 목록: a list someone posted by key, pasted; what
+//  the team has sung, from the 보관 재생목록; or every song in the 순서 the
+//  list does not have yet. Either way every song is shown first — kept or
+//  left out, its 원키 corrected — and nothing is written until 「N곡 넣기」.
+//
+//  The 순서 knows what key a song was played in, not its 원키, so the 원키
+//  is left empty and the key it was sung in is shown beside it; 「부른
+//  키로 채우기」 puts it in for the leader who says it is the same.
 //
 
 import SwiftUI
@@ -20,11 +24,18 @@ struct SongLibraryImportSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     enum Source: String, CaseIterable, Identifiable {
-        case paste = "글 붙여넣기", archive = "보관 재생목록"
+        case paste = "글 붙여넣기", history = "순서 기록", archive = "보관 재생목록"
         var id: String { rawValue }
     }
 
-    @State private var source: Source = .paste
+    @State private var source: Source
+    /// Songs already on the list, left out of a 순서 read.
+    @State private var listed = 0
+
+    init(library: SongLibraryStore, source: Source = .paste) {
+        self.library = library
+        _source = State(initialValue: source)
+    }
     @State private var text = ""
     @State private var rows: [Row] = []
     @State private var loading = false
@@ -36,6 +47,9 @@ struct SongLibraryImportSheet: View {
         var song: SongLibrary.Incoming
         /// Already on the list: what adding it would do.
         var there: String?
+        /// From the 순서: how often, when last, and in what key.
+        var sung: String?
+        var sungKey: String?
     }
 
     var body: some View {
@@ -46,10 +60,15 @@ struct SongLibraryImportSheet: View {
                         ForEach(Source.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    .onChange(of: source) { _, _ in rows = []; note = nil }
+                    .onChange(of: source) { _, now in
+                        rows = []; note = nil
+                        // Already loaded, nothing fetched: read at once.
+                        if now == .history { readHistory() }
+                    }
                 }
                 switch source {
                 case .paste: pasteSection
+                case .history: historySection
                 case .archive: archiveSection
                 }
                 if let note {
@@ -57,6 +76,7 @@ struct SongLibraryImportSheet: View {
                 }
                 if !rows.isEmpty { previewSection }
             }
+            .onAppear { if source == .history, rows.isEmpty { readHistory() } }
             #if DEBUG
             .onAppear {
                 // -uiTestLibraryImport: a made-up post, read as if pasted.
@@ -111,6 +131,20 @@ struct SongLibraryImportSheet: View {
         }
     }
 
+    private var historySection: some View {
+        Section {
+            Button {
+                readHistory()
+            } label: {
+                Label("다시 읽기", systemImage: "arrow.clockwise")
+            }
+        } footer: {
+            Text(team.services.isEmpty && team.songs.isEmpty
+                 ? "예배 준비 시트를 아직 읽지 않았습니다. 예배 준비를 한 번 연 뒤 다시 읽으세요."
+                 : "예배 준비 시트에 기록된 곡 가운데 곡 목록에 없는 곡입니다. 많이 부른 곡이 위에 있습니다. 원키는 비워 둡니다 — 부른 키가 원키가 아닐 수 있어서입니다.")
+        }
+    }
+
     private var archiveSection: some View {
         Section {
             Button {
@@ -145,13 +179,14 @@ struct SongLibraryImportSheet: View {
                             if !row.song.artist.isEmpty {
                                 Text(row.song.artist).lineLimit(1)
                             }
+                            if let sung = row.sung { Text(sung).lineLimit(1) }
                             if let there = row.there { Text(there).foregroundStyle(.orange) }
                         }
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 4)
-                    TextField("원키", text: $row.song.key)
+                    TextField(row.sungKey.map { "\($0)?" } ?? "원키", text: $row.song.key)
                         .multilineTextAlignment(.center)
                         .frame(width: 56)
                         .textFieldStyle(.roundedBorder)
@@ -160,10 +195,50 @@ struct SongLibraryImportSheet: View {
                 .opacity(row.keep ? 1 : 0.5)
             }
         } header: {
-            Text("\(rows.count)곡 읽음 · 넣을 곡을 고르고 원키를 확인하세요")
+            VStack(alignment: .leading, spacing: 6) {
+                Text(source == .history && listed > 0
+                     ? "\(rows.count)곡 · 목록에 이미 있는 \(listed)곡은 뺐습니다"
+                     : "\(rows.count)곡 읽음 · 넣을 곡을 고르고 원키를 확인하세요")
+                if rows.contains(where: { $0.song.key.isEmpty && $0.sungKey != nil }) {
+                    Button("비어 있는 원키를 부른 키로 채우기") {
+                        for i in rows.indices where rows[i].song.key.isEmpty {
+                            if let key = rows[i].sungKey { rows[i].song.key = key }
+                        }
+                    }
+                    .font(.footnote)
+                    .textCase(nil)
+                }
+            }
         } footer: {
-            Text("이미 목록에 있는 곡은 다시 넣지 않고, 비어 있는 칸만 채웁니다.")
+            Text(source == .history
+                 ? "흐린 키는 마지막에 부른 키입니다. 원키가 같으면 채우기를 누르거나 직접 적으세요."
+                 : "이미 목록에 있는 곡은 다시 넣지 않고, 비어 있는 칸만 채웁니다.")
         }
+    }
+
+    /// The 순서's songs the list does not have, and how many it has that
+    /// were left out. The index and the list's own rule can differ on a
+    /// spelling: what the list would call 「already there」 is left out too.
+    static func unlisted(library: [SongLibrary.Song], team: TeamStore) -> (songs: [SongIndex.Unlisted], listed: Int) {
+        let all = SongIndex.unlisted(library: library, services: SongIndexStore.services(team))
+        let plan = SongLibrary.merge(existing: library, incoming: all.map { .init(title: $0.title) })
+        let fresh = all.filter { song in !plan.same.contains { PlanSongTitle.sameSong($0, song.title) } }
+        return (fresh, all.count - fresh.count)
+    }
+
+    /// The 순서's songs the list does not have — nothing fetched, the
+    /// team's sheet as already read.
+    private func readHistory() {
+        let (fresh, inList) = Self.unlisted(library: library.songs, team: team)
+        listed = inList
+        rows = fresh.map { song in
+            Row(keep: true, song: .init(title: song.title),
+                sung: "\(song.times)번 · 마지막 \(SongWhen.since(song.last))\(song.key.map { " · \($0.name)" } ?? "")",
+                sungKey: song.key?.name)
+        }
+        note = rows.isEmpty
+            ? (team.services.isEmpty && team.songs.isEmpty ? nil : "순서에 기록된 곡이 모두 곡 목록에 있습니다.")
+            : nil
     }
 
     private func read(_ songs: [SongLibrary.Incoming]) {

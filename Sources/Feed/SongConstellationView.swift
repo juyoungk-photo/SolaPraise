@@ -108,12 +108,11 @@ struct SongConstellationView: View {
     private func facts(_ entry: SongIndex.Entry) -> some View {
         let now = Date()
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                if let key = entry.teamKey {
-                    SongTag(text: "팀 키 \(key.name)", tint: .accentColor)
-                }
-                if let key = entry.originalKey, key != entry.teamKey {
-                    SongTag(text: "원키 \(key.name)")
+            ChipFlow(spacing: 6) {
+                // Every key said of it, with who said it: the first is the
+                // one it is chosen by.
+                ForEach(Array(entry.keys.enumerated()), id: \.offset) { i, said in
+                    SongTag(text: "\(said.source.label) \(said.key.name)", tint: i == 0 ? .accentColor : .secondary)
                 }
                 if let pace = entry.tempo { SongTag(text: pace.rawValue, tint: pace.tint) }
                 ForEach(entry.slots.sorted { $0.rawValue < $1.rawValue }) { SongTag(text: $0.rawValue) }

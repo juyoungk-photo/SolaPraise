@@ -20,6 +20,14 @@
 //    • the feed's videos — the songs out there, and in a description's
 //      lyrics, a suggestion of what each is about.
 //
+//  A key, from whichever says it, most trusted first (KeySource): the
+//  key the team played, the 원키, a chart's — its file name, else its
+//  chords as read on this device — a key a video states (a channel's set
+//  list 「| E」, 「(G key)」 in a title, 「Key: A」 in a description), and
+//  작업실's analysis. Only the first two were read once, and most songs
+//  had no key at all; each is kept with where it came from, so the song
+//  says 「악보 G」 rather than passing a file name off as the 원키.
+//
 //  Foundation only: Tools/check-song-index.swift runs it.
 //
 
@@ -38,6 +46,35 @@ enum SongIndex {
         var published: Date? = nil
         /// A title chosen by hand for this video (SongTitleChoices).
         var chosenTitle: String? = nil
+        /// A song's length. A set is read only for its set list: its
+        /// songs and the keys the channel gives them.
+        var isSong: Bool = true
+    }
+
+    /// Where a key was said, most trusted first.
+    enum KeySource: Int, Comparable, CaseIterable {
+        case team, library, chart, video, studio
+
+        var label: String {
+            switch self {
+            case .team: return "팀 키"
+            case .library: return "원키"
+            case .chart: return "악보"
+            case .video: return "영상"
+            case .studio: return "작업실"
+            }
+        }
+
+        static func < (a: KeySource, b: KeySource) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    /// A key known on this device by a song's title: a chart's (its file
+    /// name, or its chords as read), or 작업실's analysis. Lends a key to
+    /// a song the index has; never makes one.
+    struct KnownKey {
+        let title: String
+        let key: SongKey
+        let source: KeySource
     }
 
     struct Sung {
@@ -81,6 +118,8 @@ enum SongIndex {
         var originalKey: SongKey?
         /// The key the team last played it in.
         var teamKey: SongKey?
+        /// A chart's, a video's, 작업실's — by source, the first said.
+        var otherKeys: [KeySource: SongKey] = [:]
         var tempo: Tempo?
         /// Themes from the 곡 목록's 태그 — the leader's word.
         var confirmedThemes: [String] = []
@@ -97,8 +136,24 @@ enum SongIndex {
         var artist: String = ""
 
         var themes: [String] { confirmedThemes + suggestedThemes }
-        /// The key to choose it by: the team's, else the song's own.
-        var key: SongKey? { teamKey ?? originalKey }
+        /// The key to choose it by: the team's, else the song's own, else
+        /// the most trusted one anything else has said.
+        var key: SongKey? { keyFact?.key }
+        var keyFact: (key: SongKey, source: KeySource)? {
+            if let teamKey { return (teamKey, .team) }
+            if let originalKey { return (originalKey, .library) }
+            return otherKeys.min { $0.key < $1.key }.map { ($0.value, $0.key) }
+        }
+        /// Every key anything has said it is in, each once, most trusted
+        /// first.
+        var keys: [(key: SongKey, source: KeySource)] {
+            var all: [(SongKey, KeySource)] = []
+            if let teamKey { all.append((teamKey, .team)) }
+            if let originalKey { all.append((originalKey, .library)) }
+            for (source, key) in otherKeys.sorted(by: { $0.key < $1.key }) { all.append((key, source)) }
+            var seen = Set<SongKey>()
+            return all.filter { seen.insert($0.0).inserted }.map { (key: $0.0, source: $0.1) }
+        }
         var isTeamSong: Bool { !sung.isEmpty }
         var isInLibrary: Bool { libraryRow != nil }
         var mood: Double? { SongThemes.mood(themes) }
@@ -136,12 +191,37 @@ enum SongIndex {
 
     /// A title is not a song when it is far too long to be one, or when
     /// the app could read nothing out of it.
+    /// The song a video's title or a set list's line names, or nil when
+    /// it names none — a dated meeting, a notice, 「말씀 : 누구」 — or is a
+    /// caption or a theme (isSentence). 「결단찬양 : 우물가의 여인처럼」 is
+    /// the song after its place in the service.
+    static func songLine(_ raw: String, channel: String?) -> String? {
+        let line = raw.replacingOccurrences(of: #"^\s*(?:결단|헌신|헌금|파송|입례|여는|마무리)\s*찬양\s*[:：]\s*"#,
+                                            with: "", options: .regularExpression)
+        let split = PlanSongTitle.split(line, channel: channel)
+        guard split.isRead, !isSentence(split.title) else { return nil }
+        return split.title
+    }
+
+    /// Read from a video, but not a song's title: a Short's caption —
+    /// long, or punctuated like a sentence, 「우리 함께 찬양하며 걸어갈 이
+    /// 길을, 기쁨과 믿음으로 함께 갑시다」 — or a service's theme, 「화목제 :
+    /// 하나님과 더욱 친밀하게」. Each song of a medley is judged alone.
+    static func isSentence(_ title: String) -> Bool {
+        title.components(separatedBy: "+").contains { part in
+            let part = part.trimmingCharacters(in: .whitespaces)
+            return part.count > 30 || part.contains(" : ") || part.contains(": ")
+                || part.count > 20 && part.rangeOfCharacter(from: CharacterSet(charactersIn: ",?!…~.")) != nil
+        }
+    }
+
     private static func usable(_ title: String) -> Bool {
         let trimmed = title.trimmingCharacters(in: .whitespaces)
         return !trimmed.isEmpty && trimmed.count <= 40
     }
 
-    static func build(library: [SongLibrary.Song], services: [Service], videos: [Video]) -> Built {
+    static func build(library: [SongLibrary.Song], services: [Service], videos: [Video],
+                      known: [KnownKey] = []) -> Built {
         var entries: [Entry] = []
         var at: [String: Int] = [:]
 
@@ -223,14 +303,23 @@ enum SongIndex {
         // The videos, newest first, and what their lyrics say.
         let boilerplate = channelBoilerplate(videos)
         var lyricHits: [Int: [String: Int]] = [:]
-        for video in videos.sorted(by: { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }) {
-            let title = video.chosenTitle ?? PlanSongTitle.split(video.title, channel: video.channel).title
+        let newestFirst = videos.sorted { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }
+        for video in newestFirst where video.isSong {
+            // A title no song could be read out of — a dated meeting, a
+            // notice, a sermon — is not a song, unless someone named it one.
+            guard let title = video.chosenTitle ?? songLine(video.title, channel: video.channel) else { continue }
             let parts = title.components(separatedBy: " + ")
             for part in parts {
                 guard let index = add(part) else { continue }
                 if !entries[index].videos.contains(video.videoId) { entries[index].videos.append(video.videoId) }
-                // A medley's description is every song's; read it for none.
-                guard parts.count == 1, let description = video.description else { continue }
+                // A medley's key and description are every song's; read
+                // them for none.
+                guard parts.count == 1 else { continue }
+                if entries[index].otherKeys[.video] == nil,
+                   let key = statedKey(title: video.title) ?? video.description.flatMap(statedKey(description:)) {
+                    entries[index].otherKeys[.video] = key
+                }
+                guard let description = video.description else { continue }
                 let lines = SongThemes.lyricLines(description, boilerplate: boilerplate[video.channelId ?? video.channel ?? ""] ?? [])
                 var seen: [String: Int] = [:]
                 for line in lines {
@@ -239,6 +328,26 @@ enum SongIndex {
                 // The most a description has said, of all this song's videos.
                 for (name, lines) in seen { lyricHits[index, default: [:]][name] = max(lyricHits[index]?[name] ?? 0, lines) }
             }
+        }
+
+        // A channel's set list: its songs, and the key it gives each —
+        // the key that team played it in, said by them.
+        for video in newestFirst {
+            guard let description = video.description else { continue }
+            for item in WorshipSetParser.parse(description) {
+                // 「예배 인도 : 누구」「[말씀]」 are in the list too.
+                guard let song = songLine(item.title, channel: video.channel), let index = add(song) else { continue }
+                if entries[index].otherKeys[.video] == nil, let key = item.key.flatMap(SongKey.init) {
+                    entries[index].otherKeys[.video] = key
+                }
+            }
+        }
+
+        // What this device knows by title: a chart's key, 작업실's.
+        for fact in known.sorted(by: { $0.source < $1.source }) {
+            guard let index = slot(for: PlanSongTitle.split(fact.title).title),
+                  entries[index].otherKeys[fact.source] == nil else { continue }
+            entries[index].otherKeys[fact.source] = fact.key
         }
 
         // Suggested themes: the title's, then the lyrics' — a theme every
@@ -266,6 +375,48 @@ enum SongIndex {
         return Built(entries: entries, together: together, followed: followed)
     }
 
+    /// The key a video's title states: 「(G)」「[A key]」「E키」「Key of D」.
+    /// Not 「(C)」 before a year — that is a copyright line.
+    static func statedKey(title: String) -> SongKey? {
+        if let key = afterOriginalKey(title) ?? startOfSteps(title) { return key }
+        guard let found = SongListText.keyIn(title) else { return nil }
+        let said = title[found.range]
+        if said.uppercased().replacingOccurrences(of: " ", with: "") == "(C)",
+           title.range(of: #"\(C\)\s*(?:19|20)\d{2}"#, options: [.regularExpression, .caseInsensitive]) != nil
+            || title.contains("©") { return nil }
+        return found.key
+    }
+
+    /// The key a description states on a line of its own about the key —
+    /// 「Key : A」「원키 G」「E키」. A line that only happens to hold a
+    /// letter (a credit, a lyric, 「(C) 2024」) says nothing.
+    static func statedKey(description: String) -> SongKey? {
+        for line in description.components(separatedBy: .newlines) {
+            guard line.count <= 60,
+                  line.range(of: #"(?i)(?<![a-z])key(?![a-z])|[A-G][#♯b♭]?m?\s*키|원키"#, options: .regularExpression) != nil,
+                  let key = afterOriginalKey(line) ?? startOfSteps(line) ?? SongListText.keyIn(line)?.key else { continue }
+            return key
+        }
+        return nil
+    }
+
+    /// 「E-F Key」「F-Gb-G Key」: a song that steps up starts in the first.
+    private static func startOfSteps(_ line: String) -> SongKey? {
+        let note = #"[A-G][#♯b♭]?m?"#
+        guard let range = line.range(of: #"(?<![A-Za-z])"# + note + #"(?:\s*[-–—~→]\s*"# + note + #")+\s*(?i:key|키)(?![a-z])"#,
+                                     options: .regularExpression),
+              let first = line[range].range(of: note, options: .regularExpression) else { return nil }
+        return SongKey(String(line[range][first]))
+    }
+
+    /// 「원키 G」「원키: F#m」 — a key said after the word, which keyIn,
+    /// reading keys said before 「키」, does not see.
+    private static func afterOriginalKey(_ line: String) -> SongKey? {
+        guard let range = line.range(of: #"원키\s*[:：=-]?\s*[A-G][#♯b♭]?m?(?![A-Za-z])"#, options: .regularExpression) else { return nil }
+        let said = line[range].replacingOccurrences(of: #"^원키\s*[:：=-]?\s*"#, with: "", options: .regularExpression)
+        return SongKey(said)
+    }
+
     /// Lines a channel puts under three or more of its videos: its sign-off,
     /// its links, its team list. Read as lyrics they made every song of the
     /// channel about 경배.
@@ -280,6 +431,30 @@ enum SongIndex {
             for line in lines { counts[channel, default: [:]][line, default: 0] += 1 }
         }
         return counts.mapValues { lines in Set(lines.filter { $0.value >= 3 }.map(\.key)) }
+    }
+
+    /// A song the team has sung that the 곡 목록 does not have yet.
+    struct Unlisted: Equatable {
+        let title: String
+        let times: Int
+        let last: Date
+        /// The key it was last played in — history, not its 원키.
+        let key: SongKey?
+    }
+
+    /// What the 순서 has that the 곡 목록 lacks, most sung first — read by
+    /// the index's own rule for 「one song」, so a medley is its songs and
+    /// two spellings are one.
+    static func unlisted(library: [SongLibrary.Song], services: [Service]) -> [Unlisted] {
+        build(library: library, services: services, videos: [])
+            .entries
+            .filter { !$0.isInLibrary && !$0.sung.isEmpty }
+            .map { Unlisted(title: $0.title, times: $0.sung.count, last: $0.sung.max() ?? .distantPast, key: $0.teamKey) }
+            .sorted { a, b in
+                if a.times != b.times { return a.times > b.times }
+                if a.last != b.last { return a.last > b.last }
+                return a.title < b.title
+            }
     }
 }
 

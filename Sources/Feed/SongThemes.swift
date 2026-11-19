@@ -53,7 +53,7 @@ enum SongThemes {
         Theme(name: "십자가", mood: -0.4,
               words: ["십자가", "보혈", "갈보리", "어린양", "대속", "구속", "못 박", "흘리신", "cross", "blood",
                       "calvary", "lamb", "redeem"],
-              aliases: ["십자가", "보혈", "고난", "고난주간"]),
+              aliases: ["십자가", "보혈", "고난", "고난주간", "성찬"]),
         Theme(name: "은혜", mood: -0.3,
               words: ["은혜", "자비", "긍휼", "grace", "mercy"],
               aliases: ["은혜", "긍휼"]),
@@ -93,6 +93,19 @@ enum SongThemes {
     ]
 
     static let byName: [String: Theme] = Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) })
+
+    /// A song's 태그 with `theme` said — added under the theme's own name,
+    /// unless a tag already means it (「보혈」 is 십자가 already).
+    static func tags(_ tags: [String], adding theme: String) -> [String] {
+        guard byName[theme] != nil, !tags.contains(where: { self.theme(forTag: $0)?.name == theme }) else { return tags }
+        return tags + [theme]
+    }
+
+    /// A song's 태그 without `theme`: every tag that means it goes, the
+    /// rest — 입례, 찬송가 — stays as written.
+    static func tags(_ tags: [String], removing theme: String) -> [String] {
+        tags.filter { self.theme(forTag: $0)?.name != theme }
+    }
 
     /// A tag as the theme it names — 「결단」 is 헌신, 「#보혈」 is 십자가 — or
     /// nil for a tag that is not one: 「찬송가」, 「입례」.

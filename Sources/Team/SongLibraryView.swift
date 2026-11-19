@@ -25,7 +25,10 @@ struct SongLibraryView: View {
     @State private var choice: Choice = .all
     @State private var pace: Tempo?
     @State private var search = ""
-    @State private var importing = false
+    @State private var importing: SongLibraryImportSheet.Source?
+    @State private var settling = false
+    /// Songs in the 순서 that the list does not have yet.
+    @State private var unlisted = 0
     @State private var editing: SongLibrary.Song?
     @State private var link = ""
 
@@ -50,7 +53,11 @@ struct SongLibraryView: View {
             .toolbar { toolbar }
             .appSearchable(text: $search, prompt: "곡 · 아티스트 · 태그", drawer: true)
             .refreshable { await library.load() }
-            .sheet(isPresented: $importing) { SongLibraryImportSheet(library: library) }
+            .sheet(item: $importing) { SongLibraryImportSheet(library: library, source: $0) }
+            .sheet(isPresented: $settling) { SongSettleSheet(library: library) }
+            .task(id: "\(library.songs.count)·\(team.services.count)·\(team.songs.count)") {
+                unlisted = SongLibraryImportSheet.unlisted(library: library.songs, team: team).songs.count
+            }
             .sheet(item: $editing) { song in
                 SongLibraryEditSheet(library: library, original: song)
                     .presentationDetents([.medium, .large])
@@ -60,7 +67,9 @@ struct SongLibraryView: View {
             library.configure(auth: auth, planning: planning)
             await library.load()
             #if DEBUG
-            if DebugHarness.args.contains("-uiTestLibraryImport") { importing = true }
+            if DebugHarness.args.contains("-uiTestLibraryImport") { importing = .paste }
+            if DebugHarness.args.contains("-uiTestLibraryHistory") { importing = .history }
+            if DebugHarness.args.contains("-uiTestLibrarySettle") { settling = true }
             #endif
         }
     }
@@ -71,7 +80,9 @@ struct SongLibraryView: View {
         if library.isConnected {
             ToolbarItemGroup(placement: .primaryAction) {
                 Menu {
-                    Button { importing = true } label: { Label("곡 가져오기", systemImage: "square.and.arrow.down") }
+                    Button { importing = .paste } label: { Label("곡 가져오기", systemImage: "square.and.arrow.down") }
+                    Button { importing = .history } label: { Label("부른 곡 가져오기", systemImage: "clock.arrow.circlepath") }
+                    Button { settling = true } label: { Label("주제·빠르기 정하기", systemImage: "tag") }
                     if let url = SongLibrarySource.url {
                         Link(destination: url) { Label("시트 열기", systemImage: "tablecells") }
                     }
@@ -161,7 +172,7 @@ struct SongLibraryView: View {
             let songs = filtered(by: choice)
             if songs.isEmpty, !library.isLoading {
                 Text(library.songs.isEmpty
-                     ? "곡 목록이 비어 있습니다. ＋ 「곡 가져오기」로 블로그 글이나 보관 재생목록에서 가져오거나, 시트에 직접 적으세요."
+                     ? "곡 목록이 비어 있습니다. ＋ 「곡 가져오기」로 블로그 글, 순서 기록, 보관 재생목록에서 가져오거나, 시트에 직접 적으세요."
                      : "이 조건에 맞는 곡이 없습니다.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -181,6 +192,12 @@ struct SongLibraryView: View {
         if library.isKeptCopy, let at = library.readAt {
             Text("저장해 둔 목록 · \(at.formatted(.relative(presentation: .named)))에 읽음")
                 .font(.footnote).foregroundStyle(.secondary)
+        }
+        if unlisted > 0, !library.isKeptCopy {
+            Button { importing = .history } label: {
+                Label("순서에는 있고 곡 목록에 없는 곡 \(unlisted)곡 — 가져오기", systemImage: "clock.arrow.circlepath")
+                    .font(.footnote)
+            }
         }
         if !library.problems.isEmpty {
             DisclosureGroup("확인할 것 \(library.problems.count)개") {

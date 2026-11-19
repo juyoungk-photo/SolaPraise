@@ -18,7 +18,7 @@
 //          Sources/Feed/SongSearchSuggestions.swift Sources/Feed/PlanSongTitle.swift \
 //          Sources/Team/SongLibrary.swift Sources/Team/SongListText.swift \
 //          Sources/Feed/SongThemes.swift Sources/Feed/SongIndex.swift Sources/Feed/SongQuery.swift \
-//          Tools/check-song-index.swift
+//          Sources/Chords/WorshipSetParser.swift Tools/check-song-index.swift
 //      /tmp/songindex
 //
 
@@ -163,7 +163,8 @@ enum CheckSongIndex {
         expect((joy?.y ?? 0) > (hand?.y ?? 0), "lively above, quiet below")
         // Every theme at once: none on another's place.
         let all = SongIndex.build(library: [], services: [], videos: SongThemes.all.enumerated().map { i, theme in
-            SongIndex.Video(videoId: "t\(i)", title: "\(theme.words[0]) 노래 \(i)")
+            // No digits: a title with one is never read as a song.
+            SongIndex.Video(videoId: "t\(i)", title: "\(theme.words[0]) 노래 \(String(UnicodeScalar(0xAC00 + i * 28)!))")
         }).map().anchors
         expect(all.count == SongThemes.all.count, "every theme has a place: \(all.count)")
         var clash = false
@@ -193,6 +194,121 @@ enum CheckSongIndex {
         expect(built.search(SongQuery.parse("G 감사"), now: now).map(\.id) == [dawn!.id], "and by its 원키 G")
         expect(built.search(SongQuery.parse("느린 감사"), now: now).isEmpty, "not when it is fast")
         expect(built.search(SongQuery.parse("오래 안 부른"), now: now).map(\.id) == [quiet!.id], "resting finds March's song")
+
+        // MARK: Said more ways (2026-11-18)
+
+        let last = SongQuery.parse("주일 마지막에 부를 잔잔한 곡")
+        expect(last.slot == .closing && last.tempo == .slow && last.words.isEmpty, "주일 마지막에 부를 잔잔한 곡: \(last.chips)")
+        expect(SongQuery.parse("신나는 축제 같은 곡").words.isEmpty, "같은 asks for nothing")
+        expect(SongQuery.parse("성찬식 찬양").themes == ["십자가"], "성찬 is 십자가")
+        expect(SongQuery.parse("감사를").themes == ["감사"], "감사를 is 감사")
+        expect(SongQuery.parse("G키로").key == SongKey("G"), "G키로 is G")
+        expect(SongQuery.parse("주의 은혜").words == ["주의"], "주의 stays a title word, not 주 + 의")
+        let often = SongQuery.parse("요즘 많이 부른 곡")
+        expect(often.often && !often.resting && often.words.isEmpty, "요즘 많이 부른: \(often.chips)")
+        let never = SongQuery.parse("한번도 안 부른 G키 찬양")
+        expect(never.unsung && !never.resting && never.key == SongKey("G"), "한번도 안 부른 is not 오래 안 부른: \(never.chips)")
+        expect(SongQuery.parse(often.text(without: 0)) == SongQuery(), "taking 요즘 많이 부른 off leaves nothing")
+        let december = day("2026-12-10")
+        expect(Set(built.search(often, now: december).map(\.title)) == ["푸른 언덕", "강가의 아침"],
+               "often: twice in six months — \(built.search(often, now: december).map(\.title))")
+        let unsung = built.search(SongQuery.parse("안 불러본"), now: now).map(\.title)
+        expect(unsung.contains("별빛 아래서") && !unsung.contains("새벽의 노래"), "안 불러본 is video-only songs: \(unsung)")
+        let (found, unknown) = built.answer(SongQuery.parse("빠른 감사 축복송"), now: now)
+        expect(unknown == ["축복송"] && found.map(\.id) == [dawn!.id], "a word no title has is left out, not a wall: \(unknown)")
+        expect(built.answer(SongQuery.parse("빠른 새벽"), now: now).unknown.isEmpty, "a word a title has is kept")
+
+        // MARK: Filling the 곡 목록 (2026-11-18)
+
+        let unlisted = SongIndex.unlisted(library: library, services: services)
+        expect(unlisted.map(\.title) == ["강가의 아침"], "the 순서's song the list lacks: \(unlisted.map(\.title))")
+        expect(unlisted.first?.times == 2 && unlisted.first?.key == SongKey("A"), "twice, last in A — the medley's key")
+        expect(SongIndex.unlisted(library: library, services: []).isEmpty, "no 순서, nothing to bring in")
+
+        expect(SongThemes.tags(["입례", "보혈"], adding: "십자가") == ["입례", "보혈"], "보혈 already says 십자가")
+        expect(SongThemes.tags(["입례"], adding: "감사") == ["입례", "감사"], "a theme taken is a tag")
+        expect(SongThemes.tags(["입례", "#감사", "감사절"], removing: "감사") == ["입례"], "every tag meaning 감사 goes")
+        expect(SongThemes.tags(["입례"], adding: "없는주제") == ["입례"], "only a theme the app knows")
+
+        let sheet = [SongLibrary.header,
+                     ["새벽의 노래", "G", "빠름", "입례, #감사, 찬송가", "예시팀", "", "", "", ""],
+                     ["고요한 들판", "D", "느림", "결단", "", "", "", "", ""],
+                     ["푸른 언덕", "A", "보통", "", "", "", "", "", ""]]
+        let field = library[1]
+        var settled = field; settled.tempo = "보통"; settled.tags = SongThemes.tags(field.tags, adding: "감사")
+        let plan = SongLibrary.settle([(settled, field)], rows: sheet)
+        expect(plan.cells == [.init(column: 2, row: 3, text: "보통"), .init(column: 3, row: 3, text: "결단, 감사")],
+               "빠르기 and 태그 cells only, on its row: \(plan.cells)")
+        let moved = [sheet[0], sheet[2], sheet[1], sheet[3]]
+        expect(SongLibrary.settle([(settled, field)], rows: moved).skipped == ["고요한 들판"], "a row sorted away is not written")
+        let noTags = sheet.map { Array($0.prefix(3)) }
+        let partial = SongLibrary.settle([(settled, field)], rows: noTags)
+        expect(partial.missing == ["태그"] && partial.cells.count == 1, "a tab with no 태그 column says so")
+        expect(SongLibrary.settle([(field, field)], rows: sheet).written.isEmpty, "nothing changed, nothing written")
+
+        // MARK: Not every upload is a song (2026-11-18)
+
+        let uploads = ["2026-07-28ㅣ예시워십 화요모임", "16. 새벽의 노래  #예시팀 #예배캠프2025",
+                       "화목제 : 하나님과 더욱 친밀하게 💌 예시 목요예배 | 26.07.30",
+                       "우리 함께 찬양하며 걸어갈 이 길을, 기쁨과 믿음으로 함께 갑시다",
+                       "푸른 언덕 + 바람의 기도 - 예시워십"]
+        let read = SongIndex.build(library: [], services: [], videos: uploads.enumerated().map { i, title in
+            SongIndex.Video(videoId: "u\(i)", title: title, channel: "예시팀")
+        })
+        expect(Set(read.entries.map(\.title)) == ["새벽의 노래", "푸른 언덕", "바람의 기도"],
+               "a dated meeting, a theme and a caption are not songs; hashtags are not a title: \(read.entries.map(\.title))")
+
+        // MARK: Keys from more places (2026-11-18)
+
+        expect(SongIndex.statedKey(title: "새벽의 노래 (G key) | 예시팀") == SongKey("G"), "(G key) in a title")
+        expect(SongIndex.statedKey(title: "[Bb] 고요한 들판") == SongKey("Bb"), "[Bb] in a title")
+        expect(SongIndex.statedKey(title: "푸른 언덕 E키 반주") == SongKey("E"), "E키 in a title")
+        expect(SongIndex.statedKey(title: "Way Maker (Live)") == nil, "(Live) is no key")
+        expect(SongIndex.statedKey(title: "별빛 아래서 (C) 2024 예시팀") == nil, "(C) 2024 is a copyright")
+        expect(SongIndex.statedKey(title: "Amazing Grace") == nil, "a word starting with A is no key")
+        expect(SongIndex.statedKey(description: "가사\n주님 나를 부르시네\n\nKey : A\nKeyboard 김예시") == SongKey("A"), "Key : A line")
+        expect(SongIndex.statedKey(description: "Keyboard : Daniel\nKeys - Esther\n(C) 2024 예시팀") == nil,
+               "credits and a copyright are no key")
+        expect(SongIndex.statedKey(description: "원키 F#m · 예배용") == SongKey("F#m"), "원키 F#m")
+        expect(SongIndex.statedKey(title: "새벽의 노래 - 예시워십 | E-F Key") == SongKey("E"), "E-F Key starts in E")
+        expect(SongIndex.statedKey(title: "고요한 들판 | F-Gb-G Key") == SongKey("F"), "F-Gb-G Key starts in F")
+        expect(SongIndex.statedKey(title: "[반주MR] 푸른 언덕 MRㅣAb keyㅣGreen Hill") == SongKey("Ab"), "ㅣAb keyㅣ")
+        let marked = WorshipSetParser.parse("02:20 - 1. 새벽의 노래 (Dawn) | Key: D\n07:09 - 2. 바람의 기도 | Key: E-F\n12:00 - 3. 푸른 언덕 | Key: D–E ")
+        expect(marked.map(\.key) == ["D", "E", "D"], "| Key: D and | Key: E-F set lists: \(marked.map(\.key))")
+        expect(marked.map(\.title) == ["새벽의 노래 (Dawn)", "바람의 기도", "푸른 언덕"], "their titles without the key: \(marked.map(\.title))")
+        let tracks = WorshipSetParser.parse("00:00 / 01 새벽의 노래 (예시 사, 곡)\nㅣ노래 누군가\n01:59 / 02 바람의 기도 (예시 사, 곡)\n06:46 /04  푸른 언덕")
+        expect(tracks.map(\.title) == ["새벽의 노래 (예시 사, 곡)", "바람의 기도 (예시 사, 곡)", "푸른 언덕"],
+               "「/ 01」 track numbers are not the title: \(tracks.map(\.title))")
+        expect(SongIndex.build(library: [], services: [], videos: [SongIndex.Video(videoId: "s", title: "새노래 전곡",
+                description: "00:00 / 01 새벽의 노래 (예시 사, 곡)\n01:59 / 02 바람의 기도", isSong: false)])
+                .entries.map(\.title) == ["새벽의 노래", "바람의 기도"], "and the index reads the songs without credits")
+
+        let set = SongIndex.Video(videoId: "set1", title: "주일 예배 실황 2026", channel: "예시팀",
+                                  description: "00:00 오프닝\n04:45 - 1. 새벽의 노래 | E\n10:15 - 2. 바람의 기도 | D\n",
+                                  published: day("2026-10-01"), isSong: false)
+        let lyric = SongIndex.Video(videoId: "lv1", title: "별빛 아래서 (A키) 가사", channel: "예시팀",
+                                    description: "별빛 아래서\nKey: Bb", published: day("2026-10-02"))
+        let keyed = SongIndex.build(library: library, services: services, videos: [set, lyric], known: [
+            .init(title: "고요한 들판", key: SongKey("C")!, source: .chart),
+            .init(title: "바람의 기도", key: SongKey("Eb")!, source: .studio),
+            .init(title: "아무도 모르는 곡", key: SongKey("F")!, source: .chart),
+        ])
+        let wind = keyed.entry(titled: "바람의 기도")
+        expect(wind?.key == SongKey("D") && wind?.keyFact?.source == .video,
+               "a set list's song, in the key it gives: \(String(describing: wind?.keys))")
+        expect(wind?.keys.map(\.source) == [.video, .studio], "작업실's key kept beside it")
+        expect(keyed.entry(titled: "새벽의 노래")?.keyFact?.source == .team, "the team's key outranks the set list's")
+        expect(keyed.entry(titled: "새벽의 노래")?.keys.contains { $0.key == SongKey("E") && $0.source == .video } == true,
+               "and the set list's is kept")
+        expect(keyed.entry(titled: "별빛 아래서")?.key == SongKey("A"), "a title's key before its description's")
+        expect(keyed.entry(titled: "주일 예배 실황") == nil, "a set is not a song")
+        expect(keyed.entry(titled: "아무도 모르는 곡") == nil, "a known key makes no song")
+        let field2 = keyed.entry(titled: "고요한 들판")
+        expect(field2?.key == SongKey("D") && field2?.keys.count == 2, "원키 D first, the chart's C beside it: \(String(describing: field2?.keys))")
+        expect(keyed.search(SongQuery.parse("C"), now: now).contains { $0.id == field2?.id },
+               "searching C finds the song whose chart is in C")
+        expect(keyed.search(SongQuery.parse("D"), now: now).contains { $0.id == wind?.id },
+               "searching D finds the set list's song")
 
         if failures == 0 { print("all song index checks passed") } else { print("\(failures) failed"); exit(1) }
     }

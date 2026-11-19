@@ -91,6 +91,10 @@ struct WorshipFeedView: View {
     @AppStorage("worship.length") private var length: WorshipLength = .song
     /// videoId → (duration, views), filled by one videos.list after a search.
     @State private var resultDetail: [String: (Int?, Int?)] = [:]
+    /// videoId → the key a result's title or description states.
+    @State private var resultKeys: [String: SongKey] = [:]
+    /// Searches the index has taken in this session — rebuilds it.
+    @State private var searchedCount = 0
 
     private var channels: [Channel] {
         allChannels.filter { $0.purposeRaw == Purpose.worship.rawValue }
@@ -138,7 +142,15 @@ struct WorshipFeedView: View {
                 }
                 .task(id: indexKey) { updateSongIndex() }
                 #if DEBUG
-                .onAppear { if let query = DebugHarness.searchQuery { searchText = query } }
+                .onAppear {
+                    if let query = DebugHarness.searchQuery { searchText = query }
+                    #if DEBUG
+                    // -uiTestLibraryHistory, -uiTestLibrarySettle: the 곡 목록 open on them.
+                    if DebugHarness.args.contains("-uiTestLibraryHistory") || DebugHarness.args.contains("-uiTestLibrarySettle") {
+                        showLibrary = true
+                    }
+                    #endif
+                }
                 #endif
         }
     }
@@ -589,7 +601,7 @@ struct WorshipFeedView: View {
             }
             if hasRemoteResults {
                 RemoteResultSection(results: FeedFilter.arrangeResults(remoteResults, seconds: { resultDetail[$0]?.0 }),
-                                    detail: resultDetail) { result in
+                                    detail: resultDetail, keys: resultKeys) { result in
                     guard let id = result.videoId else { return }
                     let info = resultDetail[id]
                     host.play(queue: [PlayableVideo(
@@ -624,17 +636,19 @@ struct WorshipFeedView: View {
         for song in self.library.songs {
             library.combine(song.title); library.combine(song.key); library.combine(song.tempo); library.combine(song.tags)
         }
-        return "\(allVideos.count)|\(library.finalize())|\(team.services.count)|\(team.songs.count)"
+        let charts = team.attachments.values.reduce(0) { $0 + $1.count }
+        return "\(allVideos.count)|\(library.finalize())|\(team.services.count)|\(team.songs.count)|\(charts)|\(savedSongs.count)|\(searchedCount)"
     }
 
-    /// The songs of this tab's videos — a song's length, not a set or a
-    /// notice — with the 곡 목록 and the team's 순서.
+    /// The songs of this tab's videos — sets read for their set lists
+    /// only, notices left out — with the 곡 목록, the team's 순서 and its
+    /// charts, 작업실's keys and this session's searches.
     private func updateSongIndex() {
         let videos = worshipVideos.filter { video in
-            WorshipLength.song.matches(seconds: video.durationSeconds) && !video.isUpcoming
-                && !FeedFilter.isNotice(video.title)
+            !video.isUpcoming && !FeedFilter.isNotice(video.title)
         }
-        songIndex.update(videos: videos, library: library.songs, team: team)
+        let studio = savedSongs.compactMap { song in song.keyLabel.map { (title: song.title, key: $0) } }
+        songIndex.update(videos: videos, library: library.songs, team: team, studio: studio)
     }
 
     @ViewBuilder
@@ -672,8 +686,10 @@ struct WorshipFeedView: View {
 
     private var emptyLens: String {
         switch lens {
-        case .key, .tempo:
-            return "원키와 빠르기는 곡 목록과 예배 순서에서 옵니다. 곡 목록에 적거나 순서에 키를 적으면 여기 모입니다."
+        case .key:
+            return "키는 예배 순서, 곡 목록의 원키, 악보 파일 이름, 영상 제목·설명·세트리스트에서 옵니다. 아직 키를 아는 곡이 없습니다."
+        case .tempo:
+            return "빠르기는 곡 목록에서 옵니다. 곡 목록의 ＋ 메뉴에서 「주제·빠르기 정하기」로 한 번에 정할 수 있습니다."
         case .slot, .memory:
             return "예배 순서가 쌓이면 팀이 어디에 어떤 곡을 불렀는지 여기 모입니다."
         default:
@@ -873,11 +889,37 @@ struct WorshipFeedView: View {
             // One extra unit buys duration and view count for every hit —
             // without them you cannot tell a studio cut from a live set.
             let ids = remoteResults.compactMap(\.videoId)
+            var keys: [String: SongKey] = [:]
+            for result in remoteResults {
+                if let id = result.videoId, let key = SongIndex.statedKey(title: result.title) { keys[id] = key }
+            }
             if !ids.isEmpty, let videos = try? await client.videos(ids: ids) {
                 var map: [String: (Int?, Int?)] = [:]
                 for v in videos { map[v.id] = (v.durationSeconds, v.viewCount) }
                 resultDetail = map
+                // The same call's full descriptions: a key they state, and
+                // the songs and keys of a set's list — into the song index
+                // for this session, so a song looked up is known after.
+                for v in videos where keys[v.id] == nil {
+                    if let key = v.snippet?.description.flatMap(SongIndex.statedKey(description:)) { keys[v.id] = key }
+                }
+                let taken = songIndex.remember(searched: videos.map { v in
+                    let title = v.snippet?.title ?? ""
+                    return (video: SongIndex.Video(videoId: v.id, title: title, channel: v.snippet?.channelTitle,
+                                                   channelId: v.snippet?.channelId, description: v.snippet?.description,
+                                                   isSong: WorshipLength.song.matches(seconds: v.durationSeconds)),
+                            facts: .init(title: title, channel: v.snippet?.channelTitle,
+                                         thumbnail: v.snippet?.thumbnails?.best,
+                                         seconds: v.durationSeconds, published: v.snippet?.publishedAt))
+                })
+                if taken {
+                    searchedCount += 1
+                    // At once: the view that rebuilds on a change is not
+                    // on screen while results are.
+                    updateSongIndex()
+                }
             }
+            resultKeys = keys
         } catch {
             searchError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
@@ -1045,6 +1087,7 @@ private struct VersionGroup<First: View, Others: View>: View {
 private struct RemoteResultSection: View {
     let results: [YTSearchResult]
     let detail: [String: (Int?, Int?)]
+    var keys: [String: SongKey] = [:]
     let onSelect: (YTSearchResult) -> Void
     let onAdd: (YTSearchResult) -> Void
 
@@ -1094,6 +1137,12 @@ private struct RemoteResultSection: View {
                             if let views = info?.1 {
                                 Text("·")
                                 Text(WatchScreen.compactCount(views)).monospacedDigit()
+                            }
+                            // What the upload itself says its key is.
+                            if let key = result.videoId.flatMap({ keys[$0] }) {
+                                Text("·")
+                                Text("\(key.name) 키").foregroundStyle(.tint)
+                                    .accessibilityLabel("영상에 적힌 키 \(key.name)")
                             }
                         }
                         .font(.dense(.caption2))

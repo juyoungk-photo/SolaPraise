@@ -88,7 +88,13 @@ final class FeedStore: ObservableObject {
                 // fetch for new uploads.
                 let isPsalmChannel = channel.youtubeChannelId == DefaultChannels.psalmAudioChannelId
                 let alreadyDeep = isPsalmChannel && cachedCount(for: channel.youtubeChannelId, context: context) >= 400
-                let depth = (isPsalmChannel && !alreadyDeep) ? 1000 : 15
+                // A worship channel's catalogue, once: the 찬양 tab's songs —
+                // their keys, themes and set lists — were only ever the
+                // newest fifteen uploads of each. Four units a channel, then
+                // shallow again; the lengths come in by the next refreshes.
+                let worshipDeep = channel.purposeRaw == Purpose.worship.rawValue
+                    && !UserDefaults.standard.bool(forKey: Self.deepKey(channel.youtubeChannelId))
+                let depth = (isPsalmChannel && !alreadyDeep) ? 1000 : worshipDeep ? Self.worshipDepth : 15
                 if let items = try? await client.channelUploads(channelId: channel.youtubeChannelId, limit: depth),
                    !items.isEmpty {
                     for item in items {
@@ -110,6 +116,7 @@ final class FeedStore: ObservableObject {
                         seenIds.insert(videoId)
                     }
                     channel.lastRefreshedAt = Date()
+                    if worshipDeep { UserDefaults.standard.set(true, forKey: Self.deepKey(channel.youtubeChannelId)) }
                     #if DEBUG
                     print("[SolaPraise] API OK \(channel.title): \(items.count) videos")
                     #endif
@@ -548,8 +555,10 @@ final class FeedStore: ObservableObject {
         guard !wanted.isEmpty else { return }
 
         // Cap the catch-up so adding several channels at once can't spend an
-        // unbounded number of units in a single refresh.
-        let ids = Array(wanted.prefix(200)).map(\.videoId)
+        // unbounded number of units in a single refresh. A thousand is
+        // twenty units — what a worship channel's one deep read leaves
+        // without a length, so its sets are not taken for songs for days.
+        let ids = Array(wanted.prefix(1000)).map(\.videoId)
         guard let videos = try? await client.videos(ids: ids) else { return }
 
         var durationById: [String: Int] = [:]
@@ -605,6 +614,11 @@ final class FeedStore: ObservableObject {
     }
 
     // MARK: - Fetch helpers
+
+    /// How far back a worship channel is read, the one time it is.
+    static let worshipDepth = 200
+
+    private static func deepKey(_ channelId: String) -> String { "feed.deep.\(channelId)" }
 
     private func fetchChannels(purpose: Purpose?, context: ModelContext) -> [Channel] {
         var descriptor = FetchDescriptor<Channel>(

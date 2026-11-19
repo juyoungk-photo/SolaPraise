@@ -29,6 +29,10 @@ enum PlanSongTitle {
         /// Which recording: the team, the year, the album — in the order
         /// the title gives them.
         let meta: [String]
+        /// False when no song could be read out of the line, and `title` is
+        /// the line as it came — a 순서 shows it so; the song index does not
+        /// take 「2026-07-28ㅣ화요모임」 for a song.
+        var isRead: Bool = true
     }
 
     /// Remembered by title and channel: asked for every song on every
@@ -59,9 +63,16 @@ enum PlanSongTitle {
         // read as a song at all. Read without it; shown after.
         let yearPattern = #"(?<![0-9])(?:19|20)\d{2}(?![0-9])"#
         let years = matches(yearPattern, in: trimmed)
-        let text = trimmed.replacingOccurrences(of: yearPattern, with: " ", options: .regularExpression)
+        var text = trimmed.replacingOccurrences(of: yearPattern, with: " ", options: .regularExpression)
+        // Hashtags after the song — 「16. 믿음의 걸음 #어노인팅 #예배캠프」 —
+        // are never its title, and with them on it the whole line was
+        // taken for the song. A title of hashtags only is read as they are;
+        // a series number 「#35」 stays.
+        if !text.trimmingCharacters(in: .whitespaces).hasPrefix("#") {
+            text = text.replacingOccurrences(of: #"(?<!\S)#(?!\d+(?!\S))[^\s#]+"#, with: " ", options: .regularExpression)
+        }
         let songs = SongSearchSuggestions.songTitles(title: text, description: "", channel: channel)
-        guard !songs.isEmpty else { return Parts(title: trimmed, hymn: hymn, meta: []) }
+        guard !songs.isEmpty else { return Parts(title: trimmed, hymn: hymn, meta: [], isRead: false) }
 
         let songKeys = songs.map(SongSearchSuggestions.normalised)
         var meta: [String] = []

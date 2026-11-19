@@ -72,7 +72,10 @@ struct SongCard: View {
                 Rectangle().fill(Color(.secondarySystemBackground))
                 if let thumbnail {
                     CachedAsyncImage(url: thumbnail) { phase in
-                        if let image = phase.image { image.resizable().scaledToFill() }
+                        // Something drawn while it loads: with nothing there,
+                        // the loader's task never started, and a card showed
+                        // only a thumbnail another screen had already fetched.
+                        if let image = phase.image { image.resizable().scaledToFill() } else { Color.clear }
                     }
                 } else {
                     Image(systemName: "music.note")
@@ -224,7 +227,7 @@ struct SongFinderSection: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        let found = store.built.search(query)
+        let (found, unknown) = store.built.answer(query)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "sparkle.magnifyingglass")
@@ -239,22 +242,30 @@ struct SongFinderSection: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(Array(query.parts.enumerated()), id: \.offset) { index, part in
+                        // A word no title has was left out: drawn struck through.
+                        let ignored = unknown.contains(part.label)
                         Button { onChange(query.text(without: index)) } label: {
                             HStack(spacing: 3) {
-                                Text(part.label)
+                                Text(part.label).strikethrough(ignored)
                                 Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
                             }
                             .font(.dense(.caption).weight(.medium))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(ignored ? Color.secondary : Color.white)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.accentColor))
+                            .background(Capsule().fill(ignored ? Color.secondary.opacity(0.15) : Color.accentColor))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("\(part.label) 빼기")
+                        .accessibilityLabel(ignored ? "\(part.label), 뺀 말, 지우기" : "\(part.label) 빼기")
                     }
                 }
                 .padding(.horizontal, 16)
+            }
+            if !unknown.isEmpty {
+                Text("「\(unknown.joined(separator: "」 「"))」은 어느 곡 제목에도 없어 빼고 찾았습니다.")
+                    .font(.dense(.caption))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
             }
             if found.isEmpty {
                 Text(store.isBuilding ? "곡을 모으는 중…" : "이 조건에 맞는 곡이 아직 없습니다. 칩을 하나 빼 보세요. 곡 목록에 원키·빠르기·태그를 적어 두면 더 많이 찾습니다.")

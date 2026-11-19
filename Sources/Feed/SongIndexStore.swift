@@ -36,8 +36,39 @@ final class SongIndexStore: ObservableObject {
     private var builtFrom: Int?
     private var building: Task<Void, Never>?
 
+    /// Videos YouTube 전체 검색 brought back this session, by id: their
+    /// songs and the keys they state join the index until the app quits.
+    /// Kept nowhere — a search is not a channel the team follows.
+    private var searched: [String: (video: SongIndex.Video, facts: VideoFacts)] = [:]
+
+    /// Remembers a search's videos; true when any was new.
+    @discardableResult
+    func remember(searched results: [(video: SongIndex.Video, facts: VideoFacts)]) -> Bool {
+        var added = false
+        for result in results where searched[result.video.videoId]?.video.description == nil {
+            searched[result.video.videoId] = result
+            added = true
+        }
+        return added
+    }
+
+    /// A chart attached to a song: its title, file name and file.
+    struct ChartFile: Hashable {
+        let song: String
+        let name: String
+        let fileId: String
+    }
+
     /// Rebuilds when what it is built from has changed.
-    func update(videos cached: [CachedVideo], library: [SongLibrary.Song], team: TeamStore) {
+    ///
+    /// `videos` are the tab's videos, sets as well as songs — a set is read
+    /// for its set list only. `studio` is 작업실's songs and the key each
+    /// was found in.
+    func update(videos cached: [CachedVideo], library: [SongLibrary.Song], team: TeamStore,
+                studio: [(title: String, key: String)] = []) {
+        let charts = Set(team.attachments.values.joined()
+            .filter { !$0.song.isEmpty && !$0.fileId.hasPrefix("blank:") }
+            .map { ChartFile(song: $0.song, name: $0.name, fileId: $0.fileId) })
         var hasher = Hasher()
         hasher.combine(cached.count)
         hasher.combine(cached.first?.videoId)
@@ -48,26 +79,46 @@ final class SongIndexStore: ObservableObject {
         hasher.combine(team.services.count)
         hasher.combine(team.songs.count)
         for service in team.services { hasher.combine(team.plan(for: service).count) }
+        hasher.combine(charts)
+        for song in studio { hasher.combine(song.title); hasher.combine(song.key) }
+        hasher.combine(searched.count)
+        hasher.combine(searched.values.filter { $0.video.description != nil }.count)
         let fingerprint = hasher.finalize()
         guard fingerprint != builtFrom else { return }
         builtFrom = fingerprint
 
         var facts: [String: VideoFacts] = [:]
-        let inputs: [SongIndex.Video] = cached.map { video in
+        var inputs: [SongIndex.Video] = cached.map { video in
             facts[video.videoId] = VideoFacts(title: video.title, channel: video.channelTitle,
                                               thumbnail: video.thumbnailURLString.flatMap(URL.init(string:)),
                                               seconds: video.durationSeconds, published: video.publishedAt)
             return SongIndex.Video(videoId: video.videoId, title: video.title, channel: video.channelTitle,
                                    channelId: video.channelId, description: video.descriptionText,
                                    published: video.publishedAt,
-                                   chosenTitle: SongTitleChoices.title(for: video.videoId))
+                                   chosenTitle: SongTitleChoices.title(for: video.videoId),
+                                   isSong: WorshipLength.song.matches(seconds: video.durationSeconds))
+        }
+        // A search's videos after the feed's, so the feed's own stand
+        // first among a song's videos.
+        // In a fixed order: of two results stating keys, the same one is
+        // the song's every time.
+        for (id, result) in searched.sorted(by: { $0.key < $1.key }) where facts[id] == nil {
+            facts[id] = result.facts
+            var video = result.video
+            video.published = .distantPast
+            video.chosenTitle = SongTitleChoices.title(for: id)
+            inputs.append(video)
+        }
+        let known = studio.compactMap { song in
+            SongKey(song.key).map { SongIndex.KnownKey(title: song.title, key: $0, source: .studio) }
         }
         let services = Self.services(team)
         building?.cancel()
         isBuilding = true
         building = Task {
             let built = await Task.detached(priority: .utility) {
-                SongIndex.build(library: library, services: services, videos: inputs)
+                SongIndex.build(library: library, services: services, videos: inputs,
+                                known: Self.chartKeys(charts) + known)
             }.value
             guard !Task.isCancelled else { return }
             self.videos = facts
@@ -76,6 +127,20 @@ final class SongIndexStore: ObservableObject {
             #if DEBUG
             if DebugHarness.args.contains("-dumpSongIndex") {
                 print("[SongIndex] \(built.entries.count) songs, \(built.entries.filter { !$0.themes.isEmpty }.count) with themes")
+                // Where each song's key came from, and how many have none.
+                let sources = Dictionary(grouping: built.entries, by: { $0.keyFact?.source.label ?? "없음" }).mapValues(\.count)
+                print("[SongIndex] keys: \(sources.sorted { $0.key < $1.key })")
+                // Every source's say, before the most trusted is chosen.
+                let said = SongIndex.KeySource.allCases.map { source in
+                    "\(source.label) \(built.entries.filter { $0.keys.contains { $0.source == source } || $0.otherKeys[source] != nil }.count)"
+                }
+                print("[SongIndex] said: \(said)")
+                for entry in built.entries where entry.otherKeys[.chart] != nil {
+                    print("[SongIndex] chart \(entry.title) — \(entry.otherKeys[.chart]!.name), chosen \(entry.keyFact.map { "\($0.source.label) \($0.key.name)" } ?? "-")")
+                }
+                for entry in built.entries where entry.keys.count > 1 || entry.keyFact.map({ $0.source > .library }) == true {
+                    print("[SongIndex] key \(entry.title) — \(entry.keys.map { "\($0.source.label) \($0.key.name)" })")
+                }
                 for entry in built.entries where !entry.themes.isEmpty {
                     print("[SongIndex] \(entry.title) — \(entry.confirmedThemes) \(entry.suggestedThemes) key=\(entry.key?.name ?? "-")")
                 }
@@ -106,6 +171,21 @@ final class SongIndexStore: ObservableObject {
             out.append(.init(date: day, songs: songs))
         }
         return out
+    }
+
+    /// Each chart's key: the one its file name says — what was printed —
+    /// else its chords' as read on this device. A chart never read, with
+    /// nothing in its name, says nothing. Off the main thread: it reads
+    /// each chart's kept reading from disk.
+    nonisolated static func chartKeys(_ charts: Set<ChartFile>) -> [SongIndex.KnownKey] {
+        charts.sorted { $0.fileId < $1.fileId }.compactMap { chart in
+            if let written = ScoreChordText.keyHint(in: chart.name), let key = SongKey(written.written) {
+                return .init(title: chart.song, key: key, source: .chart)
+            }
+            let symbols = ScoreEditStore.load(chart.fileId)?.pages.joined().map(\.original) ?? []
+            guard symbols.count >= 4, let root = ScoreChordText.likelyRoot(of: symbols) else { return nil }
+            return .init(title: chart.song, key: SongKey(root: root, minor: false), source: .chart)
+        }
     }
 
     private static func slot(_ role: SongRole) -> SongIndex.Slot? {

@@ -205,6 +205,47 @@ final class SongLibraryStore: ObservableObject {
         }
     }
 
+    /// Many songs' 빠르기 and 태그 at once, from 「주제·빠르기 정하기」: one
+    /// read, one write, those two cells only. Says what was saved and what
+    /// was not, or nil when nothing could be.
+    func settle(_ changes: [(edited: SongLibrary.Song, original: SongLibrary.Song)]) async -> String? {
+        guard !changes.isEmpty else { return nil }
+        #if DEBUG
+        if isSample {
+            for (edited, _) in changes {
+                if let i = songs.firstIndex(where: { $0.row == edited.row }) { songs[i] = edited }
+            }
+            return "\(changes.count)곡 저장"
+        }
+        #endif
+        guard let sheetId = SongLibrarySource.current, let client else { return nil }
+        isWriting = true
+        defer { isWriting = false }
+        do {
+            let rows = Self.headerFirst(try await client.read(sheetId: sheetId, range: Self.quoted(tab)))
+            let plan = SongLibrary.settle(changes, rows: rows)
+            if !plan.cells.isEmpty {
+                try await client.batchWrite(sheetId: sheetId, updates: plan.cells.map { cell in
+                    ("\(Self.quoted(tab))!\(TeamSheet.columnLetter(cell.column))\(cell.row)", [[cell.text]])
+                })
+            }
+            await load()
+            var parts: [String] = []
+            if !plan.written.isEmpty { parts.append("\(plan.written.count)곡 저장") }
+            if !plan.skipped.isEmpty {
+                parts.append("\(plan.skipped.count)곡은 시트가 그사이 바뀌어 저장 안 함")
+            }
+            if !plan.missing.isEmpty {
+                parts.append("시트에 「\(plan.missing.joined(separator: "」「"))」 열이 없음")
+            }
+            if plan.written.isEmpty { failure = parts.joined(separator: " · ") }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        } catch {
+            failure = "저장하지 못했습니다 — \(Self.message(error))"
+            return nil
+        }
+    }
+
     /// A new 곡 목록 in the acting account's Drive, connected on this
     /// device. Sharing it with the team is done in Google Sheets.
     func createSheet() async -> Bool {

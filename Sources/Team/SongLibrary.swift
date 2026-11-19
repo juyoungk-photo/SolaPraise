@@ -208,6 +208,53 @@ enum SongLibrary {
         return out
     }
 
+    // MARK: - Settling many at once
+
+    /// What 「N곡 저장」 writes when 빠르기 and 태그 were set for many songs
+    /// in one sitting: those two cells only, and only on a row that still
+    /// holds its song in the rows read just before — a tab sorted in a
+    /// browser since moves every row, and a moved row is named, not written.
+    struct Settle: Equatable {
+        struct Cell: Equatable { let column: Int; let row: Int; let text: String }
+        var cells: [Cell] = []
+        var written: [String] = []
+        var skipped: [String] = []
+        /// A column the tab does not have, so nothing could go in it.
+        var missing: [String] = []
+    }
+
+    static func settle(_ changes: [(edited: Song, original: Song)], rows: [[String]]) -> Settle {
+        var out = Settle()
+        guard let header = rows.first else {
+            out.skipped = changes.map(\.original.title)
+            return out
+        }
+        let tempoColumn = TeamSheet.column(header, Column.tempo)
+        let tagsColumn = TeamSheet.column(header, Column.tags)
+        for (edited, original) in changes {
+            let at = original.row - 1
+            guard at > 0, rows.indices.contains(at), TeamSheet.row(rows[at], holds: [original.title]) else {
+                out.skipped.append(original.title)
+                continue
+            }
+            var wrote = false
+            if edited.tempo != original.tempo {
+                if let column = tempoColumn {
+                    out.cells.append(.init(column: column, row: original.row, text: edited.tempo))
+                    wrote = true
+                } else if !out.missing.contains("빠르기") { out.missing.append("빠르기") }
+            }
+            if edited.tags != original.tags {
+                if let column = tagsColumn {
+                    out.cells.append(.init(column: column, row: original.row, text: edited.tags.joined(separator: ", ")))
+                    wrote = true
+                } else if !out.missing.contains("태그") { out.missing.append("태그") }
+            }
+            if wrote { out.written.append(original.title) }
+        }
+        return out
+    }
+
     // MARK: - Problems
 
     /// What a person should look at: the same song on two rows, a 원키 that

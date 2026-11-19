@@ -151,23 +151,32 @@ enum WorshipSetParser {
             let stamp = String(line[stampRange])
             guard let seconds = seconds(from: stamp) else { continue }
 
+            // What stands between the time and the title, from the front
+            // only: a closing 「)」 at the end is the title's.
             var rest = String(line[stampRange.upperBound...])
-                .trimmingCharacters(in: CharacterSet(charactersIn: " -–—.)\t"))
+                .replacingOccurrences(of: #"^[\s\-–—.)/|]+"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
             guard !rest.isEmpty else { continue }
 
-            // Pull a trailing "| E" style key off the end.
+            // Pull a trailing "| E" style key off the end — or "| Key: D",
+            // or "| Key: E-F" for a song that steps up, which starts in E.
             var key: String?
             if let bar = rest.lastIndex(of: "|") {
-                let tail = rest[rest.index(after: bar)...].trimmingCharacters(in: .whitespaces)
+                var tail = rest[rest.index(after: bar)...].trimmingCharacters(in: .whitespaces)
+                tail = tail.replacingOccurrences(of: #"^(?i:key)\s*[:：]?\s*"#, with: "", options: .regularExpression)
+                if let step = tail.range(of: #"\s*[-–—~→>]\s*[A-G].*$"#, options: .regularExpression) {
+                    tail.removeSubrange(step)
+                }
                 if tail.range(of: keyPattern, options: .regularExpression) != nil {
                     key = tail
                     rest = String(rest[..<bar]).trimmingCharacters(in: .whitespaces)
                 }
             }
 
-            // Drop list numbering: "1. 나는 예배자입니다" → "나는 예배자입니다".
+            // Drop list numbering: "1. 나는 예배자입니다" → "나는 예배자입니다",
+            // and a track's "07 영원히 신실하신 왕" ("00:00 / 07 …").
             rest = rest.replacingOccurrences(
-                of: #"^\d{1,2}[.)]\s*"#, with: "", options: .regularExpression
+                of: #"^\d{1,2}(?:[.)]\s*|\s+(?=\D))"#, with: "", options: .regularExpression
             )
             guard !rest.isEmpty else { continue }
 
