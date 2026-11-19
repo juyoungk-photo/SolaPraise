@@ -19,13 +19,6 @@ import SwiftData
 
 struct WorshipFeedView: View {
 
-    private static var perSectionCap: Int {
-        #if DEBUG
-        if let override = DebugHarness.perChannelCap { return override }
-        #endif
-        return 6
-    }
-
     /// Acted on, not drawn — see Unobserved.
     @Environment(\.playerActions) private var host: PlayerHost!
     @Environment(\.modelContext) private var modelContext
@@ -144,12 +137,10 @@ struct WorshipFeedView: View {
                 #if DEBUG
                 .onAppear {
                     if let query = DebugHarness.searchQuery { searchText = query }
-                    #if DEBUG
                     // -uiTestLibraryHistory, -uiTestLibrarySettle: the 곡 목록 open on them.
                     if DebugHarness.args.contains("-uiTestLibraryHistory") || DebugHarness.args.contains("-uiTestLibrarySettle") {
                         showLibrary = true
                     }
-                    #endif
                 }
                 #endif
         }
@@ -243,19 +234,13 @@ struct WorshipFeedView: View {
         var pool: [SongCompletion.Candidate] = []
         // The team's songs: the latest Sunday each was sung, its key, and
         // how often — a song sung ten times is the likelier one.
-        // Every 순서 — a Plan tab's where the team keeps one, else the
-        // Songs tab's — and the Songs tab's days that have no service.
+        // Every 순서, as the song index reads them (SongIndexStore.services):
+        // rehearsals left out, so a rehearsed song is not counted twice,
+        // and a service with an empty 순서 does not hide the Songs tab's.
         var sung: [String: (title: String, day: Date, key: String?, count: Int)] = [:]
-        var days: [Date: [(title: String, key: String?)]] = [:]
-        for service in team.services {
+        for service in SongIndexStore.services(team) {
             let day = Calendar.current.startOfDay(for: service.date)
-            days[day, default: []] += team.plan(for: service).filter { $0.kind == .song }.map { ($0.title, $0.key) }
-        }
-        for (day, list) in team.songs where days[day] == nil {
-            days[day] = list.map { ($0.title, $0.key) }
-        }
-        for (day, list) in days {
-            for song in list {
+            for song in service.songs {
                 let title = PlanSongTitle.split(song.title).title
                 let id = String(String.UnicodeScalarView(SongCompletion.letters(title)))
                 guard !id.isEmpty else { continue }
@@ -841,23 +826,6 @@ struct WorshipFeedView: View {
     /// Enough to browse, finite by design. The feed still ends.
     private static let browseCap = 120
 
-    private func cappedVideos(forChannel channel: Channel) -> [CachedVideo] {
-        allVideos
-            .filter { $0.channelId == channel.youtubeChannelId }
-            .filter { length.matches(seconds: $0.durationSeconds) }
-            .prefix(Self.perSectionCap)
-            .map { $0 }
-    }
-
-    private func cappedVideos(forTopic topic: TopicSearch) -> [CachedVideo] {
-        let needle = topic.query.lowercased()
-        return allVideos
-            .filter { $0.sourceRaw == CachedVideo.Source.topicSearch.rawValue }
-            .filter { $0.title.lowercased().contains(needle) || needle.isEmpty }
-            .prefix(Self.perSectionCap)
-            .map { $0 }
-    }
-
     // MARK: - Actions
 
     private func playable(_ video: CachedVideo) -> PlayableVideo {
@@ -941,36 +909,6 @@ struct WorshipFeedView: View {
 }
 
 // MARK: - Sections
-
-private struct TopicSection: View {
-    let topic: TopicSearch
-    let videos: [CachedVideo]
-    let onSelect: (CachedVideo) -> Void
-
-    private var columns: [GridItem] { FeedGrid.columns }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("From “\(topic.label)”")
-                    .font(.dense(.subheadline).weight(.semibold))
-                Spacer()
-                Text("\(videos.count)")
-                    .font(.dense(.caption).monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 16)
-
-            LazyVGrid(columns: columns, spacing: 16) {
-                ForEach(videos) { video in
-                    Button { onSelect(video) } label: { VideoCard(video: video) }
-                        .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 16)
-        }
-    }
-}
 
 private struct ResultSection: View {
     let title: String

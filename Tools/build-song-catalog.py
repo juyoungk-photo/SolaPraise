@@ -343,6 +343,13 @@ def blog_title_parts(post_title, category_key=None, known_artists=frozenset()):
     """A post's title read as its songs (a medley is several, each with its
     own second titles), the key list, and who and what else it names."""
     text = unicodedata.normalize("NFC", post_title)
+    # 「[악보] 가나다」「[축복송] 가나다」: the blog's tag, not the song.
+    text = re.sub(r"^\s*\[[^\]]*\]\s*", "", text)
+    # 「가나다 4/4」: a time signature; 「가나다 Key up &」: a note.
+    text = re.sub(r"\s+\d{1,2}/\d{1,2}\s*$", "", text)
+    text = re.sub(r"\s+key\s*up\b.*$", "", text, flags=re.I)
+    # 「가나다/라마바」: two songs, as 「+」 would join them.
+    text = re.sub(r"(?<=[가-힣])/(?=[가-힣])", "+", text)
     hymn = None
     m = HYMN.search(text)
     if m:
@@ -520,7 +527,7 @@ def name_like(text):
     return 2 <= len(words) <= 4 and not lower_words
 
 
-def read_head(lines, number_title=False):
+def read_head(lines, number_title=False, number=None):
     """From one page's head lines (with x when read by catalog-page-heads):
     title, number, English titles, second titles, credits, translators,
     scripture. A line that is none of these is left out — lyrics with it."""
@@ -532,6 +539,10 @@ def read_head(lines, number_title=False):
     if number_title:
         for line in lines:
             m = re.match(r"^\s*(\d{1,3})\s*[.,]\s*(.+)$", line["text"])
+            if not m and number is not None:
+                # 「276나를 향한…」「85 일어나라…」: the page's own number,
+                # printed onto the title with no stop after it.
+                m = re.match(r"^\s*(%d)\s*(?=[가-힣])(.+)$" % number, line["text"])
             if m and hangul(m.group(2)) >= 2 and line["y"] < 0.06:
                 title, out["number"] = line, int(m.group(1))
                 out["title"] = tidy(m.group(2))
@@ -541,7 +552,10 @@ def read_head(lines, number_title=False):
         if not candidates:
             return out
         title = max(candidates, key=lambda l: l["h"])
-        out["title"] = tidy(re.sub(r"^\s*\d{1,3}\s*[.,]\s*", "", title["text"]))
+        text = re.sub(r"^\s*\d{1,3}\s*[.,]\s*", "", title["text"])
+        if number is not None:
+            text = re.sub(r"^\s*%d\s*(?=[가-힣])" % number, "", text)
+        out["title"] = tidy(text)
     # The band under the title, down to the first line of chords.
     first_chords = min((l["y"] for l in lines if l["y"] > title["y"] + 0.03 and is_chord_line(l["text"])
                         and len(l["text"]) <= 12), default=title["y"] + 0.17)
@@ -773,7 +787,7 @@ NOT_A_TITLE = re.compile(r"(?i)\bver\b|ver\.|live|official|conference|컨퍼런�
 # A video's title that is no song's: a rehearsal, a vlog, an announcement.
 NOT_A_SONG = re.compile(r"리허설|장면|브이로그|vlog|인터뷰|비하인드|예고|티저|공지|하이라이트|메이킹|오픈|소개|스케치|첼로|"
                         r"(?i:cello|piano solo)|"
-                        r"\.\.|\?|(?i:rehearsal|behind|interview|teaser|trailer|highlight|intro$|outro$)")
+                        r"\.\.|\?|#|(?i:rehearsal|behind|interview|teaser|trailer|highlight|intro$|outro$)")
 
 
 def album_mentions(record, channel, known_artists):
@@ -821,6 +835,8 @@ def album_mentions(record, channel, known_artists):
             if m and name_like(m.group(2)):
                 part = m.group(1)
             part = part.strip(" '\"‘’“”")
+            # 「가나다 (축복송」: a parenthesis the title's length cut off.
+            part = tidy(re.sub(r"\s*\([^)]*$", "", part))
             if not part or NOT_A_SONG.search(part) or len(part) > 30 or norm(part) == norm(channel["name"]):
                 continue
             alts, artists = [], [channel["name"]]
@@ -925,11 +941,11 @@ def cmd_build(config, out_path):
                 continue
             stem = os.path.splitext(name)[0]
             lines = heads.get(book["head_prefix"] + stem) or earlier.get(book["earlier_prefix"] + stem)
-            head = read_head(lines or [], number_title=book.get("number_is_book_number", False))
+            number = int(m.group(1)) if book.get("number_is_book_number") else None
+            head = read_head(lines or [], number_title=book.get("number_is_book_number", False), number=number)
             if not head["title"]:
                 review.append(f"no title: {book['id']} {stem}")
                 continue
-            number = int(m.group(1)) if book.get("number_is_book_number") else None
             if number and head["number"] and head["number"] != number:
                 review.append(f"number differs: {book['id']} {stem} page says {head['number']}")
             record = drafts.get(book["draft_prefix"] + stem)

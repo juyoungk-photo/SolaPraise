@@ -310,6 +310,29 @@ enum CheckSongIndex {
         expect(keyed.search(SongQuery.parse("D"), now: now).contains { $0.id == wind?.id },
                "searching D finds the set list's song")
 
+        // MARK: What a set list names that is not a song
+
+        for line in ["광고", "축도", "중보기도", "곽예시 목사", "Speaker. 김예시 목사", "소예시 인도", "MESSAGE",
+                     "여호수아가 실패한 이유", "영광이란 무엇일까", "분위기 너무 좋아~~"] {
+            expect(SongIndex.songParts(line, channel: nil).isEmpty, "「\(line)」 is not a song")
+        }
+        expect(SongIndex.songParts("새벽의 노래+바람의 기도", channel: nil) == ["새벽의 노래", "바람의 기도"],
+               "a medley joined with no spaces is two songs: \(SongIndex.songParts("새벽의 노래+바람의 기도", channel: nil))")
+        expect(SongIndex.songParts("새벽의 노래 & 바람의 기도", channel: nil) == ["새벽의 노래", "바람의 기도"],
+               "two Korean titles joined with & are two songs")
+        expect(SongIndex.songParts("푸른 언덕 +", channel: nil) == ["푸른 언덕"], "a trailing + adds nothing")
+        for (line, song) in [("Ending. 새벽의 노래", "새벽의 노래"), ("축복. 바람의 기도", "바람의 기도"),
+                             ("결단찬양 푸른 언덕", "푸른 언덕"), ("새벽의 노래 夜明けの歌", "새벽의 노래"),
+                             ("\u{FE0F} 바람의 기도", "바람의 기도"), ("새벽의 노래 찬송가 편곡", "새벽의 노래")] {
+            let read = SongIndex.songParts(line, channel: nil)
+            expect(read == [song], "「\(line)」 is 「\(song)」: \(read)")
+        }
+        expect(SongIndex.songParts("축복", channel: nil) == ["축복"], "「축복」 alone is a song's title")
+        let medleySet = SongIndex.build(library: [], services: [], videos: [SongIndex.Video(videoId: "m", title: "금요 예배",
+                description: "00:00 광고\n02:00 새벽의 노래+바람의 기도 | Key: D\n09:00 곽예시 목사", isSong: false)])
+        expect(medleySet.entries.map(\.title) == ["새벽의 노래", "바람의 기도"] && medleySet.entries.allSatisfy { $0.key == nil },
+               "a set's medley is its two songs, with no key said of either: \(medleySet.entries.map(\.title))")
+
         if failures == 0 { print("all song index checks passed") } else { print("\(failures) failed"); exit(1) }
     }
 }

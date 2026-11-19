@@ -137,6 +137,24 @@ final class SongIndexStore: ObservableObject {
                     "\(source.label) \(built.entries.filter { $0.keys.contains { $0.source == source } || $0.otherKeys[source] != nil }.count)"
                 }
                 print("[SongIndex] said: \(said)")
+                // How the index meets the catalog: each song's match, and
+                // how many the catalog connects it to.
+                if let catalog = SongCatalog.bundled {
+                    var how: [String: Int] = [:]
+                    let known = Set(built.entries.compactMap(\.catalogID))
+                    for entry in built.entries {
+                        guard let found = catalog.match(entry.title) else {
+                            how["없음", default: 0] += 1
+                            print("[SongIndex] uncatalogued \(entry.title) sung \(entry.timesSung(before: Date())) videos \(entry.videos.count)")
+                            continue
+                        }
+                        how[found.how.rawValue, default: 0] += 1
+                        let related = catalog.related(to: found.song)
+                        let inIndex = related.filter { known.contains($0.song.id) }
+                        print("[SongIndex] catalog \(entry.title) → \(found.song.title) [\(found.how.rawValue)] links \(related.count) in-index \(inIndex.count) sung \(entry.timesSung(before: Date()))")
+                    }
+                    print("[SongIndex] catalog match: \(how.sorted { $0.key < $1.key })")
+                }
                 for entry in built.entries where entry.otherKeys[.chart] != nil {
                     print("[SongIndex] chart \(entry.title) — \(entry.otherKeys[.chart]!.name), chosen \(entry.keyFact.map { "\($0.source.label) \($0.key.name)" } ?? "-")")
                 }
@@ -226,11 +244,20 @@ extension SongIndex.Built {
     /// rule (exact, never one letter off). Lent only: KnownKey would join
     /// by the index's looser prefix rule, and the catalog adds no songs.
     mutating func lend(_ catalog: SongCatalog) {
-        for i in entries.indices where entries[i].otherKeys[.catalog] == nil {
-            guard let song = catalog.match(entries[i].title)?.song,
-                  let key = catalog.lentKey(song).flatMap(SongKey.init) else { continue }
-            entries[i].otherKeys[.catalog] = key
+        for i in entries.indices {
+            guard let song = catalog.match(entries[i].title)?.song else { continue }
+            entries[i].catalogID = song.id
+            if entries[i].otherKeys[.catalog] == nil, let key = catalog.lentKey(song).flatMap(SongKey.init) {
+                entries[i].otherKeys[.catalog] = key
+            }
         }
+    }
+
+    /// The song the index has for a catalog song: the one the catalog
+    /// matched, under whichever title the team knows it by — 「새벽 별
+    /// 노래」 for the catalog's 「별빛 아래 서서」.
+    func entry(catalog id: String) -> SongIndex.Entry? {
+        entries.first { $0.catalogID == id }
     }
 }
 

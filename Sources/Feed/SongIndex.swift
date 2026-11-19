@@ -137,6 +137,9 @@ enum SongIndex {
         var videos: [String] = []
         var libraryRow: Int?
         var artist: String = ""
+        /// The song catalog's song it is (SongCatalog), when the catalog
+        /// knows it under any of its titles.
+        var catalogID: String?
 
         var themes: [String] { confirmedThemes + suggestedThemes }
         /// The key to choose it by: the team's, else the song's own, else
@@ -192,32 +195,83 @@ enum SongIndex {
         SongSearchSuggestions.normalised(PlanSongTitle.split(title).title)
     }
 
-    /// A title is not a song when it is far too long to be one, or when
-    /// the app could read nothing out of it.
     /// The song a video's title or a set list's line names, or nil when
     /// it names none — a dated meeting, a notice, 「말씀 : 누구」 — or is a
     /// caption or a theme (isSentence). 「결단찬양 : 우물가의 여인처럼」 is
     /// the song after its place in the service.
     static func songLine(_ raw: String, channel: String?) -> String? {
-        let line = raw.replacingOccurrences(of: #"^\s*(?:결단|헌신|헌금|파송|입례|여는|마무리)\s*찬양\s*[:：]\s*"#,
-                                            with: "", options: .regularExpression)
+        let parts = songParts(raw, channel: channel)
+        return parts.isEmpty ? nil : parts.joined(separator: " + ")
+    }
+
+    /// The songs a video's title or a set list's line names, each alone:
+    /// 「소원+밀알」 and 「먼저 그 나라와 & 하나님의 공의」 are two. None for
+    /// a part of the service (「광고」「축도」「곽○○ 목사」), a caption or a
+    /// question, a dated meeting.
+    static func songParts(_ raw: String, channel: String?) -> [String] {
+        var line = String(String.UnicodeScalarView(raw.unicodeScalars.filter { !(0xFE00...0xFE0F).contains($0.value) }))
+        // A place in the service before the song: 「결단찬양 : 곡」「Ending. 곡」
+        // 「축복. 곡」「결단찬양 곡」.
+        line = line.replacingOccurrences(
+            of: #"^\s*(?:(?:결단|헌신|헌금|파송|입례|여는|마무리|엔딩)\s*찬양|결단|헌신|파송|입례|엔딩|오프닝|축복|ending|opening|intro|outro|speaker)\s*[.:：]\s*"#,
+            with: "", options: [.regularExpression, .caseInsensitive])
+        line = line.replacingOccurrences(of: #"^\s*(?:결단|헌신|헌금|파송|입례|여는|마무리|엔딩)\s*찬양\s+(?=\S)"#,
+                                         with: "", options: .regularExpression)
+        // A Japanese title beside the Korean — 「꽃들도 花も」 — is the same song.
+        line = line.replacingOccurrences(of: #"[\p{Hiragana}\p{Katakana}\p{Han}][\p{Hiragana}\p{Katakana}\p{Han}ー・\s]*"#,
+                                         with: " ", options: .regularExpression)
         let split = PlanSongTitle.split(line, channel: channel)
-        guard split.isRead, !isSentence(split.title) else { return nil }
-        return split.title
+        guard split.isRead else { return [] }
+        var parts: [String] = []
+        for piece in split.title.components(separatedBy: "+") {
+            // 「가나다 & 라마바」: two Korean titles; 「Me & You」 is one.
+            let halves = piece.components(separatedBy: " & ")
+            let both = halves.count > 1 && halves.allSatisfy { half in
+                half.unicodeScalars.filter { (0xAC00...0xD7A3).contains($0.value) }.count >= 2
+            }
+            for half in both ? halves : [piece] {
+                let song = half
+                    .replacingOccurrences(of: #"\s*(?:찬송가\s*)?편곡$|\s+메들리$"#, with: "", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespaces)
+                guard !song.isEmpty, !isSentence(song), !isServicePart(song), !parts.contains(song) else { continue }
+                parts.append(song)
+            }
+        }
+        return parts
+    }
+
+    /// What a set list names that is the service, not a song in it.
+    private static let serviceParts: Set<String> = [
+        "광고", "기도", "축도", "헌금", "말씀", "설교", "폐회", "개회", "중보기도", "결단기도", "마무리기도",
+        "합심기도", "대표기도", "적용", "강의", "메시지", "message", "intro", "outro", "opening", "ending",
+        "엔딩", "오프닝", "인트로", "예배시작", "노래시작", "예배인도", "예배를시작합니다", "블레싱타임",
+        "엔딩찬양", "메시지간증", "간증", "선교사", "사도신경", "주기도문", "입례송", "환영", "교제", "나눔"
+    ]
+
+    /// 「광고」「축도」, and someone named by their office: 「곽○○ 목사」
+    /// 「소○○ 인도」.
+    static func isServicePart(_ title: String) -> Bool {
+        if serviceParts.contains(SongSearchSuggestions.normalised(title)) { return true }
+        return title.range(of: #"^[가-힣]{2,4}\s*(?:목사|간사|교수|전도사|선교사|장로|강사|인도)님?$"#,
+                           options: .regularExpression) != nil
     }
 
     /// Read from a video, but not a song's title: a Short's caption —
     /// long, or punctuated like a sentence, 「우리 함께 찬양하며 걸어갈 이
     /// 길을, 기쁨과 믿음으로 함께 갑시다」 — or a service's theme, 「화목제 :
-    /// 하나님과 더욱 친밀하게」. Each song of a medley is judged alone.
+    /// 하나님과 더욱 친밀하게」, or a sermon's question, 「… 무엇일까」.
+    /// Each song of a medley is judged alone.
     static func isSentence(_ title: String) -> Bool {
         title.components(separatedBy: "+").contains { part in
             let part = part.trimmingCharacters(in: .whitespaces)
-            return part.count > 30 || part.contains(" : ") || part.contains(": ")
+            return part.count > 30 || part.contains(" : ") || part.contains(": ") || part.contains("~~")
                 || part.count > 20 && part.rangeOfCharacter(from: CharacterSet(charactersIn: ",?!…~.")) != nil
+                || part.range(of: #"(?:일까|나요|는가|까요)$"#, options: .regularExpression) != nil
+                || part.count >= 10 && part.hasSuffix("이유")
         }
     }
 
+    /// A title is not a song when it is empty or far too long to be one.
     private static func usable(_ title: String) -> Bool {
         let trimmed = title.trimmingCharacters(in: .whitespaces)
         return !trimmed.isEmpty && trimmed.count <= 40
@@ -310,8 +364,9 @@ enum SongIndex {
         for video in newestFirst where video.isSong {
             // A title no song could be read out of — a dated meeting, a
             // notice, a sermon — is not a song, unless someone named it one.
-            guard let title = video.chosenTitle ?? songLine(video.title, channel: video.channel) else { continue }
-            let parts = title.components(separatedBy: " + ")
+            let parts = video.chosenTitle.map { $0.components(separatedBy: " + ") }
+                ?? songParts(video.title, channel: video.channel)
+            guard !parts.isEmpty else { continue }
             for part in parts {
                 guard let index = add(part) else { continue }
                 if !entries[index].videos.contains(video.videoId) { entries[index].videos.append(video.videoId) }
@@ -339,9 +394,14 @@ enum SongIndex {
             guard let description = video.description else { continue }
             for item in WorshipSetParser.parse(description) {
                 // 「예배 인도 : 누구」「[말씀]」 are in the list too.
-                guard let song = songLine(item.title, channel: video.channel), let index = add(song) else { continue }
-                if entries[index].otherKeys[.video] == nil, let key = item.key.flatMap(SongKey.init) {
-                    entries[index].otherKeys[.video] = key
+                let parts = songParts(item.title, channel: video.channel)
+                for song in parts {
+                    guard let index = add(song) else { continue }
+                    // A medley's one key is said of none of its songs.
+                    if parts.count == 1, entries[index].otherKeys[.video] == nil,
+                       let key = item.key.flatMap(SongKey.init) {
+                        entries[index].otherKeys[.video] = key
+                    }
                 }
             }
         }

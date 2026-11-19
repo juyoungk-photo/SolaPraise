@@ -140,9 +140,5 @@ enum TeamSheetSource {
         if let local = ReadingSettings.teamSheetId, !local.isEmpty { return local }
         return AppSecrets.teamSheetId
     }
-
-    static var isFromBuild: Bool {
-        (ReadingSettings.teamSheetId?.isEmpty ?? true) && AppSecrets.teamSheetId != nil
-    }
 }
 

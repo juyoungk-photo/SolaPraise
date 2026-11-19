@@ -58,48 +58,6 @@ struct ChannelJumpBar: View {
     }
 }
 
-/// Genre filters applied to what is already cached.
-///
-/// Deliberately NOT searches: a saved topic search costs 100 units per run,
-/// so a row of genre chips that searched would drain the daily budget in a
-/// few taps. These filter titles locally — free, instant, offline.
-enum WorshipGenre: String, CaseIterable, Identifiable {
-    case all, hymn, ccm, worship, piano, prayer, instrumental
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .all:          return "전체"
-        case .hymn:         return "찬송가"
-        case .ccm:          return "CCM"
-        case .worship:      return "경배와찬양"
-        case .piano:        return "피아노"
-        case .prayer:       return "기도"
-        case .instrumental: return "연주"
-        }
-    }
-
-    /// Title keywords. Matching is case-insensitive.
-    var keywords: [String] {
-        switch self {
-        case .all:          return []
-        case .hymn:         return ["찬송", "찬송가", "hymn"]
-        case .ccm:          return ["CCM", "복음성가"]
-        case .worship:      return ["경배", "워십", "worship", "예배"]
-        case .piano:        return ["피아노", "piano", "건반"]
-        case .prayer:       return ["기도", "묵상", "prayer"]
-        case .instrumental: return ["연주", "instrumental", "MR", "반주"]
-        }
-    }
-
-    func matches(_ title: String) -> Bool {
-        guard self != .all else { return true }
-        let lower = title.lowercased()
-        return keywords.contains { lower.contains($0.lowercased()) }
-    }
-}
-
 /// A filter chip: filled when selected. Shared by 찬양's filter row and the
 /// year row on a channel page, so a filter looks like a filter everywhere.
 struct FilterChip: View {

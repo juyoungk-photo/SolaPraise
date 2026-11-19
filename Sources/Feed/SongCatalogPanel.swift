@@ -24,15 +24,18 @@ import SwiftUI
 
 struct SongCatalogPanel: View {
     let title: String
-    /// A song it connects to was tapped: that song's catalog title.
-    var onOpen: (String) -> Void = { _ in }
+    /// The catalog's song, when the caller already knows it — the index
+    /// matched it under the team's title (SongIndex.Entry.catalogID).
+    var songID: String? = nil
+    /// A song it connects to was tapped.
+    var onOpen: (SongCatalog.Song) -> Void = { _ in }
     /// Play a video of the song: its id and the song's title.
     var onPlay: ((String, String) -> Void)? = nil
     var catalog: SongCatalog? = SongCatalog.bundled
 
     var body: some View {
-        if let catalog, let found = catalog.match(title) {
-            content(catalog, found.song)
+        if let catalog, let song = songID.flatMap(catalog.song) ?? catalog.match(title)?.song {
+            content(catalog, song)
         }
     }
 
@@ -152,7 +155,7 @@ struct SongCatalogPanel: View {
                 .font(.dense(.subheadline).weight(.semibold))
                 .padding(.top, 2)
             ForEach(related) { item in
-                Button { onOpen(item.song.title) } label: {
+                Button { onOpen(item.song) } label: {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.song.title)
@@ -211,14 +214,16 @@ struct SongCatalogSheet: View {
     var onPlay: ((String, String) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
-    @State private var trail: [String] = []
+    /// The catalog songs followed from it, by id: a title two songs share
+    /// would open the wrong one again.
+    @State private var trail: [SongCatalog.Song] = []
 
-    private var current: String { trail.last ?? title }
+    private var current: String { trail.last?.title ?? title }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                SongCatalogPanel(title: current, onOpen: { trail.append($0) }, onPlay: onPlay)
+                SongCatalogPanel(title: current, songID: trail.last?.id, onOpen: { trail.append($0) }, onPlay: onPlay)
                     .padding(.vertical, 12)
             }
             .navigationTitle(current)

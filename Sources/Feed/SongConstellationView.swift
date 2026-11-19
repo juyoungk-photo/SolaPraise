@@ -97,8 +97,14 @@ struct SongConstellationView: View {
 
                 facts(entry)
                 actions(entry)
-                SongCatalogPanel(title: entry.title, onOpen: { title in
-                    if let other = store.built.entry(titled: title) { trail.append(other.id) } else { catalogSong = title }
+                // A song the team knows under another title opens here, in
+                // its 별자리; one it does not, on a sheet of the catalog's.
+                SongCatalogPanel(title: entry.title, songID: entry.catalogID, onOpen: { song in
+                    if let other = store.built.entry(catalog: song.id) ?? store.built.entry(titled: song.title) {
+                        trail.append(other.id)
+                    } else {
+                        catalogSong = song.title
+                    }
                 }, onPlay: { video, title in
                     host.play(queue: [store.playable(video, title: title)], startIndex: 0, purpose: .worship)
                 })
