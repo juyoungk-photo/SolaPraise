@@ -24,3 +24,7 @@ Package.resolved
 
 # Python bytecode from Tools/ml
 __pycache__/
+
+# The song catalog: titles and credits of songs, made from data kept outside
+# this public repository by Tools/build-song-catalog.sh. Never commit it.
+Resources/song-catalog.json

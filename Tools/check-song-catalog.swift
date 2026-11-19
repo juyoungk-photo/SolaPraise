@@ -1,0 +1,196 @@
+//
+//  check-song-catalog.swift
+//  SolaPraise
+//
+//  Checks how the song catalog (SongCatalog) joins a title to a song:
+//  spacing and punctuation do not matter, a second title or an English one
+//  joins, a title in parentheses or beside its English half joins — and a
+//  title one letter off, or one two songs share, joins nothing. Also the
+//  scripture lines songbooks print, and the songs the catalog connects.
+//  Titles, names and references here are made up.
+//
+//  WHY THIS EXISTS: every one of these fails quietly. A near title joined
+//  lends a song another song's 원키; an English title two songs share
+//  joins a video to the wrong one; a scripture line misread is a song
+//  missing under its psalm. None of it raises an error — the song just
+//  says something untrue.
+//
+//  With a catalog and a list of titles (one a line), it also says how many
+//  of the titles the catalog has, and how — the titles themselves stay
+//  out of the output unless --list is given:
+//      /tmp/songcatalog Resources/song-catalog.json titles.txt [--list]
+//
+//  Run:
+//      swiftc -O -o /tmp/songcatalog \
+//          Sources/Feed/SongSearchSuggestions.swift Sources/Bible/ScriptureReference.swift \
+//          Sources/Feed/SongCatalog.swift Tools/check-song-catalog.swift
+//      /tmp/songcatalog
+//
+
+import Foundation
+
+/// What ScriptureReference needs of the Bible's models, as
+/// check-scripture-reference.swift stands it in: the rest of BibleModels
+/// needs the reading settings and the app.
+enum Psalms { static let chapterCount = 150 }
+
+@main
+enum CheckSongCatalog {
+    static var failures = 0
+    static func expect(_ condition: Bool, _ what: String) {
+        if !condition {
+            failures += 1
+            print("FAIL: \(what)")
+        }
+    }
+
+    static let fixture = #"""
+    {"version":1,"made":"2026-01-01",
+     "sources":[{"id":"b","kind":"blog","name":"블로그","postURL":"https://example.com/{post}"},
+                {"id":"k","kind":"book","name":"노래책 1집","short":"노래책1"},
+                {"id":"v1","kind":"channel","name":"가상 찬양팀"}],
+     "songs":[
+      {"id":"c0001","title":"새벽 별 노래","variants":["별빛 아래 서서"],"english":["Morning Star Song"],
+       "by":["홍길동"],"keys":["G","A"],"originalKey":"A","medley":["c0002"],"scripture":["시 19:1"],
+       "books":[{"book":"k","no":12}],
+       "charts":[{"src":"b","post":7,"keys":["G","A"],"orig":"A"},{"src":"k","no":12,"keys":["G"]}]},
+      {"id":"c0002","title":"푸른 들판 지나","by":["홍길동"],"keys":["E"],"scripture":["시편 19편"],
+       "medley":["c0001"],"charts":[{"src":"b","post":8,"medley":true}]},
+      {"id":"c0003","title":"작은 빛 하나","english":["Morning Star Song"],"charts":[{"src":"b","post":9}]},
+      {"id":"c0004","title":"승리의 깃발","charts":[{"src":"k","no":40}],"books":[{"book":"k","no":40}]},
+      {"id":"c0005","title":"승리의 깃발을","charts":[{"src":"k","no":41}],"books":[{"book":"k","no":41}]},
+      {"id":"c0006","title":"같은 이름","charts":[{"src":"b","post":10}]},
+      {"id":"c0007","title":"다른 노래","variants":["같은 이름","둘이 함께"],"charts":[{"src":"b","post":11}]},
+      {"id":"c0008","title":"세 번째 노래","variants":["둘이 함께"],"english":["Morning"],
+       "by":["작자미상"],"scripture":["요일 1:5, 시 123:1","요 10:11,14"],"charts":[{"src":"b","post":12}]},
+      {"id":"c0009","title":"마지막 곡","by":["작자미상"],"charts":[{"src":"b","post":13}],
+       "albums":[{"ch":"v1","list":"PL1","title":"첫 앨범","year":2024,"track":1,"video":"vid1"},
+                 {"ch":"v1","list":"PL2","title":"둘째 앨범","year":2025,"track":3,"video":"vid2"}],
+       "sung":[{"ch":"v1","video":"vid2","year":2025}]},
+      {"id":"c0010","title":"앨범 동무","charts":[],"albums":[{"ch":"v1","list":"PL1","title":"첫 앨범","year":2024,"track":2,"video":"vid3"}],
+       "sung":[{"ch":"v1","video":"vid3","year":2024}]}
+     ]}
+    """#
+
+    static func main() {
+        let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("--") }
+        if args.count >= 2 {
+            report(catalogPath: args[args.startIndex], titlesPath: args[args.startIndex + 1],
+                   list: CommandLine.arguments.contains("--list"))
+            return
+        }
+        guard let catalog = try? SongCatalog(data: Data(fixture.utf8)) else {
+            print("FAIL: the fixture does not decode")
+            exit(1)
+        }
+        func id(_ title: String) -> String? { catalog.match(title)?.song.id }
+        func how(_ title: String) -> SongCatalog.How? { catalog.match(title)?.how }
+
+        // Spacing, punctuation and case are not the song.
+        expect(id("새벽 별 노래") == "c0001" && how("새벽 별 노래") == .title, "own title")
+        expect(id("새벽별노래") == "c0001", "written solid")
+        expect(id("새벽, 별 노래!") == "c0001", "punctuation")
+        expect(id("  새벽 별   노래 ") == "c0001", "extra spacing")
+        // A second title joins; so does an English title one song has.
+        expect(id("별빛 아래 서서") == "c0001" && how("별빛 아래 서서") == .variant, "second title")
+        expect(id("별빛아래서서") == "c0001", "second title solid")
+        // Pieces: outside the parentheses, inside them, the Korean half.
+        expect(id("새벽 별 노래 (Live)") == "c0001" && how("새벽 별 노래 (Live)") == .part, "a version in parentheses")
+        expect(id("모르는 제목 (별빛 아래 서서)") == "c0001", "the second title in parentheses")
+        expect(id("새벽 별 노래 [찬송가 12장]") == "c0001", "a hymn number in brackets")
+        expect(id("푸른 들판 지나 Green Fields") == "c0002", "the Korean half beside an English one")
+        // One letter off is another song — two numbers in one songbook.
+        expect(id("승리의 깃발") == "c0004", "the shorter of two near titles")
+        expect(id("승리의 깃발을") == "c0005", "the longer of two near titles")
+        expect(id("승리의 깃발들") == nil, "one letter off joins nothing")
+        expect(id("승리의 깃") == nil, "a title cut short joins nothing")
+        // A title two songs share: the one it is the title of, else neither.
+        expect(id("같은 이름") == "c0006", "a title is its own song's before another's second title")
+        expect(id("둘이 함께") == nil, "a second title two songs share joins neither")
+        // English: two songs translated from one original share it — neither
+        // is joined by it; one word joins nothing at all.
+        expect(id("Morning Star Song") == nil, "an English title two songs share")
+        expect(id("Morning") == nil, "a one-word English title")
+        expect(id("") == nil && id("가") == nil, "nothing, or one letter")
+
+        // Keys, books, charts.
+        let first = catalog.song("c0001")!, second = catalog.song("c0002")!
+        expect(catalog.lentKey(first) == "A", "the key a chart marks as its own comes first")
+        expect(catalog.lentKey(second) == "E", "else the key most charts are in")
+        expect(catalog.lentKey(catalog.song("c0006")!) == nil, "no key, none lent")
+        expect(catalog.bookLabels(first) == ["노래책1 12"], "a songbook by its short name and number")
+        expect(catalog.chartCounts(first) == (1, 1), "one post and one book")
+        expect(catalog.page(first.charts[0])?.absoluteString == "https://example.com/7", "a post's page")
+        expect(catalog.page(first.charts[1]) == nil, "a book has no page")
+
+        // Scripture as songbooks print it.
+        let two = SongCatalog.passages("요일 1:5, 시 123:1")
+        expect(two.map(\.koreanBook) == ["요한일서", "시편"] && two.map(\.chapter) == [1, 123],
+               "two references, one in a short form the feed's reader does not take: \(two.map(\.display))")
+        expect(SongCatalog.passages("요 10:11,14").map(\.display) == ["요한복음 10:11"], "a verse after a comma adds nothing")
+        expect(SongCatalog.passages("시편 100편").map(\.chapter) == [100], "a psalm by number")
+        expect(SongCatalog.passages("습 3:14-20").first?.verses == "14-20", "a minor prophet, verses kept")
+        expect(SongCatalog.passages("Intro").isEmpty && SongCatalog.passages("").isEmpty, "not a reference")
+        expect(catalog.passages(catalog.song("c0008")!).count == 3, "every line of a song's scripture")
+        expect(catalog.songs(onChapter: "Psalm", 19).map(\.id) == ["c0001", "c0002"], "songs over one psalm")
+
+        // What goes with what: each song once, under its strongest link.
+        let related = catalog.related(to: first)
+        expect(related.map(\.song.id) == ["c0002", "c0003"], "medley, then another translation: \(related.map(\.song.id))")
+        expect(related.first?.link == .medley, "a medley is the strongest link")
+        expect(related.last?.link == .original && related.last?.reason == "Morning Star Song", "the original shared")
+        let back = catalog.related(to: second)
+        expect(back.first?.song.id == "c0001" && back.first?.link == .medley, "a medley both ways")
+        let last = catalog.song("c0009")!
+        let onAlbum = catalog.related(to: last)
+        expect(onAlbum.map(\.song.id) == ["c0010"] && onAlbum.first?.link == .album && onAlbum.first?.reason == "첫 앨범",
+               "one album's songs go together; 「작자미상」 connects no one: \(onAlbum.map(\.song.id))")
+        expect(catalog.video(last) == "vid2", "the newest album's track to play")
+        expect(catalog.teams(last) == ["가상 찬양팀"], "the team that sang it")
+        expect(catalog.albumLabels(last) == ["가상 찬양팀 · 첫 앨범 (2024)", "가상 찬양팀 · 둘째 앨범 (2025)"], "album labels")
+        expect(catalog.song("c0010")!.charts.isEmpty && catalog.lentKey(catalog.song("c0010")!) == nil,
+               "a song only a channel sang: no chart, no key")
+
+        if failures == 0 {
+            print("ok — song catalog: matching, keys, scripture and links")
+        } else {
+            print("\(failures) failure(s)")
+            exit(1)
+        }
+    }
+
+    /// How many of a list of titles the catalog has, and how. Titles are
+    /// printed only with --list: they are a team's, not this repository's.
+    static func report(catalogPath: String, titlesPath: String, list: Bool) {
+        guard let data = FileManager.default.contents(atPath: catalogPath),
+              let catalog = try? SongCatalog(data: data),
+              let text = try? String(contentsOfFile: titlesPath, encoding: .utf8) else {
+            print("cannot read \(catalogPath) or \(titlesPath)")
+            exit(2)
+        }
+        let titles = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        var hows: [String: Int] = [:]
+        var songs = Set<String>()
+        var withKey = 0, withBook = 0, withEnglish = 0, withScripture = 0, withLinks = 0
+        for title in titles {
+            guard let found = catalog.match(title) else {
+                hows["none", default: 0] += 1
+                if list { print("  -  \(title)") }
+                continue
+            }
+            hows[found.how.rawValue, default: 0] += 1
+            songs.insert(found.song.id)
+            if catalog.lentKey(found.song) != nil { withKey += 1 }
+            if found.song.books?.isEmpty == false { withBook += 1 }
+            if found.song.english?.isEmpty == false { withEnglish += 1 }
+            if found.song.scripture?.isEmpty == false { withScripture += 1 }
+            if !catalog.related(to: found.song).isEmpty { withLinks += 1 }
+            if list { print("  \(found.how.rawValue.prefix(1))  \(title)  →  \(found.song.title)") }
+        }
+        let matched = titles.count - (hows["none"] ?? 0)
+        print("catalog \(catalog.songs.count) songs; titles \(titles.count); matched \(matched) (\(songs.count) songs)")
+        print("by: \(hows.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
+        print("of the matched: key \(withKey), songbook \(withBook), English \(withEnglish), scripture \(withScripture), linked \(withLinks)")
+    }
+}

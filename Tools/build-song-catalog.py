@@ -1,0 +1,1238 @@
+#!/usr/bin/env python3
+"""
+build-song-catalog.py — one catalog of the songs collected for the chord
+reader: their titles and what is known about each, for the app to connect
+and recommend songs by.
+
+WHY: the blog lists and songbook pages gathered to train the chord reader
+name some 1,300 songs, with keys, English titles, composers, songbook
+numbers and scripture lines. Each source says part of it, in its own
+spelling. Merged, they are what the 찬양 tab needs to say "this song is
+also called …", "its 원키 is …", "these share a composer".
+
+THE DATA STAYS OUT OF GIT. The repository is public: no song titles,
+songbook or blog names, URLs or score content may be committed. So:
+  • which sources to read, and their names, are in a config kept beside
+    the pages (default: $SOLAPRAISE_TESTDATA/catalog/sources.json);
+  • the catalog is written to Resources/song-catalog.json, which is
+    gitignored and bundled into the app when present (SongCatalog.swift);
+  • a review of every merge and every dropped line goes beside the config.
+
+Steps (Tools/build-song-catalog.sh runs all three):
+  python3 -I Tools/build-song-catalog.py pages CONFIG > pages.tsv
+  /tmp/catalog-heads pages.tsv > heads.jsonl      (Tools/catalog-page-heads.swift)
+  python3 -I Tools/build-song-catalog.py build CONFIG [OUT]
+
+Sealed test pages (split.json) are not sent to OCR again; the titles read
+from them earlier are used as they were. Chords come from the Claude
+drafts only as features — a key, a vocabulary — never as a chart.
+"""
+
+import csv
+import glob
+import json
+import os
+import re
+import sys
+import unicodedata
+from collections import Counter, defaultdict
+
+csv.field_size_limit(1 << 30)
+
+# ---------------------------------------------------------------------------
+# Config
+
+def load_config(path):
+    with open(os.path.expanduser(path), encoding="utf-8") as f:
+        config = json.load(f)
+    root = os.path.expanduser(config["root"])
+    config["_root"] = root
+    config["_dir"] = os.path.dirname(os.path.abspath(os.path.expanduser(path)))
+    return config
+
+
+def at(config, rel):
+    return os.path.join(config["_root"], rel)
+
+
+def sealed(config):
+    """Song groups sealed on the blogs, and page files sealed per book."""
+    with open(at(config, config["split"]), encoding="utf-8") as f:
+        split = json.load(f)
+    groups = set(split.get("sealed_groups", []))
+    pages = defaultdict(set)
+    for key, book in split.get("songbook_sealed", {}).get("books", {}).items():
+        pages[key] = set(book.get("pages", []))
+    return groups, pages
+
+
+def read_list(path):
+    with open(path, encoding="utf-8") as f:
+        return list(csv.DictReader(f, delimiter="\t"))
+
+
+def manifest(config, blog):
+    path = os.path.join(at(config, blog["pages"]), "manifest.tsv")
+    return read_list(path) if os.path.exists(path) else []
+
+# ---------------------------------------------------------------------------
+# pages: what to send to OCR
+
+def cmd_pages(config):
+    groups, sealed_pages = sealed(config)
+    out = []
+    for blog in config["blogs"]:
+        first = {}
+        for row in manifest(config, blog):
+            if row.get("kind") != "image" or row.get("status") != "ok":
+                continue
+            if row["song_group"] in groups:
+                continue
+            post = row["post_id"]
+            if post not in first or row["file"] < first[post]:
+                first[post] = row["file"]
+        for post, rel in sorted(first.items(), key=lambda kv: int(kv[0])):
+            stem = os.path.splitext(os.path.basename(rel))[0].split("_")[0]
+            out.append((f"{blog['head_prefix']}{post}-{stem}", os.path.join(at(config, blog["pages"]), rel)))
+    for book in config["books"]:
+        pattern = re.compile(book["file"])
+        for name in sorted(os.listdir(at(config, book["pages"]))):
+            if not pattern.match(name) or name in sealed_pages.get(book["sealed_key"], set()):
+                continue
+            stem = os.path.splitext(name)[0]
+            out.append((f"{book['head_prefix']}{stem}", os.path.join(at(config, book["pages"]), name)))
+    for name, path in out:
+        print(f"{name}\t{path}")
+
+
+# ---------------------------------------------------------------------------
+# Chords: a key and a vocabulary, from the Claude drafts
+
+LETTER = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+MAJOR_NAMES = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+MINOR_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B"]
+CHORD = re.compile(r"^([A-G])([#b♯♭]?)(.*)$")
+
+
+def parse_chord(text):
+    """(root, quality, tags) or None. quality: maj, min, dim, aug, sus, pow."""
+    text = text.strip().replace("♯", "#").replace("♭", "b")
+    main = text.split("/")[0]
+    m = CHORD.match(main)
+    if not m:
+        return None
+    root = (LETTER[m.group(1)] + (1 if m.group(2) == "#" else -1 if m.group(2) == "b" else 0)) % 12
+    rest = m.group(3)
+    tags = set()
+    if "/" in text:
+        tags.add("slash")
+    low = rest.lower()
+    if low.startswith(("maj", "ma7", "m7+", "△", "^")) or low.startswith("M"):
+        quality = "maj"
+        if "7" in low or "9" in low:
+            tags.add("maj7")
+    elif low.startswith("dim") or low.startswith("°") or low.startswith("o"):
+        quality = "dim"
+        tags.add("dim")
+    elif low.startswith("aug") or low.startswith("+"):
+        quality = "aug"
+        tags.add("aug")
+    elif rest.startswith("m") and not rest.startswith("maj"):
+        quality = "min"
+        if "7" in rest and "maj7" not in low and "m7b5" not in low:
+            tags.add("m7")
+        if "b5" in low or "ø" in low:
+            tags.add("dim")
+    elif low.startswith("sus"):
+        quality = "sus"
+        tags.add("sus")
+    else:
+        quality = "maj"
+        if low.startswith("7") or low.startswith("9") or low.startswith("13"):
+            tags.add("7")
+    if "sus" in low:
+        tags.add("sus")
+    if "add" in low or low.startswith("2") or low.startswith("6"):
+        tags.add("add")
+    return root, quality, tags
+
+
+# Major-key degrees by semitone above the tonic and triad quality.
+DEGREE = {
+    (0, "maj"): "I", (2, "min"): "ii", (4, "min"): "iii", (5, "maj"): "IV", (7, "maj"): "V",
+    (9, "min"): "vi", (11, "dim"): "vii°", (10, "maj"): "bVII", (8, "maj"): "bVI", (5, "min"): "iv",
+    (2, "maj"): "II", (4, "maj"): "III", (9, "maj"): "VI", (11, "maj"): "VII", (3, "maj"): "bIII",
+    (0, "min"): "i", (7, "min"): "v", (1, "maj"): "bII",
+    (0, "sus"): "I", (5, "sus"): "IV", (7, "sus"): "V", (2, "sus"): "ii", (9, "sus"): "vi",
+}
+WEIGHT = {"I": 3.0, "IV": 2.0, "V": 2.2, "vi": 1.4, "ii": 1.3, "iii": 0.8, "vii°": 0.4,
+          "bVII": 0.3, "II": 0.3, "III": 0.2, "VI": 0.1, "iv": 0.2}
+
+
+def key_of(chords):
+    """The major key whose degrees explain the chords best, else None —
+    and whether the song sits in its relative minor."""
+    parsed = [p for p in (parse_chord(c) for c in chords) if p]
+    if len(parsed) < 4:
+        return None
+    best = None
+    for tonic in range(12):
+        score = 0.0
+        for i, (root, quality, _) in enumerate(parsed):
+            degree = DEGREE.get(((root - tonic) % 12, quality))
+            score += WEIGHT.get(degree, -1.0)
+        first = DEGREE.get(((parsed[0][0] - tonic) % 12, parsed[0][1]))
+        last = DEGREE.get(((parsed[-1][0] - tonic) % 12, parsed[-1][1]))
+        if first == "I":
+            score += 4
+        if last == "I":
+            score += 4
+        if first == "vi" and last == "vi":
+            score += 3
+        if best is None or score > best[0]:
+            best = (score, tonic)
+    tonic = best[1]
+    counts = Counter(DEGREE.get(((r - tonic) % 12, q)) for r, q, _ in parsed)
+    first = DEGREE.get(((parsed[0][0] - tonic) % 12, parsed[0][1]))
+    last = DEGREE.get(((parsed[-1][0] - tonic) % 12, parsed[-1][1]))
+    minor = first == "vi" and last == "vi" and counts["vi"] >= counts["I"]
+    return ((tonic + 9) % 12, True) if minor else (tonic, False)
+
+
+def key_name(key):
+    tonic, minor = key
+    return (MINOR_NAMES[tonic] + "m") if minor else MAJOR_NAMES[tonic]
+
+
+def parse_key(text):
+    """'G', 'Bb', 'F#m', 'Ebm' → (tonic, minor)."""
+    m = re.match(r"^([A-G])([#b♯♭]?)(m?)$", text.strip())
+    if not m:
+        return None
+    tonic = (LETTER[m.group(1)] + (1 if m.group(2) in "#♯" and m.group(2) else -1 if m.group(2) in ("b", "♭") else 0)) % 12
+    return tonic, m.group(3) == "m"
+
+
+def signature(chords, key):
+    """Degrees used (share), flavour tags and a level, in the key given."""
+    parsed = [p for p in (parse_chord(c) for c in chords) if p]
+    if not parsed or key is None:
+        return None
+    tonic = key[0] if not key[1] else (key[0] + 3) % 12   # read minor songs in their relative major
+    degrees = Counter()
+    tags = Counter()
+    distinct = set()
+    for (root, quality, t), raw in zip(parsed, [c for c in chords if parse_chord(c)]):
+        degree = DEGREE.get(((root - tonic) % 12, quality), "other")
+        degrees[degree] += 1
+        for tag in t:
+            tags[tag] += 1
+        distinct.add(raw.split("/")[0].replace("♯", "#").replace("♭", "b"))
+    total = sum(degrees.values())
+    borrowed = sum(degrees[d] for d in ("bVII", "bVI", "iv", "bIII", "bII", "i", "v"))
+    secondary = sum(degrees[d] for d in ("II", "III", "VI", "VII"))
+    flavours = sorted(t for t, n in tags.items() if n >= 2 or t in ("dim", "aug"))
+    if borrowed >= 2:
+        flavours.append("borrowed")
+    if secondary >= 2:
+        flavours.append("secondary")
+    rich = {"maj7", "dim", "aug", "borrowed", "secondary"} & set(flavours)
+    level = "easy" if len(distinct) <= 7 and not rich else "rich" if len(rich) >= 2 or len(distinct) > 14 else "medium"
+    order = ["I", "ii", "iii", "IV", "V", "vi", "vii°", "II", "III", "VI", "VII", "bVII", "bVI", "iv", "bIII", "bII", "i", "v", "other"]
+    shares = {d: round(degrees[d] / total, 2) for d in order if degrees[d]}
+    return {"degrees": shares, "flavours": flavours, "distinct": len(distinct), "level": level}
+
+
+# ---------------------------------------------------------------------------
+# Text
+
+def norm(text):
+    """What makes two spellings one title — the app's
+    SongSearchSuggestions.normalised: lowercased, no spacing, no punctuation."""
+    text = unicodedata.normalize("NFC", text).lower()
+    return "".join(c for c in text if not c.isspace() and not unicodedata.category(c).startswith("P"))
+
+
+def hangul(text):
+    return sum(1 for c in text if "가" <= c <= "힣")
+
+
+def latin(text):
+    return sum(1 for c in text if c.isascii() and c.isalpha())
+
+
+def spaced(text):
+    return " " in text.strip()
+
+
+def tidy(text):
+    return re.sub(r"\s+", " ", text).strip(" \t-_·,./|│")
+
+
+# A key list after a title: 「F G* Ab A」「D-E, E-F*」「D->A」「D, Eb」.
+KEY_TOKEN = r"[A-G](?:b|#|♭|♯)?m?\*?"
+KEY_RUN = re.compile(r"(?<![A-Za-z가-힣])(?:" + KEY_TOKEN + r"(?:\s*(?:->|-|→|~)\s*" + KEY_TOKEN + r")*)"
+                     r"(?:\s*,?\s+(?:" + KEY_TOKEN + r"(?:\s*(?:->|-|→|~)\s*" + KEY_TOKEN + r")*))*"
+                     r"(?=\s|$|악보|│|/|,|코드)")
+HYMN = re.compile(r"(?:새\s*찬송가|찬송가|hymn)\s*(\d{1,3})\s*장?", re.I)
+VERSION = re.compile(r"\s*(?:\(|_|\s)([^()_]*?)\s*(?:ver\.?|버전|version)\s*\)?(?:\s*\(([^)]*)\))?\s*$", re.I)
+NOTE_WORDS = ("후렴", "piano", "string", "key up", "키업", "화음", "편곡", "인트로", "intro", "일본어", "영어",
+              "가사", "리드시트", "추천", "orig", "eng", "pdf", "png", "크리스마스", "성탄", "up", "church")
+LANGUAGES = ("일본어", "영어", "중국어", "인도네시아어", "스페인어", "브라질어", "포르투갈어", "러시아어", "태국어", "베트남어")
+HYMN_WORDS = ("찬송가", "새찬송가", "hymn", "통일찬송가")
+# A team's name ends in what it is. 「교회」 only on a short name: 「빛나는
+# 작은 교회」 is a song.
+ARTIST_PATTERN = re.compile(r"(?:워십|worship|ministry|미니스트리|선교단|선교회|찬양단|공동체|community|밴드|band|"
+                            r"music|뮤직|싱어즈|singers|콰이어|choir)$|^\S{1,4}(?:교회|church)$", re.I)
+SURNAMES = set("김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진나지엄원천방공현함변염여추도소석선설마길연위표명기반라왕금옥육인맹제모탁국어은편용예경봉")
+COMPOUND_SURNAMES = {"남궁", "황보", "제갈", "선우", "독고", "사공", "서문"}
+ORG_NAME = re.compile(r"(?:선교회|선교단|교회|워십|공동체|미니스트리|학생회|찬양단|모임|위원회|공회)$")
+
+
+def keys_in(text):
+    """Key tokens: [(name, original?)] — 「E-F」 counts both."""
+    out = []
+    for token in re.findall(KEY_TOKEN, text):
+        star = token.endswith("*")
+        name = token.rstrip("*").replace("♭", "b").replace("♯", "#")
+        if parse_key(name):
+            out.append((name, star))
+    return out
+
+
+def outside_split(text, mark):
+    """Split on `mark` outside parentheses: 「A(B + C) + D」 is two parts."""
+    parts, depth, current = [], 0, ""
+    for c in text:
+        depth += c == "("
+        depth -= c == ")" and depth > 0
+        if c == mark and depth == 0:
+            parts.append(current)
+            current = ""
+        else:
+            current += c
+    return parts + [current]
+
+
+def is_note(piece):
+    lower = piece.lower()
+    return (lower.startswith(NOTE_WORDS) or lower.startswith(("ver", "feat", "guest", "with ", "vocal", "official", "kor sub",
+                                                              "mr", "lyric", "chord", "key"))
+            or piece.endswith(("버전", " 인도", "인도)", " ver", " ver.")) or piece in LANGUAGES or piece == "*" or "박자" in piece
+            or bool(re.fullmatch(r"[\d/ ]+|\d+중창?", piece)) or " 역" in piece or "|" in piece)
+
+
+def artist_or_title(piece, known_artists, head_is_latin=False):
+    """What stands beside a title — in parentheses, after them, after 「_」:
+    a team, a language, a note, a hymn, or the song's other title."""
+    piece = tidy(re.sub(r"^(?:부제|원제)\s*[:：]\s*", "", tidy(piece)))
+    if not piece:
+        return None, None
+    if HYMN.search(piece) or piece.lower() in HYMN_WORDS:
+        return "hymn", piece
+    if is_note(piece):
+        return "note", piece
+    if norm(piece) in known_artists or ARTIST_PATTERN.search(piece):
+        return "artist", piece
+    if latin(piece) >= 3 and not hangul(piece):
+        return "english", piece
+    return "alt", piece
+
+
+def blog_title_parts(post_title, category_key=None, known_artists=frozenset()):
+    """A post's title read as its songs (a medley is several, each with its
+    own second titles), the key list, and who and what else it names."""
+    text = unicodedata.normalize("NFC", post_title)
+    hymn = None
+    m = HYMN.search(text)
+    if m:
+        hymn = int(m.group(1))
+    # Everything after the first 악보/│ or a key run is the post's own notes.
+    cut = re.split(r"\s*(?:│|\|)\s*|\s+악보|\s+/\s+|코드\s*악보", text)[0]
+    keys = []
+    for found in KEY_RUN.finditer(cut):
+        before = cut[:found.start()]
+        if hangul(before) + latin(before) >= 2:
+            keys = keys_in(found.group(0))
+            cut = cut[:found.start()]
+            break
+    cut = re.sub(r"^\s*성탄\s*(?:악보|찬양)\s*", "", cut)
+    m = re.match(r"^(.*[가-힣])([A-G][b#]?(?:\s*,\s*[A-G][b#]?)*)\s*$", cut)
+    if m:  # 「가나다라마바F」: a key written onto the title.
+        keys = keys or keys_in(m.group(2))
+        cut = m.group(1)
+    lead = re.match(r"^\s*(\d{1,3})\s+(?=[가-힣])", cut)
+    if lead:  # 「144 가나다 노래」: a hymn's number first.
+        hymn = hymn or int(lead.group(1))
+        cut = cut[lead.end():]
+    cut = HYMN.sub(" ", cut)
+    shared_artists, notes = [], []
+    # 「… 가나 다라 Ver.」「…가나다ver」「_가나(ABC Ver.)」:
+    # the word or two before 「ver」 are who.
+    m = re.search(r"[\s_(]*([^\s()_+]+)\s*\(?\s*(?<![A-Za-z])(?:ver\.?|버전|version)\s*\)?(?:\s*\(([^)]*)\))?\s*$", cut, re.I)
+    if m:
+        who, start = m.group(1), m.start()
+        two = re.search(r"([^\s()_+]+)\s+" + re.escape(who) + r"\s*$", cut[:m.start(1) + len(who)])
+        if two and norm(two.group(1) + who) in known_artists:
+            who, start = two.group(1) + " " + who, two.start()
+        if not is_note(who):
+            shared_artists.append(who)
+        if m.group(2):
+            kind, value = artist_or_title(m.group(2), known_artists)
+            if kind == "artist":
+                shared_artists.append(value)
+        cut = cut[:start]
+    # 「_가나다」「_찬송가 621」「_가나다 버전」: after an underscore.
+    pieces = cut.split("_")
+    cut = pieces[0]
+    for extra in pieces[1:]:
+        kind, value = artist_or_title(re.sub(r"\s*(?:버전|편곡)$", "", extra), known_artists)
+        if kind in ("artist", "alt", "english"):
+            shared_artists.append(value)
+    songs = []
+    for part in outside_split(cut, "+"):
+        part = tidy(part)
+        if not part:
+            continue
+        song = {"title": None, "alts": [], "english": [], "artists": []}
+        medley_extra = []
+        head = part[:part.index("(")] if "(" in part else part
+        for inner in re.findall(r"\(([^()]*)\)", part):
+            for piece in re.split(r"\s*,\s*", inner):
+                piece = tidy(piece)
+                if piece.startswith("+"):
+                    medley_extra.append(tidy(piece[1:]))
+                    continue
+                kind, value = artist_or_title(piece, known_artists)
+                if kind == "hymn":
+                    found = HYMN.search(value)
+                    hymn = hymn or (int(found.group(1)) if found else 0)
+                elif kind == "note":
+                    notes.append(value)
+                elif kind == "artist":
+                    song["artists"].append(value)
+                elif kind == "english":
+                    song["english"].append(value)
+                elif kind == "alt":
+                    song["alts"].append(value)
+        after = tidy(part[part.rindex(")") + 1:]) if ")" in part else ""
+        after = tidy(re.sub(KEY_TOKEN + r"(?:\s*,\s*" + KEY_TOKEN + r")*\s*$", "", after)) if after else ""
+        title = tidy(re.sub(r"\(.*$", "", head))
+        if after:
+            kind, value = artist_or_title(after, known_artists)
+            if kind == "alt" and len(after.split()) == 1 and hangul(after) <= 4:
+                kind = "artist"   # 「홍길동」: one short word after the title is who
+            if kind == "alt" and latin(title) >= 3 and not hangul(title):
+                # 「New Song(…) 새 노래 한 곡」: the Korean title after.
+                song["english"].append(title)
+                title = value
+            elif kind in ("alt", "english", "artist"):
+                song[{"alt": "alts", "english": "english", "artist": "artists"}[kind]].append(value)
+            elif kind == "note":
+                notes.append(value)
+        # 「가나다라마바-가나다팀」: a team after a dash.
+        m = re.match(r"^(.*[가-힣])\s*-\s*([^\s-][^-]*)$", title)
+        if m and hangul(m.group(1)) >= 3:
+            title = tidy(m.group(1))
+            song["artists"].append(tidy(m.group(2)))
+        # 「가나다라&마바사아」: two Korean titles.
+        bits = [tidy(b) for b in title.split("&")]
+        if len(bits) > 1 and all(hangul(b) >= 2 for b in bits):
+            songs += [{"title": b, "alts": [], "english": [], "artists": []} for b in bits]
+        else:
+            song["title"] = title
+            songs.append(song)
+        songs += [{"title": t, "alts": [], "english": [], "artists": []} for t in medley_extra if t]
+    for song in songs:
+        song["title"], english = split_scripts(song["title"])
+        if english:
+            song["english"].append(english)
+    songs = [s for s in songs if s["title"] and hangul(s["title"]) + latin(s["title"]) >= 2
+             and not re.fullmatch(r"[0-9a-f]{16,}", s["title"])]
+    if not keys and category_key:
+        keys = [(category_key, False)]
+    return {"songs": songs, "artists": [tidy(a) for a in shared_artists if tidy(a)],
+            "notes": notes, "hymn": hymn, "keys": keys}
+
+
+def split_scripts(title):
+    """「새벽 별 노래 Morning Star Song」: the Korean title, and the
+    English one beside it. A title in one script is left whole."""
+    title = tidy(title)
+    if hangul(title) < 2 or latin(title) < 3:
+        return title, None
+    m = re.match(r"^([A-Za-z][A-Za-z ,.'’!?-]*?)\s+([가-힣].*)$", title)
+    if m and latin(m.group(1)) >= 3:
+        return tidy(m.group(2)), tidy(m.group(1))
+    m = re.match(r"^(.*[가-힣][^A-Za-z]*?)\s+([A-Za-z][A-Za-z ,.'’!?-]*)$", title)
+    if m and latin(m.group(2)) >= 3:
+        return tidy(m.group(1)), tidy(m.group(2))
+    return title, None
+
+
+# ---------------------------------------------------------------------------
+# Page heads: title, English title, credits, scripture
+
+BIBLE_ABBR = ("창 출 레 민 신 수 수 삿 룻 삼상 삼하 왕상 왕하 대상 대하 스 느 에 욥 시 잠 전 아 사 렘 애 겔 단 호 욜 암 옵 욘 "
+              "미 나 합 습 학 슥 말 마 막 눅 요 행 롬 고전 고후 갈 엡 빌 골 살전 살후 딤전 딤후 딛 몬 히 약 벧전 벧후 "
+              "요일 요이 요삼 유 계 시편 이사야 요한복음 마태복음 로마서 에베소서 빌립보서 히브리서 요한계시록").split()
+REF = r"(?:" + "|".join(sorted(set(BIBLE_ABBR), key=len, reverse=True)) + r")\s*\d{1,3}(?:\s*[:：]\s*\d{1,3}(?:\s*[-~]\s*\d{1,3})?(?:\s*,\s*\d{1,3}(?![:\d]))*)?\s*(?:편|장)?"
+SCRIPTURE = re.compile(r"^\s*" + REF + r"(?:\s*[,;]\s*" + REF + r")*\s*$")
+CHORDISH = re.compile(r"^[A-G][#b♯♭]?[a-zA-Z0-9+°ø△/#♯♭()]*$")
+NOISE = re.compile(r"(?:https?:|www\.|\.com|transcrib|scored|arranged|arr\.|편곡|score\b|"
+                   r"^intro|^verse|^chorus|^bridge|^outro|^interlude|^pre|^tag\b|=|♩|capo|copyright|ccli|©|adm\.|"
+                   r"all rights|\[|\]|^\d+$)", re.I)
+CREDIT = re.compile(r"(?:words?\s*(?:&|and)?\s*music\s*by|music\s*by|words\s*by|lyrics\s*by|written\s*by|"
+                    r"작사\s*/?\s*작곡|작사|작곡|곡\s*:|글\s*:)\s*[:：]?\s*", re.I)
+
+
+def centred(line):
+    centre = line["x"] + line["w"] / 2
+    return abs(centre - 0.5) < 0.09 and line["x"] > 0.12
+
+
+def is_chord_line(text):
+    tokens = text.replace(",", " ").split()
+    return bool(tokens) and all(CHORDISH.match(t) or (len(t) <= 2 and not hangul(t)) for t in tokens)
+
+
+def name_like(text):
+    """A composer's or translator's name — 「Jane Doe & John Roe」
+    「홍길동」「가나선교회」 — not a title, not a lyric."""
+    if hangul(text) and not latin(text):
+        # 「홍길동」「가나선교회」 — not 「노 -래하며」, a lyric's syllables.
+        if re.search(r"[-~°]", text) or len(text.split()) > 2:
+            return False
+        compact = text.replace(" ", "")
+        if ORG_NAME.search(compact):
+            return True
+        if len(text.split()) != 1:
+            return False
+        if compact[:2] in COMPOUND_SURNAMES:
+            return 3 <= len(compact) <= 4
+        return 2 <= len(compact) <= 3 and compact[0] in SURNAMES
+    words = re.findall(r"[A-Za-z][A-Za-z.'-]*", text)
+    if not words or hangul(text):
+        return False
+    if "&" in text or " and " in text or "," in text:
+        return all(w[0].isupper() or w.lower() in ("and", "jr.", "jr", "de", "van", "von") for w in words)
+    lower_words = [w for w in words if w[0].islower()]
+    return 2 <= len(words) <= 4 and not lower_words
+
+
+def read_head(lines, number_title=False):
+    """From one page's head lines (with x when read by catalog-page-heads):
+    title, number, English titles, second titles, credits, translators,
+    scripture. A line that is none of these is left out — lyrics with it."""
+    out = {"title": None, "number": None, "english": [], "alts": [], "by": [], "translated": [], "scripture": []}
+    if not lines:
+        return out
+    has_x = "x" in lines[0]
+    title = None
+    if number_title:
+        for line in lines:
+            m = re.match(r"^\s*(\d{1,3})\s*[.,]\s*(.+)$", line["text"])
+            if m and hangul(m.group(2)) >= 2 and line["y"] < 0.06:
+                title, out["number"] = line, int(m.group(1))
+                out["title"] = tidy(m.group(2))
+                break
+    if title is None:
+        candidates = [l for l in lines if l["y"] < 0.07 and hangul(l["text"]) >= 2 and not is_chord_line(l["text"])]
+        if not candidates:
+            return out
+        title = max(candidates, key=lambda l: l["h"])
+        out["title"] = tidy(re.sub(r"^\s*\d{1,3}\s*[.,]\s*", "", title["text"]))
+    # The band under the title, down to the first line of chords.
+    first_chords = min((l["y"] for l in lines if l["y"] > title["y"] + 0.03 and is_chord_line(l["text"])
+                        and len(l["text"]) <= 12), default=title["y"] + 0.17)
+    band = [l for l in lines if l is not title and title["y"] - 0.02 <= l["y"] < min(first_chords - 0.004, title["y"] + 0.17)
+            and l["h"] < title["h"] * 0.9]
+    for line in band:
+        text = tidy(line["text"])
+        if not text or NOISE.search(text):
+            continue
+        m = re.match(r"^\(?\s*(?:원제|부제|원곡)\s*[:：]\s*(.+?)\)?$", text)
+        if m:
+            out["alts"].append(tidy(m.group(1)))
+            continue
+        if SCRIPTURE.match(text):
+            out["scripture"].append(re.sub(r"\s+", " ", text))
+            continue
+        m = re.match(r"^(.+?)\s*(?:공동\s*번역|번역|역)$", text)
+        if m and hangul(text):
+            out["translated"] += [tidy(re.sub(r"\s+공$", "", t)) for t in re.split(r"\s*(?:&|,)\s*", m.group(1)) if tidy(t)]
+            continue
+        m = CREDIT.search(text)
+        if m:
+            who = tidy(text[m.end():])
+            if who and not NOISE.search(who):
+                out["by"].append(who)
+            continue
+        if is_chord_line(text):
+            continue
+        middle = centred(line) if has_x else None
+        if latin(text) >= 4 and not hangul(text):
+            if middle is True and not name_like(text):
+                out["english"].append(text)
+            elif middle is None and not name_like(text) and line["y"] < title["y"] + 0.1:
+                out["english"].append(text)
+            elif name_like(text) and middle is not True:
+                out["by"].append(text)
+            continue
+        if hangul(text) and not latin(text):
+            if text == "작자미상":
+                out["by"].append(text)
+            elif middle is False and name_like(text):
+                out["by"].append(text)
+            elif middle is True and line["y"] < title["y"] + 0.07 and 4 <= hangul(text) <= 14 and "-" not in text:
+                out["alts"].append(text)
+    return out
+
+
+def clean_english(text, known_artists):
+    """An English title as it would be searched for: not a hymn number, a
+    version note, a team or a chord the OCR took for words."""
+    text = re.sub(r"^\s*hymn\s*\d+\s*,?\s*", "", text, flags=re.I)
+    text = re.sub(r"\s*\((?:lk|luke|ps|mt|jn|is|isa)\.?\s*[\d:,\s-]+\)\s*$", "", text, flags=re.I)
+    text = tidy(text.replace("|", "I"))
+    if not text or latin(text) < 3 or norm(text) in known_artists:
+        return None
+    if re.search(r"\b(?:version|ver)\b|\bby\b", text, re.I) or CHORDISH.match(text) or '"' in text:
+        return None
+    return text
+
+
+def fold_spellings(songs, field):
+    """One spelling for one name: the most used of those that read the same
+    without spacing, or one letter from a name used five times or more —
+    「가나선교딘」 is 「가나선교단」 misread."""
+    counts = Counter(n for s in songs for n in s.get(field, []))
+    by_norm = defaultdict(Counter)
+    for name, n in counts.items():
+        by_norm[norm(name)][name] += n
+    canonical = {k: c.most_common(1)[0][0] for k, c in by_norm.items()}
+    total = {k: sum(c.values()) for k, c in by_norm.items()}
+    for k in list(canonical):
+        # A rare spelling one letter (two, in a long name) from a far
+        # commoner one is that one misread.
+        near = [f for f in total if f != k and total[f] >= max(5, total[k] * 5) and len(k) >= 3
+                and edit_distance(k, f, 2) <= (2 if len(k) >= 5 else 1)]
+        if len(near) == 1:
+            canonical[k] = canonical[near[0]]
+    for s in songs:
+        if field in s:
+            folded = []
+            for name in s[field]:
+                name = canonical.get(norm(name), name)
+                if name not in folded:
+                    folded.append(name)
+            s[field] = folded
+
+
+ONE_SYLLABLE_WORDS = set("주내나날늘온이그새큰참곧또왜수것맘길말꿈빛손몸삶앞너네왕밤땅")
+
+
+def respace(songs):
+    """A title the lists wrote solid — 「새벽별노래하나」 — spaced with the
+    words the spaced titles use, when every piece is one of them; else as
+    it was. Only how it is shown: matching ignores spacing."""
+    words = Counter()
+    for song in songs:
+        for t in [song["title"]] + song.get("variants", []):
+            if " " in t:
+                for w in re.findall(r"[가-힣]+", t):
+                    words[w] += 1
+    for song in songs:
+        title = song["title"]
+        if " " in title or not re.fullmatch(r"[가-힣]{5,}", title):
+            continue
+        n = len(title)
+        best = [None] * (n + 1)
+        best[0] = (0, 0, [])
+        for i in range(n):
+            if best[i] is None:
+                continue
+            for j in range(i + 1, min(n, i + 10) + 1):
+                w = title[i:j]
+                if w in words and (len(w) > 1 or w in ONE_SYLLABLE_WORDS):
+                    c = (best[i][0] + 1, best[i][1] - words[w], best[i][2] + [w])
+                    if best[j] is None or c[:2] < best[j][:2]:
+                        best[j] = c
+        if best[n] and len(best[n][2]) > 1:
+            song["title"] = " ".join(best[n][2])
+
+
+def split_names(by):
+    names = []
+    for credit in by:
+        for name in re.split(r"\s*(?:&|/|,|\band\b|및)\s*", credit):
+            name = tidy(CREDIT.sub("", tidy(name).lstrip("•·*")))
+            name = re.sub(r"\s+공$", "", name)
+            if name and name not in names and name != "작자미상":
+                names.append(name)
+    return names
+
+
+# ---------------------------------------------------------------------------
+# Build
+
+class Union:
+    def __init__(self):
+        self.parent = {}
+
+    def find(self, a):
+        self.parent.setdefault(a, a)
+        while self.parent[a] != a:
+            self.parent[a] = self.parent[self.parent[a]]
+            a = self.parent[a]
+        return a
+
+    def join(self, a, b):
+        a, b = self.find(a), self.find(b)
+        if a != b:
+            self.parent[max(a, b)] = min(a, b)
+
+
+def edit_distance(a, b, limit=2):
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    previous = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        current = [i]
+        for j, cb in enumerate(b, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (ca != cb)))
+        previous = current
+    return previous[-1]
+
+
+def witnessed(left, right):
+    """Two titles a letter apart are one song only when something else
+    says so: the lists' own song group, an English title or a composer.
+    Two numbers in one book are two songs, whatever their titles."""
+    numbers = {(m["src"], m["number"]) for m in left if m["number"]}
+    if any(m["number"] and (m["src"], m["number"]) not in numbers and m["src"] in {s for s, _ in numbers} for m in right):
+        return None
+    groups = {m["group"] for m in left if m["group"]}
+    if any(m["group"] in groups for m in right if m["group"]):
+        return "song group"
+    english = {norm(e) for m in left for e in m["english"]}
+    if any(norm(e) in english for m in right for e in m["english"]):
+        return "English title"
+    by = set(split_names([b for m in left for b in m["by"]]))
+    if by & set(split_names([b for m in right for b in m["by"]])):
+        return "composer"
+    return None
+
+
+def load_heads(path):
+    heads = {}
+    if path and os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                heads[record["name"]] = record["lines"] if "x" in (record["lines"] or [{}])[0] or not record["lines"] \
+                    else sorted(record["lines"], key=lambda l: l["y"])
+    return heads
+
+
+def load_drafts(config):
+    drafts = {}
+    for rel in config["drafts"]:
+        for path in glob.glob(os.path.join(at(config, rel), "*.json")):
+            with open(path, encoding="utf-8") as f:
+                try:
+                    record = json.load(f)
+                except ValueError:
+                    continue
+            drafts[record["name"]] = record
+    return drafts
+
+
+def draft_key(records):
+    """A page set's key: what a draft's note says, else what its chords say
+    — the opening's, since a song that steps up starts in the first."""
+    for record in records:
+        m = re.search(r"(?:[Kk]ey of|in)\s+([A-G][b#♭♯]?)\s*(major|minor)?", record.get("page_note") or "")
+        if m:
+            key = parse_key(m.group(1).replace("♭", "b").replace("♯", "#") + ("m" if m.group(2) == "minor" else ""))
+            if key:
+                return key, "note"
+    chords = [c["text"] for record in records for c in record.get("chords", [])]
+    if len(chords) < 4:
+        return None, None
+    opening = chords[:max(12, len(chords) * 6 // 10)]
+    return key_of(opening), "chords"
+
+
+VIDEO_PIECE = re.compile(r"\s*[|│ㅣ]\s*")
+NOT_A_TITLE = re.compile(r"(?i)\bver\b|ver\.|live|official|conference|컨퍼런스|worship|feat|acoustic|session|cover|"
+                         r"m/v|\bmv\b|lyric|가사|full|mr\b|inst|\d{4}|\bsub\b|자막|video|audio|teaser|clip|\bkey\b|chord|_|\[")
+# A video's title that is no song's: a rehearsal, a vlog, an announcement.
+NOT_A_SONG = re.compile(r"리허설|장면|브이로그|vlog|인터뷰|비하인드|예고|티저|공지|하이라이트|메이킹|오픈|소개|스케치|첼로|"
+                        r"(?i:cello|piano solo)|"
+                        r"\.\.|\?|(?i:rehearsal|behind|interview|teaser|trailer|highlight|intro$|outro$)")
+
+
+def album_mentions(record, channel, known_artists):
+    """A playlist's videos as mentions of songs: a video of a song's
+    length whose title the app reads a song from (PlanSongTitle, at
+    collection). Its English title is a piece beside the song that the
+    playlist's other videos do not share — those are the album's name."""
+    items = record.get("items", [])
+    shared = Counter()
+    for item in items:
+        for piece in set(norm(p) for p in VIDEO_PIECE.split(item["title"])[1:]):
+            shared[piece] += 1
+    boiler = {p for p, n in shared.items() if n >= max(2, 0.4 * len(items))}
+    boiler |= {norm(p) for p in VIDEO_PIECE.split(record["title"])} | {norm(record["channel"])}
+    year = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", record["title"])
+    out = []
+    for item in items:
+        song, seconds = item.get("song"), item.get("seconds")
+        if not song or seconds is None:
+            continue
+        parts = [tidy(p) for p in re.split(r"\s*\+\s*", song) if tidy(p)]
+        if seconds < 60 or seconds > (1500 if len(parts) > 1 else 900):
+            continue   # a teaser, a Short, or a whole set
+        english = []
+        if len(parts) == 1:
+            for piece in VIDEO_PIECE.split(item["title"])[1:]:
+                bare = tidy(re.sub(r"\([^)]*\)|\[[^\]]*\]", "", piece))
+                if norm(piece) in boiler or norm(bare) in boiler or not bare:
+                    continue
+                if latin(bare) >= 3 and not hangul(bare) and not NOT_A_TITLE.search(bare) \
+                        and norm(bare) not in known_artists:
+                    english.append(bare)
+                break   # only the piece right after the song
+        published = item.get("published") or record.get("published") or ""
+        for part in parts:
+            # 「가나 노래 - 가나팀」: a team after a dash is not the song.
+            m = re.match(r"^(.*\S)\s+-\s+(\S.{0,24})$", part)
+            if m and (norm(m.group(2)) in known_artists or latin(m.group(2)) and not hangul(m.group(2))):
+                part = m.group(1)
+            # 「가나다 노래_찬송가」「라마바 노래-홍길동」: what follows
+            # an underscore, or a name after a dash, is not the song.
+            if "_" in part:
+                part = tidy(part.split("_")[0])
+            m = re.match(r"^(.*[가-힣])\s*-\s*([가-힣]{2,4})$", part)
+            if m and name_like(m.group(2)):
+                part = m.group(1)
+            part = part.strip(" '\"‘’“”")
+            if not part or NOT_A_SONG.search(part) or len(part) > 30 or norm(part) == norm(channel["name"]):
+                continue
+            alts, artists = [], [channel["name"]]
+            at_ = item["title"].find(part)
+            if at_ >= 0:
+                m = re.match(r"\s*\(([^)]*)\)", item["title"][at_ + len(part):])
+                if m:
+                    kind, value = artist_or_title(m.group(1), known_artists)
+                    if kind == "alt":
+                        alts.append(value)
+                    elif kind == "english" and len(parts) == 1 and not NOT_A_TITLE.search(value):
+                        english.append(value)
+            title, beside = split_scripts(part)
+            if beside and NOT_A_TITLE.search(beside):
+                beside = None
+            out.append({"src": channel["id"], "post": None, "group": None, "title": title, "alts": alts,
+                        "artists": artists, "hymn": item.get("hymn"), "keys": [], "orig": [],
+                        "english": english + ([beside] if beside else []), "by": [], "translated": [],
+                        "scripture": [], "medley": len(parts) > 1, "draft_key": None, "signature": None,
+                        "number": None, "video": item["videoId"], "playlist": record["playlistId"],
+                        "collection": record.get("kind") != "album",
+                        "album": record["title"] if record.get("kind") == "album" else None,
+                        "year": int(year.group(0)) if year else (int(published[:4]) if published[:4].isdigit() else None),
+                        "track": item.get("pos")})
+    return out
+
+
+def cmd_build(config, out_path):
+    groups_sealed, _ = sealed(config)
+    heads = load_heads(at(config, config["heads"]))
+    earlier = load_heads(at(config, config.get("earlier_heads", ""))) if config.get("earlier_heads") else {}
+    drafts = load_drafts(config)
+    review = []
+    mentions = []   # one per (source, page or post, song)
+
+    # Artists: what follows 「_」 on a list, and what the config names.
+    known_artists = {norm(a) for a in config.get("artists", [])}
+    # A first pass over the lists for what follows 「_」: a team's name.
+    for blog in config["blogs"]:
+        for row in read_list(at(config, blog["list"])):
+            for extra in re.split(r"\s*(?:│|\|)\s*|\s+악보", row["post_title"])[0].split("_")[1:]:
+                extra = tidy(re.sub(KEY_RUN, " ", extra))
+                if extra and hangul(extra) + latin(extra) >= 2 and not HYMN.search(extra) and not is_note(extra):
+                    known_artists.add(norm(re.sub(r"\s*(?:버전|편곡|ver\.?)$", "", extra, flags=re.I)))
+
+    # --- Blogs
+    for blog in config["blogs"]:
+        rows = read_list(at(config, blog["list"]))
+        draft_by_post = defaultdict(list)
+        for name, record in drafts.items():
+            m = re.match(re.escape(blog["draft_prefix"]) + r"(\d+)-", name)
+            if m:
+                draft_by_post[m.group(1)].append(record)
+        for row in rows:
+            post = row["post_id"]
+            m = re.search(r"/([A-G][b#]?)\s*코드", row.get("category", ""))
+            category_key = m.group(1) if m else None
+            parts = blog_title_parts(row["post_title"], category_key, known_artists)
+            if not parts["songs"] and row.get("song_title") and not re.fullmatch(r"[0-9a-f]{16,}", row["song_title"]):
+                parts["songs"] = [{"title": tidy(row["song_title"]), "alts": [], "english": [], "artists": []}]
+            if not parts["songs"]:
+                review.append(f"no title: {blog['id']} {post} {row['post_title']}")
+                continue
+            for a in parts["artists"]:
+                known_artists.add(norm(a))
+            head = None
+            name = next((n for n in heads if n.startswith(f"{blog['head_prefix']}{post}-")), None)
+            if name and row["song_group"] not in groups_sealed:
+                head = read_head(heads[name])
+            records = sorted(draft_by_post.get(post, []), key=lambda r: r["name"])
+            key, key_from = draft_key(records) if records else (None, None)
+            medley = len(parts["songs"]) > 1
+            for song in parts["songs"]:
+                title = song["title"]
+                mention = {"src": blog["id"], "post": int(post), "group": row["song_group"], "title": title,
+                           "alts": list(song["alts"]), "artists": list(song["artists"]) + list(parts["artists"]),
+                           "hymn": parts["hymn"] if not medley else None,
+                           "keys": [k for k, _ in parts["keys"]] if not medley else [],
+                           "orig": [k for k, star in parts["keys"] if star] if not medley else [],
+                           "english": list(song["english"]), "by": [], "translated": [], "scripture": [],
+                           "medley": medley, "draft_key": None, "signature": None, "number": None}
+                if head and head["title"] and not medley:
+                    if norm(head["title"]) == norm(title) or norm(head["title"]).startswith(norm(title)) and len(norm(title)) >= 4:
+                        if spaced(head["title"]) and not spaced(title) and norm(head["title"]) == norm(title):
+                            mention["title"] = head["title"]
+                        mention["english"] += head["english"]
+                        mention["by"] += head["by"]
+                        mention["alts"] += [a for a in head["alts"] if norm(a) != norm(title)]
+                        mention["scripture"] += head["scripture"]
+                if records and not medley:
+                    chords = [c["text"] for r in records for c in r.get("chords", [])]
+                    mention["draft_key"] = key_name(key) if key else None
+                    mention["signature"] = signature(chords, key) if key else None
+                mentions.append(mention)
+
+    # --- Songbooks
+    for book in config["books"]:
+        pattern = re.compile(book["file"])
+        for name in sorted(os.listdir(at(config, book["pages"]))):
+            m = pattern.match(name)
+            if not m:
+                continue
+            stem = os.path.splitext(name)[0]
+            lines = heads.get(book["head_prefix"] + stem) or earlier.get(book["earlier_prefix"] + stem)
+            head = read_head(lines or [], number_title=book.get("number_is_book_number", False))
+            if not head["title"]:
+                review.append(f"no title: {book['id']} {stem}")
+                continue
+            number = int(m.group(1)) if book.get("number_is_book_number") else None
+            if number and head["number"] and head["number"] != number:
+                review.append(f"number differs: {book['id']} {stem} page says {head['number']}")
+            record = drafts.get(book["draft_prefix"] + stem)
+            key, key_from = draft_key([record]) if record else (None, None)
+            chords = [c["text"] for c in record.get("chords", [])] if record else []
+            mentions.append({"src": book["id"], "post": None, "group": None, "title": head["title"],
+                             "alts": head["alts"], "artists": [], "hymn": None,
+                             "keys": [key_name(key)] if key else [], "orig": [],
+                             "english": head["english"], "by": head["by"], "translated": head["translated"],
+                             "scripture": head["scripture"], "medley": False,
+                             "draft_key": key_name(key) if key else None,
+                             "signature": signature(chords, key) if key else None, "number": number,
+                             "page": stem})
+
+    # --- Worship channels: albums and collections (collect-album-tracks.swift)
+    channels = {}
+    albums_file = at(config, config["albums"]["file"]) if config.get("albums") else None
+    if albums_file and os.path.exists(albums_file):
+        with open(albums_file, encoding="utf-8") as f:
+            records = [json.loads(line) for line in f if line.strip()]
+        for record in records:
+            channel = record["channelId"]
+            if channel not in channels:
+                channels[channel] = {"id": f"{config['albums'].get('prefix', 'v')}{len(channels) + 1}",
+                                     "name": record["channel"]}
+            known_artists.add(norm(record["channel"]))
+        for record in records:
+            mentions += album_mentions(record, channels[record["channelId"]], known_artists)
+
+    # Second titles that are teams: what a list put after 「_」, a config
+    # name, or a team's word (워십, 교회, ver).
+    for mention in mentions:
+        keep = []
+        for alt in mention["alts"]:
+            if norm(alt) in known_artists or ARTIST_PATTERN.search(alt):
+                if alt not in mention["artists"]:
+                    mention["artists"].append(alt)
+            elif latin(alt) >= 3 and not hangul(alt):
+                mention["english"].append(alt)
+            else:
+                keep.append(alt)
+        mention["alts"] = keep
+
+    # --- One song, many mentions: the same title, or one's second title
+    # being another's title.
+    union = Union()
+    by_key = defaultdict(list)
+    for i, mention in enumerate(mentions):
+        union.find(i)
+        by_key[norm(mention["title"])].append(i)
+    for key, ids in by_key.items():
+        for other in ids[1:]:
+            union.join(ids[0], other)
+    merges = []
+    # A 「second title」 that many songs carry is a note — 「가나버전」,
+    # 「누구 인도」 — and joining by it chains hundreds of songs into one.
+    carried = defaultdict(set)
+    for mention in mentions:
+        for alt in mention["alts"]:
+            carried[norm(alt)].add(norm(mention["title"]))
+    for mention in mentions:
+        common = [a for a in mention["alts"] if len(carried[norm(a)]) >= 4]
+        if common:
+            review.append(f"note, not a title: {common[0]}")
+            mention["alts"] = [a for a in mention["alts"] if a not in common]
+    def one_claimant(alt):
+        """Every title carrying this second title is one song's — the same,
+        or one cut short of the other — not two songs sharing a phrase."""
+        titles = sorted(carried[norm(alt)], key=len)
+        return all(t.startswith(titles[0]) for t in titles)
+
+    for i, mention in enumerate(mentions):
+        for alt in mention["alts"]:
+            k = norm(alt)
+            if len(k) >= 3 and k in by_key and k != norm(mention["title"]) and one_claimant(alt):
+                union.join(i, by_key[k][0])
+                merges.append(f"second title: {mention['title']} ({alt}) = {mentions[by_key[k][0]]['title']}")
+    # One letter apart in a long title: a spelling (노래할찌라, 노래할지라).
+    keys = sorted(by_key)
+    for a_index, a in enumerate(keys):
+        if len(a) < 7:
+            continue
+        for b in keys[a_index + 1:]:
+            if len(b) < 7 or abs(len(a) - len(b)) > 1 or union.find(by_key[a][0]) == union.find(by_key[b][0]):
+                continue
+            if a[:2] != b[:2]:
+                continue
+            if edit_distance(a, b, 1) <= 1:
+                left = [mentions[i] for i in by_key[a]]
+                right = [mentions[i] for i in by_key[b]]
+                witness = witnessed(left, right)
+                said = f"{left[0]['title']} = {right[0]['title']}"
+                if witness:
+                    union.join(by_key[a][0], by_key[b][0])
+                    merges.append(f"one letter ({witness}): {said}")
+                else:
+                    merges.append(f"one letter, kept apart: {said}")
+
+    clusters = defaultdict(list)
+    for i in range(len(mentions)):
+        clusters[union.find(i)].append(i)
+    # A song only one channel's catch-all collection has — no chart, no
+    # album, no other team — is as likely a talk or a jam as a song.
+    for root in list(clusters):
+        group = [mentions[i] for i in clusters[root]]
+        if all(m.get("collection") for m in group) and len({m["src"] for m in group}) == 1:
+            review.append(f"collection only: {group[0]['title']}")
+            del clusters[root]
+
+    # --- Songs
+    names = {s["id"]: s for s in config["blogs"] + config["books"]}
+    songs = []
+    for root, ids in clusters.items():
+        group = [mentions[i] for i in ids]
+        titles = Counter()
+        for m in group:
+            # A spaced title counts for more than one written solid.
+            titles[m["title"]] += 3 if spaced(m["title"]) or len(norm(m["title"])) <= 3 else 1
+            if m["src"] in [b["id"] for b in config["books"]]:
+                titles[m["title"]] += 2
+            elif m.get("video"):
+                titles[m["title"]] += 1
+        title = max(titles, key=lambda t: (titles[t], t.count(" "), -len(t), t))
+        variants = []
+        for m in group:
+            for t in [m["title"]] + m["alts"]:
+                if norm(t) != norm(title) and norm(t) not in [norm(v) for v in variants] and len(norm(t)) >= 2 \
+                        and not HYMN.search(t):
+                    variants.append(t)
+        english = []
+        for m in group:
+            for e in m["english"]:
+                if norm(e) not in [norm(x) for x in english]:
+                    english.append(e)
+        english = [e for e in (clean_english(e, known_artists) for e in english) if e]
+        english = [e for i, e in enumerate(english) if norm(e) not in [norm(x) for x in english[:i]]]
+        by = [b for b in split_names([b for m in group for b in m["by"]]) if not re.fullmatch(r"[\d.\s]+|.*\d+집.*", b)]
+        translated = []
+        for m in group:
+            for t in m["translated"]:
+                if t not in translated:
+                    translated.append(t)
+        artists = []
+        for m in group:
+            for a in m["artists"]:
+                if norm(a) not in [norm(x) for x in artists]:
+                    artists.append(a)
+        scripture = []
+        for m in group:
+            for s in m["scripture"]:
+                if s not in scripture:
+                    scripture.append(s)
+        hymn = next((m["hymn"] for m in group if m["hymn"]), None)
+        if hymn is None and any(m["hymn"] == 0 for m in group):
+            hymn = 0
+        key_counts = Counter()
+        for m in group:
+            for k in m["keys"]:
+                parsed = parse_key(k)
+                if parsed:
+                    key_counts[key_name(parsed)] += 1
+            if m["draft_key"] and not m["keys"]:
+                key_counts[m["draft_key"]] += 1
+        orig = Counter(key_name(parse_key(k)) for m in group for k in m["orig"] if parse_key(k))
+        charts = []
+        channel_ids = {c["id"] for c in channels.values()}
+        for m in sorted(group, key=lambda m: (m["src"], m["post"] or 0, m.get("page") or "")):
+            if m["src"] in channel_ids:
+                continue
+            entry = {"src": m["src"]}
+            if m["post"] is not None:
+                entry["post"] = m["post"]
+            if m["number"]:
+                entry["no"] = m["number"]
+            ks = m["keys"] or ([m["draft_key"]] if m["draft_key"] else [])
+            if ks:
+                entry["keys"] = [key_name(parse_key(k)) for k in ks if parse_key(k)]
+            if m["orig"]:
+                entry["orig"] = key_name(parse_key(m["orig"][0]))
+            if m["medley"]:
+                entry["medley"] = True
+            charts.append(entry)
+        signature_ = next((m["signature"] for m in group if m["signature"] and not m["medley"]), None)
+        albums, sung = [], {}
+        for m in sorted((m for m in group if m["src"] in channel_ids), key=lambda m: -(m["year"] or 0)):
+            if m["album"] and m["playlist"] not in [a["list"] for a in albums]:
+                album = {"ch": m["src"], "list": m["playlist"], "title": m["album"], "track": m["track"],
+                         "video": m["video"]}
+                if m["year"]:
+                    album["year"] = m["year"]
+                albums.append(album)
+            if m["src"] not in sung:
+                sung[m["src"]] = {"ch": m["src"], "video": m["video"], **({"year": m["year"]} if m["year"] else {})}
+        song = {"title": title}
+        if variants: song["variants"] = variants
+        if english: song["english"] = english
+        if by: song["by"] = by
+        if translated: song["translated"] = translated
+        if artists: song["artists"] = artists
+        if hymn is not None: song["hymn"] = hymn
+        if key_counts: song["keys"] = [k for k, _ in key_counts.most_common()]
+        if orig: song["originalKey"] = orig.most_common(1)[0][0]
+        books = [{"book": m["src"], "no": m["number"]} if m["number"] else {"book": m["src"]}
+                 for m in group if m["src"] in [b["id"] for b in config["books"]]]
+        if books: song["books"] = books
+        if scripture: song["scripture"] = scripture
+        song["charts"] = charts
+        if signature_: song["harmony"] = signature_
+        if albums: song["albums"] = albums
+        if sung: song["sung"] = list(sung.values())
+        song["_ids"] = ids
+        songs.append(song)
+
+    for field in ("translated", "by", "artists"):
+        fold_spellings(songs, field)
+    for s in songs:
+        if "by" in s:
+            s["by"] = [b for b in s["by"] if len(norm(b)) >= 2 and not b.endswith("^")] or s.pop("by")
+            if not s.get("by"):
+                s.pop("by", None)
+    respace(songs)
+    for s in songs:
+        s["translated"] = [re.sub(r"\s*번$", "", t) for t in s.get("translated", [])] or s.pop("translated", None) or []
+        if not s["translated"]:
+            del s["translated"]
+
+    # Medleys: songs a post sang as one.
+    song_of = {}
+    for index, song in enumerate(songs):
+        for i in song["_ids"]:
+            song_of[i] = index
+    medleys = defaultdict(set)
+    by_post = defaultdict(list)
+    for i, m in enumerate(mentions):
+        if m["medley"] and i in song_of:
+            by_post[(m["src"], m["post"] or m.get("video"))].append(song_of[i])
+    for parts in by_post.values():
+        for a in parts:
+            for b in parts:
+                if a != b:
+                    medleys[a].add(b)
+
+    songs.sort(key=lambda s: (norm(s["title"]), s["title"]))
+    order = {id(s): n for n, s in enumerate(songs)}
+    ids_by_old = {}
+    for n, song in enumerate(songs):
+        song["id"] = f"c{n + 1:04d}"
+    old_index = {}
+    # Map the clusters' indices before sorting to their new ids.
+    for index, song in enumerate(songs):
+        for i in song["_ids"]:
+            old_index[song_of[i]] = song["id"]
+    for index, song in enumerate(songs):
+        old = song_of[song["_ids"][0]]
+        if medleys.get(old):
+            song["medley"] = sorted({old_index[o] for o in medleys[old]})
+        del song["_ids"]
+
+    sources = []
+    for blog in config["blogs"]:
+        sources.append({"id": blog["id"], "kind": "blog", "name": blog["name"],
+                        **({"postURL": blog["post_url"]} if blog.get("post_url") else {})})
+    for book in config["books"]:
+        sources.append({"id": book["id"], "kind": "book", "name": book["name"], "short": book.get("short", book["name"])})
+
+    for channel in channels.values():
+        sources.append({"id": channel["id"], "kind": "channel", "name": channel["name"]})
+
+    catalog = {"version": 1, "made": __import__("datetime").date.today().isoformat(),
+               "sources": sources, "songs": [{k: s[k] for k in ["id"] + [k for k in s if k != "id"]} for s in songs]}
+    out_path = out_path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Resources", "song-catalog.json")
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
+
+    # --- Review, beside the config
+    stats = Counter()
+    for s in songs:
+        stats["songs"] += 1
+        for field in ("variants", "english", "by", "translated", "artists", "keys", "originalKey", "books",
+                      "scripture", "harmony", "medley", "albums", "sung"):
+            if field in s:
+                stats[field] += 1
+        if "hymn" in s:
+            stats["hymn"] += 1
+        srcs = {c["src"] for c in s["charts"]}
+        stats["charted" if srcs else "channels only"] += 1
+        if not spaced(s["title"]) and len(norm(s["title"])) > 5:
+            stats["unspaced long title"] += 1
+    with open(os.path.join(config["_dir"], "review.txt"), "w", encoding="utf-8") as f:
+        f.write(json.dumps(stats, ensure_ascii=False, indent=1) + "\n\n")
+        f.write("\n".join(merges) + "\n\n" + "\n".join(review) + "\n")
+    print(json.dumps({"out": os.path.abspath(out_path), "bytes": os.path.getsize(out_path), **stats},
+                     ensure_ascii=False, indent=1))
+
+def main():
+    if len(sys.argv) < 3 or sys.argv[1] not in ("pages", "build"):
+        sys.exit(__doc__)
+    config = load_config(sys.argv[2])
+    if sys.argv[1] == "pages":
+        cmd_pages(config)
+    else:
+        cmd_build(config, sys.argv[3] if len(sys.argv) > 3 else None)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,467 @@
+//
+//  SongCatalog.swift
+//  SolaPraise
+//
+//  The songs gathered to teach the chord reader — chart lists and
+//  songbooks — and the albums of the worship channels the team follows, as
+//  one catalog: each song once, with its other titles, its English title,
+//  who wrote and who translated it, the keys its charts are in, where a
+//  songbook numbers it, the scripture printed over it, and which teams
+//  sang it on which album.
+//
+//  WHY: a team's 곡 목록 knows a few hundred songs by the name the leader
+//  typed. The same song turns up as a video under its second title, or
+//  its English one, and nothing joined them. The pages collected for the
+//  chord reader already named some 1,100 songs in every spelling, with a
+//  원키 and a composer; read as one, they say "this is also called …",
+//  "these two share a composer", "these were sung as one medley".
+//
+//  THE DATA IS NOT IN THE REPOSITORY. The repository is public, and song
+//  titles, songbook and blog names and score content may not be in it. So
+//  the catalog is Resources/song-catalog.json — gitignored, made on the
+//  developer's Mac by Tools/build-song-catalog.sh from pages kept outside
+//  the repository, and bundled into the app when it is there (decided with
+//  the user, 2026-11-19: in the build, not fetched from Drive, so it works
+//  signed out and offline, on iPhone and iPad alike). A build without the
+//  file has no catalog, and everything that asks gets nothing.
+//
+//  Foundation only: Tools/check-song-catalog.swift runs it.
+//
+
+import Foundation
+
+struct SongCatalog {
+
+    // MARK: - The file
+
+    struct Source: Decodable, Equatable {
+        let id: String
+        /// 「blog」, 「book」 or 「channel」 — a worship team's YouTube channel.
+        let kind: String
+        let name: String
+        /// A songbook's short name, for 「노래책1 12」.
+        let short: String?
+        /// A blog post's address, with 「{post}」 for its number.
+        let postURL: String?
+
+        var isBook: Bool { kind == "book" }
+    }
+
+    struct BookPlace: Decodable, Equatable {
+        let book: String
+        /// The song's number in the book, where the book numbers it.
+        let no: Int?
+    }
+
+    /// One chart of the song among the pages collected.
+    struct Chart: Decodable, Equatable {
+        let src: String
+        let post: Int?
+        let no: Int?
+        /// The keys this chart is printed in.
+        let keys: [String]?
+        /// The key the chart marks as the song's own.
+        let orig: String?
+        /// Part of a medley's chart.
+        let medley: Bool?
+    }
+
+    /// A song on a team's album — a playlist the channel keeps as one.
+    struct AlbumPlace: Decodable, Equatable {
+        let ch: String
+        /// The playlist: what makes two songs one album's.
+        let list: String
+        let title: String
+        let year: Int?
+        let track: Int?
+        let video: String
+    }
+
+    /// A team that sang it: its newest video of the song.
+    struct Sung: Decodable, Equatable {
+        let ch: String
+        let video: String
+        let year: Int?
+    }
+
+    /// What the song's chords are like, in its own key: each degree's share
+    /// (「I」「IV」「vi」…), flavours (「sus」「maj7」「slash」「borrowed」) and
+    /// how many different chords — read from the chord drafts, so a guide.
+    struct Harmony: Decodable, Equatable {
+        let degrees: [String: Double]
+        let flavours: [String]
+        let distinct: Int
+        /// 「easy」「medium」「rich」.
+        let level: String
+    }
+
+    struct Song: Decodable, Identifiable, Equatable {
+        let id: String
+        let title: String
+        let variants: [String]?
+        let english: [String]?
+        /// Composers and lyricists.
+        let by: [String]?
+        let translated: [String]?
+        /// Teams whose arrangement a chart follows.
+        let artists: [String]?
+        /// A hymn's number; 0 for a hymn whose number no source gave.
+        let hymn: Int?
+        /// Every key a chart is in, the most charted first.
+        let keys: [String]?
+        let originalKey: String?
+        let books: [BookPlace]?
+        let scripture: [String]?
+        let charts: [Chart]
+        let harmony: Harmony?
+        /// Songs a chart or a video joined to this one as a medley.
+        let medley: [String]?
+        let albums: [AlbumPlace]?
+        let sung: [Sung]?
+
+        /// Every name the song goes by, its title first.
+        var names: [String] { [title] + (variants ?? []) + (english ?? []) }
+    }
+
+    private struct File: Decodable {
+        let version: Int
+        let made: String
+        let sources: [Source]
+        let songs: [Song]
+    }
+
+    // MARK: - Reading it
+
+    let made: String
+    let sources: [String: Source]
+    let songs: [Song]
+    private let index: [String: Int]
+    /// Normalised title or second title → songs.
+    private let byTitle: [String: [Int]]
+    /// Normalised English title of two words or more → songs. One word —
+    /// 「Morning」「Light」 — names too many songs to join any by.
+    private let byEnglish: [String: [Int]]
+
+    init(data: Data) throws {
+        let file = try JSONDecoder().decode(File.self, from: data)
+        made = file.made
+        songs = file.songs
+        sources = Dictionary(file.sources.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        index = Dictionary(file.songs.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var titles: [String: [Int]] = [:]
+        var english: [String: [Int]] = [:]
+        for (i, song) in file.songs.enumerated() {
+            for name in [song.title] + (song.variants ?? []) {
+                let key = Self.key(name)
+                guard key.count >= 2, titles[key]?.contains(i) != true else { continue }
+                titles[key, default: []].append(i)
+            }
+            for name in song.english ?? [] where name.split(separator: " ").count >= 2 {
+                let key = Self.key(name)
+                guard key.count >= 6, english[key]?.contains(i) != true else { continue }
+                english[key, default: []].append(i)
+            }
+        }
+        byTitle = titles
+        byEnglish = english
+    }
+
+    static let resource = "song-catalog"
+
+    /// The catalog built into this app, or nil in a build made without it.
+    static let bundled: SongCatalog? = {
+        guard let url = Bundle.main.url(forResource: resource, withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? SongCatalog(data: data)
+    }()
+
+    func song(_ id: String) -> Song? { index[id].map { songs[$0] } }
+
+    /// What two spellings of one title have in common — as the song index
+    /// reads them (SongIndex.identity): no spacing, no punctuation.
+    static func key(_ text: String) -> String {
+        SongSearchSuggestions.normalised(text)
+    }
+
+    // MARK: - Matching a title
+
+    enum How: String {
+        /// The catalog's own title.
+        case title
+        /// A second title — 「별빛 아래 서서」 for 「새벽 별 노래」.
+        case variant
+        /// Its English title.
+        case english
+        /// A piece of the title: what is in or outside its parentheses, or
+        /// its Korean half beside an English one.
+        case part
+    }
+
+    struct Match: Equatable {
+        let song: Song
+        let how: How
+    }
+
+    /// The song a title names, if the catalog has it — one song only: a
+    /// title two songs share joins neither.
+    ///
+    /// Exact once spacing and punctuation are gone; never one letter off.
+    /// 「승리의 깃발」 and 「승리의 깃발을」 are two songs in one
+    /// songbook, and a near title matched is a wrong 원키 lent.
+    func match(_ title: String) -> Match? {
+        let whole = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !whole.isEmpty else { return nil }
+        if let found = lookUp(whole, how: nil) { return found }
+        for piece in Self.pieces(of: whole) {
+            if let found = lookUp(piece, how: .part) { return found }
+        }
+        return nil
+    }
+
+    private func lookUp(_ text: String, how forced: How?) -> Match? {
+        let key = Self.key(text)
+        guard key.count >= 2 else { return nil }
+        if let hits = byTitle[key] {
+            // Of two songs a title names, the one it is the title of.
+            let own = hits.filter { Self.key(songs[$0].title) == key }
+            let pick = hits.count == 1 ? hits.first : own.count == 1 ? own.first : nil
+            if let pick {
+                let how: How = forced ?? (Self.key(songs[pick].title) == key ? .title : .variant)
+                return Match(song: songs[pick], how: how)
+            }
+            return nil
+        }
+        if let hits = byEnglish[key], hits.count == 1 {
+            return Match(song: songs[hits[0]], how: forced == .part ? .part : .english)
+        }
+        return nil
+    }
+
+    /// 「모르는 제목 (별빛 아래 서서)」: the title outside its
+    /// parentheses, then each parenthesis; 「푸른 들판 지나 Green
+    /// Fields」: the Korean half, then the English.
+    static func pieces(of title: String) -> [String] {
+        var out: [String] = []
+        func add(_ piece: String) {
+            let trimmed = piece.trimmingCharacters(in: CharacterSet.whitespaces.union(.punctuationCharacters))
+            guard !trimmed.isEmpty, trimmed != title, !out.contains(trimmed) else { return }
+            out.append(trimmed)
+        }
+        let bracket = #"[\(\[【「『][^\)\]】」』]*[\)\]】」』]"#
+        let outside = title.replacingOccurrences(of: bracket, with: " ", options: .regularExpression)
+        add(outside)
+        if let regex = try? NSRegularExpression(pattern: bracket) {
+            let ns = title as NSString
+            for found in regex.matches(in: title, range: NSRange(location: 0, length: ns.length)) {
+                add(String(ns.substring(with: found.range).dropFirst().dropLast()))
+            }
+        }
+        for text in [outside, title] {
+            let (korean, english) = scripts(text)
+            if let korean { add(korean) }
+            if let english { add(english) }
+        }
+        return out
+    }
+
+    /// The Hangul run and the Latin run of a title that has both, each of
+    /// a few letters at least.
+    private static func scripts(_ text: String) -> (korean: String?, english: String?) {
+        let hangul = text.unicodeScalars.filter { (0xAC00...0xD7A3).contains($0.value) }.count
+        let latin = text.unicodeScalars.filter { $0.isASCII && CharacterSet.letters.contains($0) }.count
+        guard hangul >= 2, latin >= 3 else { return (nil, nil) }
+        let korean = text.replacingOccurrences(of: #"[A-Za-z][A-Za-z'’ ]*"#, with: " ", options: .regularExpression)
+        let english = text.replacingOccurrences(of: #"[\p{Hangul}]+"#, with: " ", options: .regularExpression)
+        return (korean.trimmingCharacters(in: .whitespaces), english.trimmingCharacters(in: .whitespaces))
+    }
+
+    // MARK: - What it knows of a song
+
+    /// The key to lend a song that has none: the one a chart marks as its
+    /// own, else the one most charts are in. A songbook's single key is
+    /// its arranger's choice, so a lone songbook key is lent too, but only
+    /// after anything the team or the 곡 목록 says.
+    func lentKey(_ song: Song) -> String? {
+        song.originalKey ?? song.keys?.first
+    }
+
+    /// 「노래책1 12」「노래책2」 — where the song is printed.
+    func bookLabels(_ song: Song) -> [String] {
+        (song.books ?? []).compactMap { place in
+            guard let source = sources[place.book] else { return nil }
+            let name = source.short ?? source.name
+            return place.no.map { "\(name) \($0)" } ?? name
+        }
+    }
+
+    /// How many collected charts there are of it, by kind of source.
+    func chartCounts(_ song: Song) -> (posts: Int, books: Int) {
+        var posts = Set<String>(), books = Set<String>()
+        for chart in song.charts {
+            if sources[chart.src]?.isBook == true { books.insert(chart.src) }
+            else { posts.insert("\(chart.src)/\(chart.post ?? 0)") }
+        }
+        return (posts.count, books.count)
+    }
+
+    /// The teams that sang it, newest first, by their channels' names.
+    func teams(_ song: Song) -> [String] {
+        (song.sung ?? []).sorted { ($0.year ?? 0) > ($1.year ?? 0) }.compactMap { sources[$0.ch]?.name }
+    }
+
+    /// A video of the song to play: its newest album track, else the newest
+    /// a team posted.
+    func video(_ song: Song) -> String? {
+        (song.albums ?? []).max { ($0.year ?? 0) < ($1.year ?? 0) }?.video
+            ?? (song.sung ?? []).max { ($0.year ?? 0) < ($1.year ?? 0) }?.video
+    }
+
+    /// 「가상 찬양팀 · 첫 앨범 (2024)」 — each album the song is on.
+    func albumLabels(_ song: Song) -> [String] {
+        (song.albums ?? []).map { album in
+            let team = sources[album.ch]?.name
+            let year = album.year.map { " (\($0))" } ?? ""
+            return [team, album.title + year].compactMap { $0 }.joined(separator: " · ")
+        }
+    }
+
+    /// A blog chart's page, where the catalog says how to make one.
+    func page(_ chart: Chart) -> URL? {
+        guard let post = chart.post, let pattern = sources[chart.src]?.postURL else { return nil }
+        return URL(string: pattern.replacingOccurrences(of: "{post}", with: String(post)))
+    }
+
+    // MARK: - Scripture
+
+    /// Short book names as songbooks print them, written out before
+    /// ScriptureReference reads the line — so a passage is named the same
+    /// however it was printed (「시 19:1」 and 「시편 19편」 are one psalm),
+    /// and the forms ScriptureReference does not take are read too. Kept
+    /// here, not there: there 「요일」 would find 1 John in 「토요일 1부」.
+    /// Two letters before one, so 「요일」 is not read as 「요」.
+    private static let books: [(short: String, full: String)] = [
+        ("요일", "요한일서"), ("요이", "요한이서"), ("요삼", "요한삼서"), ("살전", "데살로니가전서"),
+        ("살후", "데살로니가후서"), ("딤전", "디모데전서"), ("딤후", "디모데후서"), ("삼상", "사무엘상"),
+        ("삼하", "사무엘하"), ("왕상", "열왕기상"), ("왕하", "열왕기하"), ("대상", "역대상"), ("대하", "역대하"),
+        ("고전", "고린도전서"), ("고후", "고린도후서"), ("벧전", "베드로전서"), ("벧후", "베드로후서"),
+        ("창", "창세기"), ("출", "출애굽기"), ("레", "레위기"), ("민", "민수기"), ("신", "신명기"),
+        ("수", "여호수아"), ("삿", "사사기"), ("룻", "룻기"), ("스", "에스라"), ("느", "느헤미야"),
+        ("에", "에스더"), ("욥", "욥기"), ("시", "시편"), ("잠", "잠언"), ("전", "전도서"), ("아", "아가"),
+        ("사", "이사야"), ("렘", "예레미야"), ("애", "예레미야애가"), ("겔", "에스겔"), ("단", "다니엘"),
+        ("호", "호세아"), ("욜", "요엘"), ("암", "아모스"), ("옵", "오바댜"), ("욘", "요나"), ("미", "미가"),
+        ("나", "나훔"), ("합", "하박국"), ("습", "스바냐"), ("학", "학개"), ("슥", "스가랴"), ("말", "말라기"),
+        ("마", "마태복음"), ("막", "마가복음"), ("눅", "누가복음"), ("요", "요한복음"), ("행", "사도행전"),
+        ("롬", "로마서"), ("갈", "갈라디아서"), ("엡", "에베소서"), ("빌", "빌립보서"), ("골", "골로새서"),
+        ("딛", "디도서"), ("몬", "빌레몬서"), ("히", "히브리서"), ("약", "야고보서"), ("유", "유다서"),
+        ("계", "요한계시록")
+    ]
+
+    /// The passages a song's scripture line names: 「요일 1:5, 시 123:1」
+    /// is two. A verse after a comma with no book of its own (「요 10:11,14」)
+    /// belongs to the passage before it and adds nothing.
+    static func passages(_ line: String) -> [ScriptureReference.Passage] {
+        var out: [ScriptureReference.Passage] = []
+        for raw in line.components(separatedBy: CharacterSet(charactersIn: ",;")) {
+            var segment = raw.trimmingCharacters(in: .whitespaces)
+            guard segment.first.map({ !$0.isNumber }) == true else { continue }
+            for book in books {
+                if let range = segment.range(of: #"^\#(book.short)\s*(?=\d)"#, options: .regularExpression) {
+                    segment.replaceSubrange(range, with: book.full + " ")
+                    break
+                }
+            }
+            if let passage = ScriptureReference.passage(in: segment), !out.contains(passage) {
+                out.append(passage)
+            }
+        }
+        return out
+    }
+
+    func passages(_ song: Song) -> [ScriptureReference.Passage] {
+        var out: [ScriptureReference.Passage] = []
+        for line in song.scripture ?? [] {
+            for passage in Self.passages(line) where !out.contains(passage) { out.append(passage) }
+        }
+        return out
+    }
+
+    /// Songs printed over a passage of this chapter.
+    func songs(onChapter book: String, _ chapter: Int) -> [Song] {
+        songs.filter { song in passages(song).contains { $0.englishBook == book && $0.chapter == chapter } }
+    }
+
+    // MARK: - Songs that go with it
+
+    enum Link: String, CaseIterable, Identifiable {
+        case medley = "메들리로 함께"
+        case album = "같은 앨범"
+        case original = "같은 원곡"
+        case scripture = "같은 말씀"
+        case composer = "같은 작곡가"
+        var id: String { rawValue }
+    }
+
+    struct Related: Identifiable, Equatable {
+        let song: Song
+        let link: Link
+        /// What they share, in a few words: 「Morning Star Song」「시편 23편」;
+        /// nothing for a medley, which says it all.
+        let reason: String
+        var id: String { song.id }
+    }
+
+    /// Credits that name no one.
+    private static let nobody: Set<String> = ["작자미상", "unknown", "traditional", "trad", "미상"]
+
+    /// The songs the catalog connects to `song`, strongest first: sung as
+    /// one medley, on one album (six at most — an album is long), another
+    /// translation of one original, printed over the same chapter, written
+    /// by the same hand. Each song once, under its strongest link.
+    func related(to song: Song, limit: Int = 12) -> [Related] {
+        var found: [Related] = []
+        var seen: Set<String> = [song.id]
+        func add(_ other: Song, _ link: Link, _ reason: String) {
+            guard seen.insert(other.id).inserted else { return }
+            found.append(Related(song: other, link: link, reason: reason))
+        }
+        for id in song.medley ?? [] {
+            if let other = self.song(id) { add(other, .medley, "") }
+        }
+        let lists = Dictionary((song.albums ?? []).map { ($0.list, $0.title) }, uniquingKeysWith: { a, _ in a })
+        if !lists.isEmpty {
+            var onAlbum = 0
+            for other in songs where other.id != song.id && onAlbum < 6 {
+                if let shared = (other.albums ?? []).first(where: { lists[$0.list] != nil }) {
+                    let before = found.count
+                    add(other, .album, shared.title)
+                    onAlbum += found.count - before
+                }
+            }
+        }
+        let originals = Set((song.english ?? []).filter { $0.split(separator: " ").count >= 2 }.map(Self.key))
+        if !originals.isEmpty {
+            for other in songs where other.id != song.id {
+                if let shared = (other.english ?? []).first(where: { originals.contains(Self.key($0)) }) {
+                    add(other, .original, shared)
+                }
+            }
+        }
+        let chapters = Set(passages(song).map { "\($0.englishBook) \($0.chapter)" })
+        if !chapters.isEmpty {
+            for other in songs where other.id != song.id {
+                if let shared = passages(other).first(where: { chapters.contains("\($0.englishBook) \($0.chapter)") }) {
+                    add(other, .scripture, "\(shared.koreanBook) \(shared.chapter)\(shared.isPsalms ? "편" : "장")")
+                }
+            }
+        }
+        let names = Set((song.by ?? []).map(Self.key).filter { $0.count >= 2 && !Self.nobody.contains($0) })
+        if !names.isEmpty {
+            for other in songs where other.id != song.id {
+                if let shared = (other.by ?? []).first(where: { names.contains(Self.key($0)) }) {
+                    add(other, .composer, shared)
+                }
+            }
+        }
+        return Array(found.prefix(limit))
+    }
+}
