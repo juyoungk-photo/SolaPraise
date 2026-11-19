@@ -10,8 +10,13 @@ by chord, is the point: cutting a row into chords was itself where the old
 reader went wrong (「FsusF」 touching, 「B♭/F F」 read as one chord).
 
 Run (in an env with torch 2.7 and coremltools 9 — see SolaPraise-testdata/ml):
-    python train.py <fonts> <outdir> [--steps N] [--resume ckpt.pt]
+    python train.py <fonts> <outdir> [--steps N] [--resume ckpt.pt] [--mem-gb G]
     python train.py <fonts> <outdir> --export ckpt.pt        # → ChordReader.mlpackage
+
+Memory (memguard.py): the GPU is held to --mem-gb (default 45% of RAM);
+a batch that does not fit is trained in parts, the cap follows the rest of
+the Mac, and <outdir>/resume.pt is saved every --save-every steps — a run
+killed anyway goes on from there with --resume <outdir>/resume.pt.
 """
 
 import argparse
@@ -28,6 +33,7 @@ from torch.utils.data import DataLoader, IterableDataset
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import chordgen  # noqa: E402
+import memguard  # noqa: E402
 
 # Index 0 is CTC's blank. Changing this changes the model's outputs:
 # ChordReader.swift has the same string.
@@ -148,12 +154,46 @@ class ChordReader(nn.Module):
         return self.out(f).transpose(1, 2)     # B × W/2 × classes (logits)
 
 
-def evaluate(model, device, batches):
+def infer(model, device, xs, guard=None):
+    """The model's logits for a batch, in halves (and halves of those) if
+    it does not fit under the memory cap (memguard.py)."""
+    parts = 1
+    while True:
+        try:
+            return torch.cat([model(p.to(device)).float().cpu() for p in xs.chunk(parts)])
+        except RuntimeError as e:
+            if not memguard.is_oom(e) or parts >= xs.shape[0]:
+                raise
+        if guard:
+            guard.release()
+        parts *= 2
+
+
+def step_loss(model, device, xs, lengths, targets, parts):
+    """One step's gradients over the batch, in `parts` parts when it does not
+    fit whole (memguard.py): each part's loss weighed by its share of the
+    batch, so the summed gradients are the whole batch's."""
+    n, total = xs.shape[0], 0.0
+    for idx in torch.arange(n).chunk(parts):
+        with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == "mps"):
+            logits = model(xs[idx].to(device))
+        log_probs = F.log_softmax(logits.float(), -1).transpose(0, 1).cpu()   # T × B × C
+        tt = [targets[i] for i in idx.tolist()]
+        flat = torch.tensor([t for t_ in tt for t in t_], dtype=torch.long)
+        target_lengths = torch.tensor([len(t_) for t_ in tt], dtype=torch.long)
+        loss = F.ctc_loss(log_probs, flat, lengths[idx], target_lengths, blank=0, zero_infinity=True)
+        loss = loss * (len(idx) / n)
+        loss.backward()
+        total += loss.item()
+    return total
+
+
+def evaluate(model, device, batches, guard=None):
     model.eval()
     right = total = chars = errors = 0
     with torch.no_grad():
         for xs, _, _, labels in batches:
-            logits = model(xs.to(device)).float().cpu()
+            logits = infer(model, device, xs, guard)
             for i, label in enumerate(labels):
                 got = decode_greedy(logits[i])
                 right += got == label
@@ -179,16 +219,20 @@ def train(args):
     model = ChordReader().to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=args.steps, pct_start=0.05)
-    start = 0
+    guard = memguard.MemoryGuard(device, args.mem_gb, log=lambda s: print(s, flush=True))
+    start, running = 0, 0.0
     if args.init:
         # Weights only, a fresh schedule: a fine-tune on a changed generator.
         model.load_state_dict(torch.load(args.init, map_location="cpu")["model"])
     if args.resume:
+        # Overrides --init: a run carrying on (night scripts restart a killed run from resume.pt).
         ck = torch.load(args.resume, map_location="cpu")
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["opt"])
         sched.load_state_dict(ck["sched"])
-        start = ck["step"]
+        start, running = ck["step"], ck.get("running", 0.0)
+        guard.load(ck.get("guard"))
+        print("resumed at step %d" % start, flush=True)
     print("params %.2fM" % (sum(p.numel() for p in model.parameters()) / 1e6), flush=True)
 
     loader = DataLoader(Strips(args.fonts, 1), batch_size=args.batch, num_workers=args.workers,
@@ -200,30 +244,49 @@ def train(args):
     for _ in range(16):
         val.append(collate([sample(fonts) for _ in range(32)]))
 
-    step, t0, running = start, time.time(), 0.0
+    def save_resume():
+        # Written aside and moved into place: a run killed mid-save keeps the last good one.
+        tmp = os.path.join(args.out, "resume.pt.tmp")
+        torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
+                    "step": step, "running": running, "guard": guard.state()}, tmp)
+        os.replace(tmp, os.path.join(args.out, "resume.pt"))
+
+    step, t0, t0_step = start, time.time(), start
     model.train()
     for xs, lengths, targets, _ in loader:
         if step >= args.steps:
             break
-        with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == "mps"):
-            logits = model(xs.to(device))
-        log_probs = F.log_softmax(logits.float(), -1).transpose(0, 1).cpu()   # T × B × C
-        flat = torch.tensor([t for tt in targets for t in tt], dtype=torch.long)
-        target_lengths = torch.tensor([len(tt) for tt in targets], dtype=torch.long)
-        loss = F.ctc_loss(log_probs, flat, lengths, target_lengths, blank=0, zero_infinity=True)
-        opt.zero_grad()
-        loss.backward()
+        parts = guard.parts(xs.shape[0], xs.shape[-1])
+        while True:
+            try:
+                opt.zero_grad(set_to_none=True)
+                loss = step_loss(model, device, xs, lengths, targets, parts)
+                break
+            except RuntimeError as e:
+                if not memguard.is_oom(e):
+                    raise
+            # Out of the except block first, so the failed try's tensors are gone.
+            opt.zero_grad(set_to_none=True)
+            parts = guard.failed(xs.shape[0], xs.shape[-1], parts)
+        guard.splits += parts > 1
         torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
         opt.step()
         sched.step()
         step += 1
-        running = 0.98 * running + 0.02 * loss.item() if step > start + 1 else loss.item()
+        running = 0.98 * running + 0.02 * loss if step > start + 1 else loss
         if step % 100 == 0:
-            print("step %d  loss %.3f  lr %.2e  %.1f steps/s" % (step, running, sched.get_last_lr()[0],
-                                                                 100 / (time.time() - t0)), flush=True)
-            t0 = time.time()
+            print("step %d  loss %.3f  lr %.2e  %.1f steps/s%s" % (step, running, sched.get_last_lr()[0],
+                                                                   (step - t0_step) / (time.time() - t0),
+                                                                   guard.status()), flush=True)
+            t0, t0_step = time.time(), step
+        if step % 20 == 0 and guard.check():
+            save_resume()
+            guard.wait()
+            t0, t0_step = time.time(), step
+        if step % args.save_every == 0 and step < args.steps:
+            save_resume()
         if step % args.every == 0 or step == args.steps:
-            acc, cer = evaluate(model, device, val)
+            acc, cer = evaluate(model, device, val, guard)
             print("step %d  synthetic: rows exact %.3f  char error %.4f" % (step, acc, cer), flush=True)
             path = os.path.join(args.out, "ckpt-%06d.pt" % step)
             torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
@@ -267,6 +330,8 @@ if __name__ == "__main__":
     p.add_argument("--resume")
     p.add_argument("--init")
     p.add_argument("--export")
+    p.add_argument("--mem-gb", type=float, help="GPU memory cap (memguard.py); default 45%% of RAM")
+    p.add_argument("--save-every", type=int, default=250, help="steps between resume.pt saves")
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
     export(a) if a.export else train(a)
