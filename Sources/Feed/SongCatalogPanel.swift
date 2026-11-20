@@ -88,7 +88,13 @@ struct SongCatalogPanel: View {
             let others = (song.variants ?? []).filter { SongCatalog.key($0) != SongCatalog.key(title) }
             if !others.isEmpty { row("다른 제목", others.prefix(4).joined(separator: " · ")) }
             if let english = song.english, !english.isEmpty { row("영어", english.prefix(2).joined(separator: " · ")) }
-            if let by = song.by, !by.isEmpty { row("작사·작곡", by.prefix(4).joined(separator: ", ")) }
+            if let credit = song.credit, credit.words != nil || credit.music != nil {
+                // The hymnal's lines as printed, a tune's source included.
+                if let words = credit.words { row("작사", words) }
+                if let music = credit.music { row("작곡", music) }
+            } else if let by = song.by, !by.isEmpty {
+                row("작사·작곡", by.prefix(4).joined(separator: ", "))
+            }
             if let translated = song.translated, !translated.isEmpty { row("번역", translated.joined(separator: ", ")) }
             let hymn = catalog.inHymnal(song) ? [] : (song.hymn.map { $0 > 0 ? ["찬송가 \($0)장"] : ["찬송가"] } ?? [])
             let books = catalog.bookLabels(song) + hymn

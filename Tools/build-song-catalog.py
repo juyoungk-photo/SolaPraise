@@ -905,7 +905,8 @@ def reference_mention(src, title, **fields):
     mention = {"src": src, "post": None, "group": None, "title": title, "alts": [], "artists": [],
                "hymn": None, "keys": [], "orig": [], "english": [], "by": [], "translated": [],
                "scripture": [], "medley": False, "draft_key": None, "signature": None, "number": None,
-               "reference": True, "ccli": None, "themes": [], "time": None, "refs": [], "places": []}
+               "reference": True, "ccli": None, "themes": [], "time": None, "refs": [], "places": [],
+               "credit": None}
     mention.update(fields)
     return mention
 
@@ -991,6 +992,26 @@ def hymn_people(record):
             list(record.get("composer") or []) or found["작곡"])
 
 
+def hymn_credit(record):
+    """The hymn's credits as the hymnal prints them, each line whole: a
+    tune's source when no one is named (「…의 《…》 수록 선율」), arrangers
+    and translators with it. The user asked for them so, 2026-11-19."""
+    if "credit" not in record:
+        return None
+    parts = {"작사": [], "작곡": []}
+    label = None
+    for part in re.split(r"\s*;\s*", record["credit"] or ""):
+        m = re.match(r"^(작사|작곡)\s*:\s*(.*)$", part)
+        if m:
+            label, part = m.group(1), m.group(2)
+        if label and part.strip():
+            parts[label].append(part.strip())
+    words = "; ".join(parts["작사"]) or ", ".join(record.get("lyricist") or [])
+    music = "; ".join(parts["작곡"]) or ", ".join(record.get("composer") or [])
+    credit = {k: v for k, v in (("words", words), ("music", music)) if v}
+    return credit or None
+
+
 def load_hymnal(config, review):
     spec = config.get("hymnal")
     path = at(config, spec["file"]) if spec else None
@@ -1009,7 +1030,7 @@ def load_hymnal(config, review):
             by=words + [m for m in music if m not in words],
             hymn=r["id"], keys=[key_name(key)] if key else [], orig=[key_name(key)] if key else [],
             themes=list(r.get("topics", [])), time=r.get("time"), places=places,
-            refs=[{"src": spec["id"], "id": r["id"]}], unified=r.get("unified")))
+            refs=[{"src": spec["id"], "id": r["id"]}], unified=r.get("unified"), credit=hymn_credit(r)))
     return mentions
 
 
@@ -1458,6 +1479,8 @@ def cmd_build(config, out_path):
         if themes: song["themes"] = themes
         time_ = next((m["time"] for m in group if m.get("time")), None)
         if time_: song["time"] = time_
+        credit = next((m["credit"] for m in group if m.get("credit")), None)
+        if credit: song["credit"] = credit
         refs = [r for m in group for r in m.get("refs", [])]
         if refs: song["refs"] = refs
         if scripture: song["scripture"] = scripture

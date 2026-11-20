@@ -56,6 +56,12 @@ struct SongCatalog {
         var isOlderHymnal: Bool { kind == "hymnal-old" }
     }
 
+    /// 「작사」 and 「작곡」 as a hymnal prints them.
+    struct Credit: Decodable, Equatable {
+        let words: String?
+        let music: String?
+    }
+
     /// A page outside about the song: a publisher's page of it, or the
     /// hymnal's page of the hymn (its score and accompaniment).
     struct Ref: Decodable, Equatable {
@@ -140,6 +146,9 @@ struct SongCatalog {
         let themes: [String]?
         /// The hymnal's time signature: 「4/4」.
         let time: String?
+        /// The hymnal's credit lines as printed — a tune's source where no
+        /// one is named, arrangers with the composer.
+        let credit: Credit?
         let refs: [Ref]?
 
         /// Every name the song goes by, its title first.

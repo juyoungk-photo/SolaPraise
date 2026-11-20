@@ -76,6 +76,7 @@ enum CheckSongCatalog {
        "refs":[{"src":"h","id":644}],"themes":["송영"],"time":"4/4","charts":[]},
       {"id":"c0012","title":"끝맺는 노래","hymn":645,"books":[{"book":"h","no":645},{"book":"o","no":558}],"charts":[]},
       {"id":"c0013","title":"높은 곳의 노래","hymn":8,"english":["Song of the High Place"],"originalKey":"Eb",
+       "credit":{"words":"가나다","music":"《옛 노래책》(1800) 수록 선율"},
        "books":[{"book":"h","no":8},{"book":"o","no":9}],"charts":[]},
       {"id":"c0014","title":"빛의 노래","english":["Song Of Light"],"ccli":1234567,"themes":["Easter","Praise"],
        "refs":[{"src":"p","id":42}],"charts":[]},
@@ -137,6 +138,8 @@ enum CheckSongCatalog {
         expect(catalog.bookLabels(hymn) == ["찬송가 8장", "옛 9장"], "hymnal places by 장: \(catalog.bookLabels(hymn))")
         expect(catalog.inHymnal(hymn) && !catalog.inHymnal(first0), "in the hymnal or not")
         expect(catalog.lentKey(hymn) == "Eb", "the hymnal's key is lent")
+        expect(hymn.credit?.music == "《옛 노래책》(1800) 수록 선율" && hymn.credit?.words == "가나다",
+               "credit lines as printed")
         let amen = catalog.song("c0011")!
         expect(catalog.refs(amen).map(\.url.absoluteString) == ["https://example.com/hymn/644"]
                && catalog.refs(amen).first?.name == "찬송가", "the hymn's page")
