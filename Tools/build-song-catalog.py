@@ -1012,12 +1012,14 @@ def hymn_credit(record):
     return credit or None
 
 
-def apply_song_info(config, songs, review):
+def apply_song_info(config, songs, review, aliases=None):
     """The team's 곡 정보 — the team sheet's hidden 곡정보 tab, exported as
     JSON rows or CSV — laid over the songs: a 원키, a 빠르기 and tags a
     signed-up member saved in the app (SongInfoTab). Each song's latest
-    row counts; matched by title, as the app's song id is the title
-    without spacing. A row naming no song here is reported, not added."""
+    row counts; matched by the catalog id the row was saved with (column
+    2) — through `aliases` when that song has since merged into another —
+    else by title, as the app's song id is the title without spacing. A
+    row naming no song here is reported, not added."""
     spec = config.get("song_info")
     path = at(config, spec["file"]) if spec else None
     if not path or not os.path.exists(path):
@@ -1036,16 +1038,19 @@ def apply_song_info(config, songs, review):
             continue
         if song_id not in latest:
             order.append(song_id)
-        latest[song_id] = {"title": title, "key": cells[3], "tempo": cells[4],
+        latest[song_id] = {"title": title, "catalog": cells[1], "key": cells[3], "tempo": cells[4],
                            "tags": [t.strip() for t in re.split(r"[,#·]", cells[5]) if t.strip()]}
     by_name = {}
     for song in songs:
         for name in [song["title"]] + song.get("variants", []):
             by_name.setdefault(norm(name), song)
+    by_id = {song["id"]: song for song in songs if "id" in song}
+    aliases = aliases or {}
     applied = 0
     for song_id in order:
         info = latest[song_id]
-        song = by_name.get(norm(info["title"])) or by_name.get(norm(song_id))
+        catalog_id = aliases.get(info["catalog"], info["catalog"])
+        song = by_id.get(catalog_id) or by_name.get(norm(info["title"])) or by_name.get(norm(song_id))
         if song is None:
             review.append(f"song info, no song: {info['title']}")
             continue
@@ -1341,6 +1346,17 @@ def cmd_check_ids():
     fresh = [song("차카타 노래")]
     seeded, _ = assign_ids(fresh, seeded)
     expect(fresh[0]["id"] == "c0042" and seeded["next"] == 43, "a seeded catalog's ids stay")
+    # The team's 곡정보: a row saved under an id that has since merged
+    # reaches the song it merged into, whatever the row's title says.
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "info.json"), "w", encoding="utf-8") as f:
+            json.dump([["옛제목", "c0007", "옛 제목", "G", "72", "감사", "x", "y"]], f, ensure_ascii=False)
+        live = [{"id": "c0009", "title": "합쳐진 노래", "charts": []}]
+        cfg = {"_root": tmp, "song_info": {"file": "info.json"}}
+        applied = apply_song_info(cfg, live, [], {"c0007": "c0009"})
+        expect(applied == 1 and live[0].get("originalKey") == "G" and live[0].get("tags") == ["감사"],
+               f"a 곡정보 row follows its song through a merge: {live[0]}")
     if failures:
         sys.exit(f"{len(failures)} failure(s)")
     print("all catalog id checks passed")
@@ -1775,7 +1791,7 @@ def cmd_build(config, out_path):
         del song["_ids"]
 
     # --- The team's 곡 정보, over everything collected.
-    applied = apply_song_info(config, songs, review)
+    applied = apply_song_info(config, songs, review, resolved_aliases(registry, {s["id"] for s in songs}))
     if applied:
         review.append(f"song info applied: {applied}")
 
