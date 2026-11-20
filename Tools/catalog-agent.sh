@@ -60,10 +60,12 @@ if [ "$NETWORK" = 1 ]; then
         WORK="${TMPDIR:-/tmp}/catalog-agent"; mkdir -p "$WORK"
         if swiftc -O -o "$WORK/collect-albums" Sources/Feed/SongSearchSuggestions.swift \
                 Sources/Feed/PlanSongTitle.swift Tools/collect-album-tracks.swift; then
+            # In place with --out (never `>`: the shell would empty --previous
+            # first); exit 3 is the unit cap reached with nothing to carry over.
             "$WORK/collect-albums" "$DATA/catalog/channels.tsv" --previous "$DATA/catalog/albums.jsonl" \
-                --state "$DATA/catalog/albums-state.json" --max-units "${MAX_UNITS:-1000}" \
-                > "$WORK/albums.jsonl" && mv "$WORK/albums.jsonl" "$DATA/catalog/albums.jsonl" \
-                || failures+=("albums")
+                --out "$DATA/catalog/albums.jsonl" --state "$DATA/catalog/albums-state.json" \
+                --uploads "$DATA/catalog/uploads.jsonl" --max-units "${MAX_UNITS:-1000}" \
+                || failures+=("albums (exit $?)")
         else
             failures+=("albums: does not build")
         fi
