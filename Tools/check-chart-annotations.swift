@@ -55,7 +55,7 @@ enum CheckChartAnnotations {
         note.userName = "Someone"
         first.addAnnotation(note)
 
-        let stamp = ChartAnnotations.Stamp(id: "post-12", pages: ["post-12-img01", "post-12-img02"])
+        let stamp = ChartAnnotations.Stamp(id: "post-12", pages: ["post-12-img01", "post-12-img02"], songs: ["c0012"])
         ChartAnnotations.stamp(document, stamp)
 
         guard let data = document.dataRepresentation(), let saved = PDFDocument(data: data) else {

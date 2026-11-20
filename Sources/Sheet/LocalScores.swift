@@ -149,19 +149,31 @@ final class LocalScores: ObservableObject {
 
     // MARK: - Charts of a catalog song
 
-    /// The charts here a catalog song has, by the catalog's own rule: the
-    /// title as the file named it, less what is in its parentheses — key,
-    /// version, songbook number (「가나다 (가나워십 · C 원키)」).
+    /// The charts here a catalog song has: by the song ids in a chart's
+    /// stamp (an archive chart, whatever it is called now — an id that
+    /// merged into this song counts), else by the catalog's own title rule
+    /// on the file's name, less what is in its parentheses — key, version,
+    /// songbook number (「가나다 (가나워십 · C 원키)」).
     func charts(of song: SongCatalog.Song, in catalog: SongCatalog) -> [Item] {
         if catalogIndex == nil {
             var index: [String: [UUID]] = [:]
             for item in items {
-                if let found = catalog.match(item.title) { index[found.song.id, default: []].append(item.id) }
+                let stamped = (item.stamp?.songs ?? []).compactMap { catalog.song($0)?.id }
+                if !stamped.isEmpty {
+                    for id in Set(stamped) { index[id, default: []].append(item.id) }
+                } else if let found = catalog.match(item.title) {
+                    index[found.song.id, default: []].append(item.id)
+                }
             }
             catalogIndex = index
         }
         let ids = catalogIndex?[song.id] ?? []
         return items.filter { ids.contains($0.id) }
+    }
+
+    /// Whether a chart (by its stamp id) is already here.
+    func has(chart stampID: String) -> Bool {
+        items.contains { $0.stamp?.id == stampID }
     }
 
     /// Rebuilt when the list changes.

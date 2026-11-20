@@ -39,6 +39,11 @@ struct SongCatalogPanel: View {
     var heading = "찬양 카탈로그"
 
     @ObservedObject private var scores = LocalScores.shared
+    /// Optional: a 「찬양 악보」 folder this device connected. Without one,
+    /// nothing of it shows.
+    @ObservedObject private var archive = ChartFolder.shared
+    /// The archive chart being brought in, for its chip's spinner.
+    @State private var bringing: String?
     /// A chart from 작업실 opened on the stand.
     @State private var stand: StandChart?
 
@@ -79,7 +84,8 @@ struct SongCatalogPanel: View {
                 ChipFlow(spacing: 6) {
                     ForEach(Array(pages.enumerated()), id: \.offset) { _, page in
                         SwiftUI.Link(destination: page.url) {
-                            Label(page.name, systemImage: "arrow.up.right.square")
+                            // A publisher's page is where its chart is bought.
+                            Label(page.store ? "\(page.name) 악보 구매" : page.name, systemImage: "arrow.up.right.square")
                         }
                         .buttonStyle(.bordered)
                         .font(.dense(.caption))
@@ -98,11 +104,33 @@ struct SongCatalogPanel: View {
     /// The song's charts this device keeps in 작업실 — brought in from
     /// Files, named by the song — each a tap from the stand: no searching
     /// the web for a chart the device already has.
+    ///
+    /// And, where this device connected a 「찬양 악보」 folder, the charts
+    /// there not brought in yet: one tap brings one in and opens it. Other
+    /// keys of a chart stay in the folder — the stand transposes.
     @ViewBuilder
     private func studioCharts(_ catalog: SongCatalog, _ song: SongCatalog.Song) -> some View {
         let charts = scores.charts(of: song, in: catalog)
-        if !charts.isEmpty {
+        let archived = archive.entries(for: song, in: catalog)
+            .filter { $0.otherKey != true && !($0.chart.map(scores.has(chart:)) ?? false) }
+        if !charts.isEmpty || !archived.isEmpty {
             ChipFlow(spacing: 6) {
+                ForEach(archived) { entry in
+                    Button {
+                        bringing = entry.id
+                        Task {
+                            let item = await archive.bringIn(entry)
+                            bringing = nil
+                            if let item { stand = StandChart(item: scores.standItem(for: item), title: song.title) }
+                        }
+                    } label: {
+                        Label(["보관 악보", entry.version].compactMap { $0 }.joined(separator: " · "),
+                              systemImage: bringing == entry.id ? "arrow.down.circle" : "tray.and.arrow.down")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(bringing != nil)
+                    .font(.dense(.subheadline))
+                }
                 ForEach(charts) { item in
                     Button {
                         stand = StandChart(item: scores.standItem(for: item), title: song.title)

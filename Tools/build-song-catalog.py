@@ -1177,6 +1177,175 @@ def attach_references(references, mentions, clusters, review, merges):
             clusters[index] = [index]
 
 
+# ---------------------------------------------------------------------------
+# Song ids that stay: a registry beside the config (catalog/ids.json) keeps
+# each id with what identified its song, and a rebuild gives a song the id
+# of whatever it is still identified by. Ids are stored outside the
+# catalog — in the team sheet's 곡정보 rows, in charts' PDF stamps — so
+# an id handed out once is never handed to another song.
+
+# What identifies a song, and how strongly: a songbook's or the hymnal's
+# number, a CCLI number and a blog post are the song's alone; a title can
+# be two songs'.
+ID_WEIGHTS = {"h": 6, "c": 6, "b": 5, "p": 3, "a": 2, "t": 2, "v": 1}
+ID_MIN_SCORE = 2
+
+
+def id_keys(song):
+    keys = {f"t:{norm(song['title'])}"}
+    keys |= {f"v:{norm(v)}" for v in song.get("variants", []) if len(norm(v)) >= 3}
+    if song.get("hymn"):
+        keys.add(f"h:{song['hymn']}")
+    if song.get("ccli"):
+        keys.add(f"c:{song['ccli']}")
+    keys |= {f"b:{b['book']}:{b['no']}" for b in song.get("books", []) if b.get("no")}
+    keys |= {f"p:{c['src']}:{c['post']}" for c in song.get("charts", []) if c.get("post") is not None}
+    keys |= {f"a:{a['video']}" for a in song.get("albums", []) if a.get("video")}
+    keys |= {f"a:{x['video']}" for x in song.get("sung", []) if x.get("video")}
+    return keys
+
+
+def id_conflict(new_keys, old_keys):
+    """Another hymn number, another CCLI number: another song, whatever
+    its title."""
+    for kind in ("h", "c"):
+        a = {k for k in new_keys if k.startswith(kind + ":")}
+        b = {k for k in old_keys if k.startswith(kind + ":")}
+        if a and b and not a & b:
+            return True
+    return False
+
+
+def seed_registry(previous):
+    """The registry a catalog already handed out: its ids, as they are."""
+    registry = {"next": 1, "songs": {}, "aliases": dict(previous.get("aliases", {}))}
+    for song in previous.get("songs", []):
+        registry["songs"][song["id"]] = sorted(id_keys(song))
+        m = re.match(r"^c(\d+)$", song["id"])
+        if m:
+            registry["next"] = max(registry["next"], int(m.group(1)) + 1)
+    return registry
+
+
+def assign_ids(songs, registry):
+    """Gives each song an id from the registry, or a new one, and returns
+    the registry updated and a count of what happened. The strongest
+    matches are settled first; an id two songs claim goes to the one it
+    fits best; an old id whose song merged into another becomes that
+    song's alias."""
+    by_key = defaultdict(set)
+    for sid, keys in registry["songs"].items():
+        for k in keys:
+            by_key[k].add(sid)
+    song_keys = [id_keys(s) for s in songs]
+    pairs = []
+    for index, keys in enumerate(song_keys):
+        score = Counter()
+        for k in keys:
+            for sid in by_key.get(k, ()):
+                score[sid] += ID_WEIGHTS[k.split(":", 1)[0]]
+        for sid, value in score.items():
+            if value >= ID_MIN_SCORE and not id_conflict(keys, set(registry["songs"][sid])):
+                pairs.append((value, index, sid))
+    pairs.sort(key=lambda x: (-x[0], x[1], x[2]))
+    given, taken = {}, set()
+    for value, index, sid in pairs:
+        if index not in given and sid not in taken:
+            given[index] = sid
+            taken.add(sid)
+    counts = Counter()
+    for index, song in enumerate(songs):
+        if index in given:
+            song["id"] = given[index]
+            counts["kept"] += 1
+        else:
+            song["id"] = f"c{registry['next']:04d}"
+            registry["next"] += 1
+            counts["new"] += 1
+    # An old id left with no song, matched strongly by a song that kept
+    # another: the two merged.
+    for value, index, sid in pairs:
+        if sid not in taken and value >= 3 and sid not in registry["aliases"]:
+            registry["aliases"][sid] = songs[index]["id"]
+            counts["merged"] += 1
+    for index, song in enumerate(songs):
+        registry["songs"][song["id"]] = sorted(song_keys[index])
+        registry["aliases"].pop(song["id"], None)  # an id back in use is no alias
+    counts["retired"] = sum(1 for sid in registry["songs"] if sid not in {s["id"] for s in songs}
+                            and sid not in registry["aliases"])
+    return registry, counts
+
+
+def resolved_aliases(registry, live):
+    """Old id → the id its song goes by now, through any chain of merges."""
+    out = {}
+    for old in registry["aliases"]:
+        target, seen = registry["aliases"][old], {old}
+        while target in registry["aliases"] and target not in seen:
+            seen.add(target)
+            target = registry["aliases"][target]
+        if target in live and old not in live:
+            out[old] = target
+    return out
+
+
+def cmd_check_ids():
+    """Fixtures for the id registry, with invented songs."""
+    failures = []
+    def expect(ok, what):
+        if not ok:
+            failures.append(what)
+            print("FAIL:", what)
+    def song(title, **kw):
+        return {"title": title, "charts": kw.pop("charts", []), **kw}
+    first = [song("가나다 노래", charts=[{"src": "x", "post": 1}]),
+             song("라마바 노래", hymn=12, books=[{"book": "h", "no": 12}]),
+             song("사아자 노래", ccli=111)]
+    registry = {"next": 1, "songs": {}, "aliases": {}}
+    registry, _ = assign_ids(first, registry)
+    ids = {s["title"]: s["id"] for s in first}
+    expect(sorted(ids.values()) == ["c0001", "c0002", "c0003"], f"first ids: {ids}")
+    # The same songs again: the same ids.
+    again = [dict(s) for s in first]
+    for s in again: s.pop("id")
+    registry, counts = assign_ids(again, registry)
+    expect({s["title"]: s["id"] for s in again} == ids and counts["new"] == 0, "a rebuild keeps every id")
+    # A song added that sorts first: no id moves; it gets the next.
+    added = [song("가가가 새 노래")] + [dict(s) for s in first]
+    for s in added: s.pop("id", None)
+    registry, counts = assign_ids(added, registry)
+    expect(all(s["id"] == ids[s["title"]] for s in added[1:]), "an added song moves no one")
+    expect(added[0]["id"] == "c0004", f"the new song gets the next id: {added[0]['id']}")
+    # A title respelled, the post the same: the same song.
+    renamed = [dict(s) for s in added]
+    for s in renamed: s.pop("id")
+    renamed[1]["title"] = "가나다노래 (다시)"
+    registry, _ = assign_ids(renamed, registry)
+    expect(renamed[1]["id"] == ids["가나다 노래"], "known by its post when its title changes")
+    # Same title, another hymn: another song.
+    other = [song("라마바 노래", hymn=99, books=[{"book": "h", "no": 99}])]
+    registry2 = json.loads(json.dumps(registry))
+    registry2, _ = assign_ids(other, registry2)
+    expect(other[0]["id"] != ids["라마바 노래"], "another hymn number is another song")
+    # Two songs merged into one: the old id becomes the kept one's alias.
+    merged = [song("사아자 노래", ccli=111, charts=[{"src": "x", "post": 1}])]
+    registry3 = json.loads(json.dumps(registry))
+    registry3, counts = assign_ids(merged, registry3)
+    aliases = resolved_aliases(registry3, {merged[0]["id"]})
+    expect(counts["merged"] == 1 and set(aliases.values()) == {merged[0]["id"]},
+           f"a merged song's id is an alias: {aliases}")
+    # Nothing handed out twice.
+    expect(registry3["next"] >= 5, "a retired id is not handed out again")
+    # Seeding from a catalog keeps its ids.
+    seeded = seed_registry({"songs": [{"id": "c0042", "title": "차카타 노래", "charts": []}]})
+    fresh = [song("차카타 노래")]
+    seeded, _ = assign_ids(fresh, seeded)
+    expect(fresh[0]["id"] == "c0042" and seeded["next"] == 43, "a seeded catalog's ids stay")
+    if failures:
+        sys.exit(f"{len(failures)} failure(s)")
+    print("all catalog id checks passed")
+
+
 def cmd_build(config, out_path):
     groups_sealed, _ = sealed(config)
     heads = load_heads(at(config, config["heads"]))
@@ -1582,10 +1751,18 @@ def cmd_build(config, out_path):
                     medleys[a].add(b)
 
     songs.sort(key=lambda s: (norm(s["title"]), s["title"]))
-    order = {id(s): n for n, s in enumerate(songs)}
-    ids_by_old = {}
-    for n, song in enumerate(songs):
-        song["id"] = f"c{n + 1:04d}"
+    # Ids that stay (catalog/ids.json), seeded from the catalog last built.
+    out_path = out_path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Resources", "song-catalog.json")
+    ids_path = at(config, config.get("ids", "catalog/ids.json"))
+    if os.path.exists(ids_path):
+        registry = json.load(open(ids_path, encoding="utf-8"))
+    elif os.path.exists(out_path):
+        registry = seed_registry(json.load(open(out_path, encoding="utf-8")))
+        review.append(f"ids: registry seeded from {os.path.basename(out_path)}")
+    else:
+        registry = {"next": 1, "songs": {}, "aliases": {}}
+    registry, id_counts = assign_ids(songs, registry)
+    review.append("ids: " + ", ".join(f"{k} {v}" for k, v in sorted(id_counts.items())))
     old_index = {}
     # Map the clusters' indices before sorting to their new ids.
     for index, song in enumerate(songs):
@@ -1625,11 +1802,16 @@ def cmd_build(config, out_path):
                         "short": spec.get("short", spec.get("name", "publisher")),
                         **({"postURL": spec["post_url"]} if spec.get("post_url") else {})})
 
+    aliases = resolved_aliases(registry, {s["id"] for s in songs})
     catalog = {"version": 1, "made": __import__("datetime").date.today().isoformat(),
                "sources": sources, "songs": [{k: s[k] for k in ["id"] + [k for k in s if k != "id"]} for s in songs]}
-    out_path = out_path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Resources", "song-catalog.json")
+    if aliases:
+        catalog["aliases"] = aliases
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
+    with open(ids_path + ".part", "w", encoding="utf-8") as f:
+        json.dump(registry, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(ids_path + ".part", ids_path)
 
     # --- Review, beside the config
     stats = Counter()
@@ -1652,6 +1834,9 @@ def cmd_build(config, out_path):
                      ensure_ascii=False, indent=1))
 
 def main():
+    if len(sys.argv) == 2 and sys.argv[1] == "check-ids":
+        cmd_check_ids()
+        return
     if len(sys.argv) < 3 or sys.argv[1] not in ("pages", "build"):
         sys.exit(__doc__)
     config = load_config(sys.argv[2])

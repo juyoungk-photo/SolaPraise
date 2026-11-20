@@ -81,7 +81,8 @@ enum CheckSongCatalog {
       {"id":"c0014","title":"빛의 노래","english":["Song Of Light"],"ccli":1234567,"themes":["Easter","Praise"],
        "refs":[{"src":"p","id":42}],"charts":[]},
       {"id":"c0015","title":"다른 빛 노래","english":["Light Song (Live)"],"ccli":1234567,"charts":[]}
-     ]}
+     ],
+     "aliases":{"c0099":"c0013"}}
     """#
 
     static func main() {
@@ -138,6 +139,8 @@ enum CheckSongCatalog {
         expect(catalog.bookLabels(hymn) == ["찬송가 8장", "옛 9장"], "hymnal places by 장: \(catalog.bookLabels(hymn))")
         expect(catalog.inHymnal(hymn) && !catalog.inHymnal(first0), "in the hymnal or not")
         expect(catalog.lentKey(hymn) == "Eb", "the hymnal's key is lent")
+        expect(catalog.song("c0099")?.id == "c0013", "an id a song had before a merge still finds it")
+        expect(catalog.song("c0098") == nil, "an unknown id finds nothing")
         expect(hymn.credit?.music == "《옛 노래책》(1800) 수록 선율" && hymn.credit?.words == "가나다",
                "credit lines as printed")
         let amen = catalog.song("c0011")!
@@ -150,6 +153,8 @@ enum CheckSongCatalog {
         let light = catalog.related(to: catalog.song("c0014")!)
         expect(light.map(\.song.id) == ["c0015"] && light.first?.link == .original
                && light.first?.reason == "Light Song (Live)", "two translations of one CCLI number: \(light.map(\.song.id))")
+        expect(catalog.refs(catalog.song("c0014")!).first?.store == true && catalog.refs(amen).first?.store == false,
+               "a publisher's page is a store's")
         expect(catalog.refs(catalog.song("c0014")!).first?.url.absoluteString == "https://example.com/song/42",
                "the publisher's page")
 

@@ -5,9 +5,10 @@
 //  Charts as one PDF each, their chords inside as hidden annotations
 //  (ChartAnnotations) — the file 작업실 brings in already read.
 //
-//  Reads a manifest, one chart a line: the PDF to write, its stamp id, and
-//  its pages as JSON —
-//      out.pdf <TAB> chart-id <TAB> [{"src": "page.jpg", "page": null,
+//  Reads a manifest, one chart a line: the PDF to write, its stamp id, the
+//  catalog ids of its songs (comma-separated, may be empty), and its pages
+//  as JSON —
+//      out.pdf <TAB> chart-id <TAB> c0012,c0340 <TAB> [{"src": "page.jpg", "page": null,
 //                                     "labels": "page.json", "name": "key"}, …]
 //  `src` is an image or a PDF (`page` picks its page, from 0); `labels` is a
 //  label file — `{"chords": [{"text": "G", "box": [x, y, w, h]}, …]}`,
@@ -87,8 +88,8 @@ enum AnnotateCharts {
 
         var written = 0, answered = 0, chordCount = 0, failed = 0
         for line in manifest.split(separator: "\n") {
-            let fields = line.split(separator: "\t", maxSplits: 2).map(String.init)
-            guard fields.count == 3, let specs = try? JSONDecoder().decode([PageSpec].self, from: Data(fields[2].utf8)),
+            let fields = line.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
+            guard fields.count == 4, let specs = try? JSONDecoder().decode([PageSpec].self, from: Data(fields[3].utf8)),
                   !specs.isEmpty else { failed += 1; continue }
             let document = PDFDocument()
             var anyChords = false
@@ -119,7 +120,9 @@ enum AnnotateCharts {
                 document.insert(page, at: document.pageCount)
             }
             guard document.pageCount > 0 else { failed += 1; print("no page: \(fields[0])"); continue }
-            ChartAnnotations.stamp(document, .init(id: fields[1], pages: specs.map(\.name)))
+            let songs = fields[2].split(separator: ",").map(String.init)
+            ChartAnnotations.stamp(document, .init(id: fields[1], pages: specs.map(\.name),
+                                                   songs: songs.isEmpty ? nil : songs))
             defer { sources.removeAll() }
             guard document.write(to: URL(fileURLWithPath: fields[0])) else { failed += 1; print("not written: \(fields[0])"); continue }
             written += 1

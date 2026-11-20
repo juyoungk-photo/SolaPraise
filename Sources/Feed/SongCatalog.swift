@@ -163,6 +163,10 @@ struct SongCatalog {
         let made: String
         let sources: [Source]
         let songs: [Song]
+        /// An id a song had before it merged into another → that song's.
+        /// Ids are kept outside the catalog (the team's 곡정보 rows, a
+        /// chart's PDF stamp), so an old one still finds its song.
+        let aliases: [String: String]?
     }
 
     // MARK: - Reading it
@@ -170,6 +174,7 @@ struct SongCatalog {
     let made: String
     let sources: [String: Source]
     let songs: [Song]
+    private let aliases: [String: String]
     private let index: [String: Int]
     /// Normalised title or second title → songs.
     private let byTitle: [String: [Int]]
@@ -182,6 +187,7 @@ struct SongCatalog {
         made = file.made
         songs = file.songs
         sources = Dictionary(file.sources.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        aliases = file.aliases ?? [:]
         index = Dictionary(file.songs.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         var titles: [String: [Int]] = [:]
         var english: [String: [Int]] = [:]
@@ -210,7 +216,11 @@ struct SongCatalog {
         return try? SongCatalog(data: data)
     }()
 
-    func song(_ id: String) -> Song? { index[id].map { songs[$0] } }
+    /// A song by its id — or by an id it had before it merged into another
+    /// (Tools/build-song-catalog.py keeps ids stable across builds).
+    func song(_ id: String) -> Song? {
+        (index[id] ?? aliases[id].flatMap { index[$0] }).map { songs[$0] }
+    }
 
     /// What two spellings of one title have in common — as the song index
     /// reads them (SongIndex.identity): no spacing, no punctuation.
@@ -404,11 +414,11 @@ struct SongCatalog {
     }
 
     /// The outside pages about the song, each with its source's name.
-    func refs(_ song: Song) -> [(name: String, url: URL)] {
+    func refs(_ song: Song) -> [(name: String, url: URL, store: Bool)] {
         (song.refs ?? []).compactMap { ref in
             guard let source = sources[ref.src], let pattern = source.postURL,
                   let url = URL(string: pattern.replacingOccurrences(of: "{post}", with: String(ref.id))) else { return nil }
-            return (source.short ?? source.name, url)
+            return (source.short ?? source.name, url, source.kind == "publisher")
         }
     }
 

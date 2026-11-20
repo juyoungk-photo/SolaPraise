@@ -148,6 +148,11 @@ enum ChartAnnotations {
     struct Stamp: Codable, Hashable {
         var id: String
         var pages: [String]
+        /// The song catalog's ids of the songs on it (a medley has
+        /// several) — ids that stay across catalog builds — so the chart
+        /// pairs with its song whatever its file is called. Nil on a chart
+        /// stamped before songs were.
+        var songs: [String]? = nil
     }
 
     private static let stampPrefix = "SolaPraise chart "

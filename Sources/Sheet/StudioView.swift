@@ -39,6 +39,7 @@ struct StudioView: View {
     @EnvironmentObject private var auth: GoogleAuthManager
     @EnvironmentObject private var planning: PlanningAuth
     @ObservedObject private var scores = LocalScores.shared
+    @ObservedObject private var archive = ChartFolder.shared
 
     /// Charts open on the 악보 stand: one, or a set to swipe through.
     private struct StandSet: Identifiable {
@@ -49,7 +50,7 @@ struct StudioView: View {
     }
     @State private var standSet: StandSet?
 
-    private enum ImportKind { case audio, score }
+    private enum ImportKind { case audio, score, folder }
     @State private var importing: ImportKind?
     /// What the open importer was opened for. Kept apart from `importing`:
     /// the picker's closing sets that to nil, and on iOS 26 it closes
@@ -79,6 +80,7 @@ struct StudioView: View {
         NavigationStack {
             List {
                 scoresSection
+                archiveSection
 
                 if showsAudioTools {
                     audioSections
@@ -147,13 +149,16 @@ struct StudioView: View {
         // presents only the last.
         .fileImporter(
             isPresented: Binding(get: { importing != nil }, set: { if !$0 { importing = nil } }),
-            allowedContentTypes: importing == .score ? [.pdf, .image] : [.audio, .mp3, .wav, .mpeg4Audio],
-            allowsMultipleSelection: importing == .score
+            allowedContentTypes: importKind == .score ? [.pdf, .image]
+                : importKind == .folder ? [.folder] : [.audio, .mp3, .wav, .mpeg4Audio],
+            allowsMultipleSelection: importKind == .score
         ) { result in
             let kind = importKind
             importing = nil
             guard case .success(let urls) = result, !urls.isEmpty else { return }
-            if kind == .score {
+            if kind == .folder, let url = urls.first {
+                archive.connect(url)
+            } else if kind == .score {
                 let added = urls.compactMap { scores.add(fileAt: $0) }
                 if added.count < urls.count { importNote = "\(urls.count - added.count)개는 PDF나 이미지로 읽지 못했습니다." }
             } else if let url = urls.first {
@@ -250,6 +255,54 @@ struct StudioView: View {
         } footer: {
             Text("이 기기에만 저장되고, 로그인이 필요 없습니다. 누르면 연주 모드로 열려 코드를 읽고 조옮김·수정한 뒤 PDF로 공유하거나 파일에 저장할 수 있습니다. 순서는 「편집」에서 바꿉니다.")
         }
+    }
+
+    // MARK: 악보 폴더 (optional)
+
+    /// A folder of charts to bring in from a song's page — the 「찬양 악보」
+    /// archive in iCloud Drive (ChartFolder). One quiet row: nothing in
+    /// the app needs it, and someone who never connects one sees nothing
+    /// else of it.
+    private var archiveSection: some View {
+        Section {
+            if let name = archive.folderName {
+                Menu {
+                    Button { archive.load() } label: { Label("다시 읽기", systemImage: "arrow.clockwise") }
+                    Button {
+                        importKind = .folder
+                        // After the menu has closed: presented while it closes,
+                        // the picker never appears.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { importing = .folder }
+                    } label: {
+                        Label("다른 폴더 고르기", systemImage: "folder")
+                    }
+                    Button(role: .destructive) { archive.disconnect() } label: {
+                        Label("연결 끊기", systemImage: "xmark.circle")
+                    }
+                } label: {
+                    HStack {
+                        Label(name, systemImage: "folder.fill")
+                        Spacer()
+                        Text(archive.problem == nil ? "\(archive.charts.count)곡" : "읽지 못함")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                Button { importKind = .folder; importing = .folder } label: {
+                    Label("악보 폴더 연결", systemImage: "folder.badge.plus")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } footer: {
+            if let problem = archive.problem {
+                Text(problem)
+            } else if archive.folderName != nil {
+                Text("곡 화면에 이 폴더의 그 곡 악보가 「보관 악보」로 나옵니다. 누르면 작업실로 가져와 엽니다.")
+            } else {
+                Text("선택 사항입니다. 곡별 악보 PDF를 모아 둔 폴더(archive-index.json이 있는)를 연결하면, 곡 화면에서 그 곡의 악보를 바로 가져옵니다.")
+            }
+        }
+        .onAppear { if archive.folderName != nil { archive.load() } }
     }
 
     // MARK: Audio (DevGate)
