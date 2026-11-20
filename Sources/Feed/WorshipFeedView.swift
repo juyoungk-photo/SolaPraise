@@ -120,7 +120,11 @@ struct WorshipFeedView: View {
                 .sheet(isPresented: $showAddPlaylist) { AddPlaylistSheet(purpose: .worship) }
                 .sheet(isPresented: $showSettle) { SongSettleSheet() }
                 .sheet(item: $addTarget) { AddToPlaylistSheet(video: $0) }
-                .sheet(item: $openedSong) { SongPageView(start: $0.id) }
+                .sheet(item: $openedSong) {
+                    // iPad: the larger page, so the buttons sit in one row
+                    // and the ways two to a row.
+                    SongPageView(start: $0.id).pageSizedOnIPad()
+                }
                 .sheet(isPresented: $showsFlow) { SongFlowView() }
                 // Song Map's columns want the width: a page on iPad, not a
                 // form-sized window.

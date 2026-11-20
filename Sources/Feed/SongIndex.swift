@@ -235,6 +235,18 @@ enum SongIndex {
         SongSearchSuggestions.normalised(PlanSongTitle.split(title).title)
     }
 
+    /// One song written two ways: the same identity, or — four letters or
+    /// more — one letter apart in the same key, as 「새벽의 노래」 and
+    /// 「새벽에 노래」 are. For showing a song once where two spellings would
+    /// list it twice; the index itself keeps them apart.
+    static func sameSong(_ a: String, _ aKey: SongKey?, _ b: String, _ bKey: SongKey?) -> Bool {
+        let x = Array(identity(a)), y = Array(identity(b))
+        if x == y { return true }
+        guard x.count == y.count, x.count >= 4 else { return false }
+        if let aKey, let bKey, aKey != bKey { return false }
+        return zip(x, y).filter { $0 != $1 }.count == 1
+    }
+
     /// The song a video's title or a set list's line names, or nil when
     /// it names none — a dated meeting, a notice, 「말씀 : 누구」 — or is a
     /// caption or a theme (isSentence). 「결단찬양 : 우물가의 여인처럼」 is
@@ -967,16 +979,22 @@ extension SongIndex.Built {
         case after = "뒤에 이어 부른"
         case before = "앞에 부른"
         case together = "같은 예배에 함께"
-        case confession = "같은 고백"
-        case hands = "같은 손에서"
-        case sound = "소리로 이어지는"
+        /// After, before and in the same set at once: the order is a
+        /// detail of one connection, not three (user, 2026-11-19).
+        case sungWith = "콘티에서 함께 부른 곡"
+        case confession = "같은 주제·말씀"
+        case hands = "같은 작곡가·앨범·원곡"
+        case sound = "키로 이어지는 곡"
         var id: String { rawValue }
+
+        /// The ways a song's page shows, in this order.
+        static let shown: [Direction] = [.sungWith, .confession, .hands, .sound]
 
         var symbol: String {
             switch self {
             case .after: return "arrow.right"
             case .before: return "arrow.left"
-            case .together: return "square.stack"
+            case .together, .sungWith: return "square.stack"
             case .confession: return "text.quote"
             case .hands: return "person.crop.circle"
             case .sound: return "music.note"
@@ -1059,6 +1077,45 @@ extension SongIndex.Built {
             }
         case .hands:
             return []
+        case .sungWith:
+            // One row a song: how it was sung with this one, the order said
+            // as a detail — 「이 곡 다음 3번 · 같은 세트 2번 · 우리 팀」.
+            var next: [String: Int] = [:], prev: [String: Int] = [:], same: [String: Int] = [:]
+            var teams: [String: Set<String>] = [:], ours: Set<String> = []
+            for (other, times) in followed[id] ?? [:] { next[other, default: 0] += times; ours.insert(other) }
+            for (other, after) in followed { if let times = after[id] { prev[other, default: 0] += times; ours.insert(other) } }
+            for (other, both) in together[id] ?? [:] {
+                let beside = (followed[id]?[other] ?? 0) + (followed[other]?[id] ?? 0)
+                if both > beside { same[other, default: 0] += both - beside; ours.insert(other) }
+            }
+            for i in setsWith[id] ?? [] {
+                let set = sets[i]
+                guard let at = set.songs.firstIndex(where: { $0.id == id }) else { continue }
+                for (n, sung) in set.songs.enumerated() where sung.id != id {
+                    switch n - at {
+                    case 1: next[sung.id, default: 0] += 1
+                    case -1: prev[sung.id, default: 0] += 1
+                    default: same[sung.id, default: 0] += 1
+                    }
+                    if let channel = set.channel { teams[sung.id, default: []].insert(channel) }
+                }
+            }
+            func times(_ n: Int?, _ label: String) -> String? {
+                guard let n, n > 0 else { return nil }
+                return n > 1 ? "\(label) \(n)번" : label
+            }
+            for other in Set(next.keys).union(prev.keys).union(same.keys) {
+                guard let song = entry(other) else { continue }
+                var line = [times(next[other], "이 곡 다음"), times(prev[other], "이 곡 앞"), times(same[other], "같은 세트")]
+                    .compactMap { $0 }
+                if ours.contains(other) { line.append("우리 팀") }
+                if let names = teams[other], let first = names.sorted().first {
+                    line.append(names.count > 1 ? "\(first) 외 \(names.count - 1)팀" : first)
+                }
+                let weight = Double(next[other] ?? 0) * 2 + Double(prev[other] ?? 0) * 1.5 + Double(same[other] ?? 0) * 0.5
+                    + (ours.contains(other) ? 3 : 0)
+                found.append(Step(entry: song, why: line.joined(separator: " · "), weight: weight))
+            }
         case .sound:
             // A key a band moves to without a seam, and the same pace or the
             // same mode: what the ear would carry on with.

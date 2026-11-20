@@ -340,6 +340,14 @@ enum CheckSongIndex {
         expect(heard.steps(.after, from: SongIndex.identity("푸른 언덕")).map(\.entry.title) == ["강가의 아침"], "a medley's order counts too")
         expect(heard.steps(.together, from: dawnID).map(\.entry.title) == ["푸른 언덕"],
                "in one set but not side by side: \(heard.steps(.together, from: dawnID).map(\.entry.title))")
+        let with = heard.steps(.sungWith, from: windID)
+        expect(with.first { $0.entry.id == dawnID }?.why == "이 곡 앞 2번 · 가팀 외 1팀",
+               "sung with it, the order a detail: \(with.map(\.why))")
+        expect(Set(with.map(\.entry.id)).count == with.count, "each song once")
+expect(SongIndex.sameSong("새벽의 노래", SongKey("Bb"), "새벽에 노래", SongKey("Bb")), "one letter apart, same key: one song")
+expect(!SongIndex.sameSong("새벽의 노래", SongKey("Bb"), "새벽에 노래", SongKey("G")), "different keys: two songs")
+expect(!SongIndex.sameSong("주의 길", nil, "주의 집", nil), "too short to judge by a letter")
+expect(!SongIndex.sameSong("새벽의 노래", nil, "바람의 기도", nil), "different songs")
         let twice = SongIndex.build(services: [], videos: [setA, SongIndex.Video(videoId: "sA2", title: "주일 예배 실황 (편집본)", channel: "가팀",
                                    description: setA.description, published: day("2026-05-02"), isSong: false)])
         expect(twice.sets.count == 1, "one set posted twice is one set: \(twice.sets.count)")

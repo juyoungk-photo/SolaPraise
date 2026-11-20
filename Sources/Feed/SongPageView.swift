@@ -46,9 +46,10 @@ struct SongPageView: View {
     @State private var catalogSong: CatalogPick?
     /// The ways shown in full rather than their first few.
     @State private var opened: Set<String> = []
-    /// 「노래 연결」 open: shut, the page shows the song alone and works out
-    /// no connection. Kept across songs and visits — a walk stays open.
-    @AppStorage("songPage.connections") private var connecting = false
+    /// 「노래 연결」 open — open at first, folded if the person folds it,
+    /// and kept so across songs and visits. Shut, nothing about connections
+    /// is worked out.
+    @AppStorage("songPage.connections.open") private var connecting = true
 
     struct CatalogPick: Hashable { let id: String; let title: String }
 
@@ -131,9 +132,9 @@ struct SongPageView: View {
             VStack(alignment: .leading, spacing: 20) {
                 if trail.count > 1 { walkBar }
                 header(entry)
-                SongCatalogPanel(title: entry.title, songID: entry.catalogID, onPlay: { video, title in
-                    host.play(queue: [store.playable(video, title: title)], startIndex: 0, purpose: .worship)
-                }, showsLinks: false, heading: "곡 정보")
+                // No play button of its own here: the page's 「듣기」 lists
+                // every team's video, the catalog's among them.
+                SongCatalogPanel(title: entry.title, songID: entry.catalogID, showsLinks: false, heading: "곡 정보")
                 connections(entry)
             }
             .padding(.vertical, 16)
@@ -232,12 +233,7 @@ struct SongPageView: View {
     private func actions(_ entry: SongIndex.Entry) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                if let video = entry.videos.first {
-                    Button {
-                        host.play(queue: [store.playable(video, title: entry.title)], startIndex: 0, purpose: .worship)
-                    } label: { Label("듣기", systemImage: "play.fill") }
-                    .buttonStyle(.borderedProminent)
-                }
+                listen(entry)
                 Button { draft.toggle(entry.title) } label: {
                     Label(draft.contains(entry.title) ? "담아 둔 곡에서 빼기" : "담아 두기",
                           systemImage: draft.contains(entry.title) ? "checkmark.circle.fill" : "tray.and.arrow.down")
@@ -258,6 +254,62 @@ struct SongPageView: View {
                 }
             }
             .font(.dense(.subheadline))
+            // A label never breaks onto a second line; the row scrolls.
+            .lineLimit(1)
+            .fixedSize()
+        }
+    }
+
+    // MARK: - Listening
+
+    /// One team's video of the song.
+    private struct Version: Identifiable { let id: String; let label: String }
+
+    /// Every video of the song there is: the feed's, then each worship
+    /// team's in the catalog — each named by its team and year, so 「듣기」
+    /// says whose (user, 2026-11-19: 「팀영상? 우리팀? 워십팀?」).
+    private func versions(_ entry: SongIndex.Entry) -> [Version] {
+        var out: [Version] = []
+        func year(_ date: Date?) -> String? {
+            date.map { Calendar.current.component(.year, from: $0) }.flatMap { $0 > 1990 ? String($0) : nil }
+        }
+        func add(_ id: String, _ parts: [String?]) {
+            guard !out.contains(where: { $0.id == id }) else { return }
+            let label = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            out.append(Version(id: id, label: label.isEmpty ? "영상" : label))
+        }
+        for id in entry.videos {
+            let facts = store.videos[id]
+            add(id, [facts?.channel, year(facts?.published)])
+        }
+        if let catalog = SongCatalog.bundled, let song = entry.catalogID.flatMap(catalog.song) {
+            for sung in (song.sung ?? []).sorted(by: { ($0.year ?? 0) > ($1.year ?? 0) }) {
+                add(sung.video, [catalog.sources[sung.ch]?.name, sung.year.map(String.init)])
+            }
+        }
+        return out
+    }
+
+    @ViewBuilder
+    private func listen(_ entry: SongIndex.Entry) -> some View {
+        let all = versions(entry)
+        let play = { (version: Version) in
+            host.play(queue: [store.playable(version.id, title: entry.title)], startIndex: 0, purpose: .worship)
+        }
+        if all.count == 1, let only = all.first {
+            Button { play(only) } label: { Label("듣기 · \(only.label)", systemImage: "play.fill") }
+                .buttonStyle(.borderedProminent)
+        } else if !all.isEmpty {
+            Menu {
+                Section("어느 팀의 영상으로 들을까요") {
+                    ForEach(all) { version in
+                        Button(version.label) { play(version) }
+                    }
+                }
+            } label: {
+                Label("듣기 · \(all.count)개", systemImage: "play.fill")
+            }
+            .buttonStyle(.borderedProminent)
         }
     }
 
@@ -275,7 +327,7 @@ struct SongPageView: View {
                     Image(systemName: "point.3.connected.trianglepath.dotted")
                     VStack(alignment: .leading, spacing: 2) {
                         Text("노래 연결").font(.dense(.headline))
-                        Text("앞뒤로 이어 부른 곡, 같은 예배·고백·손·소리로 이어지는 곡")
+                        Text("콘티에서 함께 부른 곡, 같은 주제·말씀, 같은 작곡가·앨범·원곡, 키로 이어지는 곡")
                             .font(.dense(.caption))
                             .foregroundStyle(.secondary)
                     }
@@ -303,8 +355,17 @@ struct SongPageView: View {
     @ViewBuilder
     private func lanes(_ entry: SongIndex.Entry) -> some View {
         let built = store.built
-        let before = built.steps(.before, from: entry.id, limit: 4)
-        let after = built.steps(.after, from: entry.id, limit: 4)
+        // One song under two spellings is one lane, and never this song.
+        var seen: [SongIndex.Entry] = [entry]
+        let once = { (steps: [SongIndex.Built.Step]) in
+            steps.filter { step in
+                guard !seen.contains(where: { Self.same($0, step.entry) }) else { return false }
+                seen.append(step.entry)
+                return true
+            }.prefix(4)
+        }
+        let before = Array(once(built.steps(.before, from: entry.id, limit: 8)))
+        let after = Array(once(built.steps(.after, from: entry.id, limit: 8)))
         if !before.isEmpty || !after.isEmpty {
             let lane = { (step: SongIndex.Built.Step) in
                 SongFlowLanes.Lane(id: step.entry.id, title: step.entry.title, key: step.entry.key, weight: step.weight)
@@ -349,14 +410,41 @@ struct SongPageView: View {
         return out
     }
 
+    /// The four ways, each song in one only — the first that has it, the
+    /// strongest reason — and one song under two spellings once: two
+    /// titles the catalog knows as one song are one row.
+    private func groups(_ entry: SongIndex.Entry) -> [(direction: SongIndex.Built.Direction, ways: [Way])] {
+        var seen: [(id: String, catalog: String?, title: String, key: SongKey?)] =
+            [(entry.id, entry.catalogID, entry.title, entry.key)]
+        let built = store.built
+        return SongIndex.Built.Direction.shown.map { direction in
+            let list = ways(direction, of: entry).filter { way in
+                let song = way.catalogID ?? way.entryID.flatMap { built.entry($0)?.catalogID }
+                let met = seen.contains { other in
+                    other.id == way.id || (song != nil && other.catalog == song)
+                        || SongIndex.sameSong(other.title, other.key, way.title, way.key)
+                }
+                guard !met else { return false }
+                seen.append((way.id, song, way.title, way.key))
+                return true
+            }
+            return (direction, list)
+        }
+    }
+
+    private static func same(_ a: SongIndex.Entry, _ b: SongIndex.Entry) -> Bool {
+        a.id == b.id || (a.catalogID != nil && a.catalogID == b.catalogID)
+            || SongIndex.sameSong(a.title, a.key, b.title, b.key)
+    }
+
     private func ways(_ entry: SongIndex.Entry) -> some View {
         let columns = sizeClass == .regular
             ? [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)]
             : [GridItem(.flexible(), alignment: .top)]
         return VStack(alignment: .leading, spacing: 10) {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
-                ForEach(SongIndex.Built.Direction.allCases) { direction in
-                    wayCard(direction, ways(direction, of: entry), entry: entry)
+                ForEach(groups(entry), id: \.direction) { group in
+                    wayCard(group.direction, group.ways, entry: entry)
                 }
             }
             .padding(.horizontal, 16)
@@ -418,12 +506,12 @@ struct SongPageView: View {
     /// Why a way is empty, and what would fill it.
     static func empty(_ direction: SongIndex.Built.Direction, _ entry: SongIndex.Entry) -> String {
         switch direction {
-        case .after, .before: return "우리 순서나 다른 팀 세트에서 이 곡의 앞뒤를 아직 찾지 못했습니다."
-        case .together: return "이 곡과 한 예배에서 부른 곡이 아직 없습니다."
+        case .after, .before, .together, .sungWith:
+            return "우리 순서나 다른 팀 세트에서 이 곡과 함께 부른 곡을 아직 찾지 못했습니다."
         case .confession: return "주제나 말씀이 같은 곡이 아직 없습니다. 「원키·빠르기·태그」에서 주제를 정하면 나옵니다."
         case .hands: return "카탈로그에 작곡가·앨범·원곡이 같은 곡이 없습니다."
         case .sound:
-            return entry.key == nil ? "이 곡의 키를 몰라 이어지는 소리를 찾을 수 없습니다."
+            return entry.key == nil ? "이 곡의 키를 몰라 키로 이어지는 곡을 찾을 수 없습니다."
                                     : "전조 없이 이어지거나 빠르기가 같은 곡이 아직 없습니다."
         }
     }
