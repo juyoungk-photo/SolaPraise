@@ -14,7 +14,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/chordgrammar \
-//          Sources/Chords/ScoreChordText.swift Sources/Chords/ChordReader.swift \
+//          Packages/ScoreKit/Sources/ScoreKitCore/ScoreChordText.swift Packages/ScoreKit/Sources/ScoreKitReader/ChordReader.swift \
 //          Tools/check-chord-grammar.swift
 //      /tmp/chordgrammar
 //

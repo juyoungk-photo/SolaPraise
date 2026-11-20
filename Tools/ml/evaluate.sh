@@ -16,6 +16,6 @@ mkdir -p "$work"
 "$python" Tools/ml/train.py "$fonts" "$work" --export "$ckpt" 2>&1 | grep -E "saved|Error" || true
 xcrun coremlcompiler compile "$work/ChordReader.mlpackage" "$work" >/dev/null
 swiftc -O -o "$work/benchocr" \
-    Sources/Chords/ScoreChordText.swift Sources/Chords/ScoreRecognition.swift Sources/Chords/ChordReader.swift \
-    Sources/Chords/ChordGlyphs.swift Tools/bench-score-ocr.swift 2>&1 | grep -E "error" || true
+    Packages/ScoreKit/Sources/ScoreKitCore/ScoreChordText.swift Packages/ScoreKit/Sources/ScoreKitReader/ScoreRecognition.swift Packages/ScoreKit/Sources/ScoreKitReader/ChordReader.swift \
+    Packages/ScoreKit/Sources/ScoreKitReader/ChordGlyphs.swift Tools/bench-score-ocr.swift 2>&1 | grep -E "error" || true
 CHORDREADER_MODEL="$work/ChordReader.mlmodelc" "$work/benchocr" "$bench" --dump "$work/boxes.tsv" "$@"

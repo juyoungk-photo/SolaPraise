@@ -18,7 +18,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/scorecheck \
-//          Sources/Chords/ScoreChordText.swift Tools/check-score-chords.swift
+//          Packages/ScoreKit/Sources/ScoreKitCore/ScoreChordText.swift Tools/check-score-chords.swift
 //      /tmp/scorecheck
 //
 

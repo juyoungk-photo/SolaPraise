@@ -15,7 +15,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/scoreocr \
-//          Sources/Chords/ScoreChordText.swift Sources/Chords/ScoreRecognition.swift Sources/Chords/ChordReader.swift Sources/Chords/ChordGlyphs.swift Sources/Chords/ScoreChart.swift \
+//          Packages/ScoreKit/Sources/ScoreKitCore/ScoreChordText.swift Packages/ScoreKit/Sources/ScoreKitReader/ScoreRecognition.swift Packages/ScoreKit/Sources/ScoreKitReader/ChordReader.swift Packages/ScoreKit/Sources/ScoreKitReader/ChordGlyphs.swift Packages/ScoreKit/Sources/ScoreKitReader/ScoreChart.swift \
 //          Tools/check-score-ocr.swift
 //      /tmp/scoreocr
 //

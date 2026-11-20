@@ -44,63 +44,63 @@
 import Foundation
 import CoreGraphics
 
-enum ChordProSheet {
+public enum ChordProSheet {
 
     /// A chord and the lyrics it is played over, up to the next chord.
-    struct Piece: Equatable {
-        var chord: String?
-        var text: String
+    public struct Piece: Equatable {
+        public var chord: String?
+        public var text: String
         /// The bar of the song it is sung in (`barNumbers`).
-        var bar = 0
+        public var bar = 0
         /// The bar it starts opens a repeat.
-        var repeatStart = false
+        public var repeatStart = false
     }
 
     /// One word as sung — the unit a line wraps at — with any chords that
     /// change inside it.
-    struct Word: Equatable {
-        var pieces: [Piece]
+    public struct Word: Equatable {
+        public var pieces: [Piece]
         /// The staff it was read from, for 가사 고치기.
-        var system = 0
+        public var system = 0
         /// How good a place this is to start a line: 0 inside a phrase,
         /// about 1 where one has just ended.
-        var pause: Double = 0
-        var repeatStart = false
-        var repeatEnd = false
+        public var pause: Double = 0
+        public var repeatStart = false
+        public var repeatEnd = false
     }
 
-    struct Line: Equatable {
-        var words: [Word]
+    public struct Line: Equatable {
+        public var words: [Word]
         /// The staff its first word was read from, for 가사 고치기.
-        var system: Int
+        public var system: Int
         /// The first bar it stands on, and how many: pieces before that bar
         /// are its pickup. Nil for a line that is not on bars — one bar too
         /// wide for the screen, broken into lines of words.
-        var firstBar: Int? = nil
-        var bars = 0
+        public var firstBar: Int? = nil
+        public var bars = 0
         /// Chords only: an intro, an interlude.
-        var isInstrumental: Bool { words.allSatisfy { $0.pieces.allSatisfy { $0.text.isEmpty } } }
+        public var isInstrumental: Bool { words.allSatisfy { $0.pieces.allSatisfy { $0.text.isEmpty } } }
     }
 
-    struct Section: Equatable {
-        enum Kind: Equatable { case verse, chorus, chorusAgain, plain }
-        var kind: Kind
-        var label: String?
-        var lines: [Line]
+    public struct Section: Equatable {
+        public enum Kind: Equatable { case verse, chorus, chorusAgain, plain }
+        public var kind: Kind
+        public var label: String?
+        public var lines: [Line]
     }
 
-    struct Song: Equatable {
-        var title: String?
-        var key: String?
-        var sections: [Section]
+    public struct Song: Equatable {
+        public var title: String?
+        public var key: String?
+        public var sections: [Section]
     }
 
     /// How wide a line of these words is drawn.
-    typealias Measure = ([Word]) -> CGFloat
+    public typealias Measure = ([Word]) -> CGFloat
 
     /// A phone's 코드표 width, for a song laid out with no screen in view —
     /// the .chordpro file.
-    static let defaultWidth: CGFloat = 370
+    public static let defaultWidth: CGFloat = 370
 
     // MARK: - From the reading
 
@@ -113,7 +113,7 @@ enum ChordProSheet {
         let number: Int
     }
 
-    static func song(systems: [ScoreChart.System], chord: (UUID) -> String?,
+    public static func song(systems: [ScoreChart.System], chord: (UUID) -> String?,
                      title: String? = nil, key: String? = nil,
                      width: CGFloat = defaultWidth, measure: Measure? = nil) -> Song {
         let measure = measure ?? estimatedWidth
@@ -562,7 +562,7 @@ enum ChordProSheet {
 
     /// A line of these words as a screen with these sizes draws it, each bar
     /// at its narrowest.
-    static func naturalWidth(_ words: [Word], metrics: Metrics) -> CGFloat {
+    public static func naturalWidth(_ words: [Word], metrics: Metrics) -> CGFloat {
         let line = Line(words: words, system: 0, firstBar: words.first?.pieces.first?.bar, bars: 0)
         return barEntries(line).reduce(0) { $0 + placed($1, metrics: metrics, gap: metrics.wordGap).width + metrics.barPad * 2 }
     }
@@ -608,34 +608,44 @@ enum ChordProSheet {
     // MARK: - On the page
 
     /// What a screen measures text with, and how far apart it wants things.
-    struct Metrics {
-        var lyric: (String) -> CGFloat
-        var chord: (String) -> CGFloat
+    public struct Metrics {
+        public var lyric: (String) -> CGFloat
+        public var chord: (String) -> CGFloat
         /// A repeat sign.
-        var mark: CGFloat
-        var wordGap: CGFloat
+        public var mark: CGFloat
+        public var wordGap: CGFloat
         /// The least between one chord and the next.
-        var chordGap: CGFloat
+        public var chordGap: CGFloat
         /// Inside a bar, from each of its barlines.
-        var barPad: CGFloat
+        public var barPad: CGFloat
+
+        public init(lyric: @escaping (String) -> CGFloat, chord: @escaping (String) -> CGFloat,
+                    mark: CGFloat, wordGap: CGFloat, chordGap: CGFloat, barPad: CGFloat) {
+            self.lyric = lyric
+            self.chord = chord
+            self.mark = mark
+            self.wordGap = wordGap
+            self.chordGap = chordGap
+            self.barPad = barPad
+        }
     }
 
     /// A line placed: x from the block's left edge, in points.
-    struct Drawn: Equatable {
-        struct Item: Equatable {
-            var chord: String?
-            var text: String
-            var x: CGFloat
+    public struct Drawn: Equatable {
+        public struct Item: Equatable {
+            public var chord: String?
+            public var text: String
+            public var x: CGFloat
         }
-        struct Mark: Equatable {
-            var symbol: String
-            var x: CGFloat
+        public struct Mark: Equatable {
+            public var symbol: String
+            public var x: CGFloat
         }
-        var line: Line
-        var items: [Item] = []
-        var marks: [Mark] = []
-        var barlines: [CGFloat] = []
-        var width: CGFloat = 0
+        public var line: Line
+        public var items: [Item] = []
+        public var marks: [Mark] = []
+        public var barlines: [CGFloat] = []
+        public var width: CGFloat = 0
     }
 
     /// One bar's worth of a line, in order.
@@ -740,7 +750,7 @@ enum ChordProSheet {
     /// Parts' lines set out. One set of columns for the whole song, so a bar
     /// stands under the bar above it; failing that, one for each part, its
     /// first barline still where the song's is; failing that, a line's own.
-    static func draw(_ parts: [[Line]], width: CGFloat, barLimit: CGFloat, metrics: Metrics) -> [[Drawn]] {
+    public static func draw(_ parts: [[Line]], width: CGFloat, barLimit: CGFloat, metrics: Metrics) -> [[Drawn]] {
         let all = parts.flatMap { $0 }
         // A full line: what the parts of several lines run to — not a last
         // part's odd three.
@@ -823,20 +833,20 @@ enum ChordProSheet {
 
     /// A section's lines laid out again for another width — the 코드표 on
     /// an iPad, or at a larger size.
-    static func reflow(_ section: Section, width: CGFloat, measure: Measure) -> Section {
+    public static func reflow(_ section: Section, width: CGFloat, measure: Measure) -> Section {
         var out = section
         out.lines = layout(section.lines.flatMap(\.words), width: width, measure: measure)
         return out
     }
 
-    static let columnGap: CGFloat = 28
+    public static let columnGap: CGFloat = 28
 
     /// How many columns of sections a 코드표 this wide takes, its words at
     /// `size` times their first size: two where each still holds what a
     /// phone's line holds, about 19 syllables. An iPad on its side at the
     /// first size, or upright with the words made smaller; a phone upright
     /// never.
-    static func columns(width: CGFloat, size: CGFloat) -> Int {
+    public static func columns(width: CGFloat, size: CGFloat) -> Int {
         width >= 2 * 340 * size + columnGap ? 2 : 1
     }
 
@@ -866,7 +876,7 @@ enum ChordProSheet {
 
     // MARK: - As a .chordpro file
 
-    static func text(_ song: Song) -> String {
+    public static func text(_ song: Song) -> String {
         var out: [String] = []
         if let title = song.title { out.append("{title: \(title)}") }
         if let key = song.key { out.append("{key: \(key)}") }
@@ -890,7 +900,7 @@ enum ChordProSheet {
         return out.joined(separator: "\n") + "\n"
     }
 
-    static func text(_ line: Line) -> String {
+    public static func text(_ line: Line) -> String {
         line.words.map { word in
             let sung = word.pieces.map { piece in (piece.chord.map { "[\($0)]" } ?? "") + piece.text }.joined()
             return (word.repeatStart ? "𝄆 " : "") + sung + (word.repeatEnd ? " 𝄇" : "")

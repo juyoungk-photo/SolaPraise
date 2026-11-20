@@ -15,7 +15,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/lyricfixes \
-//          Sources/Chords/ScoreChordText.swift Sources/Chords/ScoreRecognition.swift Sources/Chords/ChordReader.swift Sources/Chords/ChordGlyphs.swift Sources/Chords/ScoreChart.swift \
+//          Packages/ScoreKit/Sources/ScoreKitCore/ScoreChordText.swift Packages/ScoreKit/Sources/ScoreKitReader/ScoreRecognition.swift Packages/ScoreKit/Sources/ScoreKitReader/ChordReader.swift Packages/ScoreKit/Sources/ScoreKitReader/ChordGlyphs.swift Packages/ScoreKit/Sources/ScoreKitReader/ScoreChart.swift \
 //          Sources/Chords/ScoreLyrics.swift Sources/Chords/LyricFixes.swift Tools/check-lyric-fixes.swift
 //      /tmp/lyricfixes
 //

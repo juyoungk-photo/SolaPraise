@@ -19,6 +19,9 @@ packages:
   GoogleSignIn:
     url: https://github.com/google/GoogleSignIn-iOS
     from: "7.1.0"
+  # Reading the chords and structure of a score page; in this repository.
+  ScoreKit:
+    path: Packages/ScoreKit
 
 configFiles:
   Debug: Secrets.xcconfig
@@ -50,6 +53,10 @@ targets:
         product: GoogleSignIn
       - package: GoogleSignIn
         product: GoogleSignInSwift
+      - package: ScoreKit
+        product: ScoreKitCore
+      - package: ScoreKit
+        product: ScoreKitReader
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.juyoungkim.solapraise

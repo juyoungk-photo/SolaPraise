@@ -25,17 +25,24 @@
 //
 
 import Foundation
-
+public 
 enum ScoreChordText {
 
     /// A chord symbol found in a piece of recognised text.
-    struct Parsed: Equatable {
-        let root: Int           // 0 = C
-        let suffix: String      // "m7", "sus4", "" …
-        let bass: Int?          // slash chord
+    public struct Parsed: Equatable {
+        public let root: Int           // 0 = C
+        public let suffix: String      // "m7", "sus4", "" …
+        public let bass: Int?          // slash chord
         /// Whether the original was written with flats, so the transposed
         /// one can be written the same way.
-        let usesFlats: Bool
+        public let usesFlats: Bool
+
+        public init(root: Int, suffix: String, bass: Int?, usesFlats: Bool) {
+            self.root = root
+            self.suffix = suffix
+            self.bass = bass
+            self.usesFlats = usesFlats
+        }
     }
 
     private static let sharpNames = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"]
@@ -43,7 +50,7 @@ enum ScoreChordText {
 
     /// Suffixes a chord symbol may carry. Longest first, so "maj7" is tried
     /// before "m" would ever match the "m" inside it.
-    static let suffixes: [String] = [
+    public static let suffixes: [String] = [
         "maj7#11", "maj7", "maj9", "maj13", "maj", "M7", "M9", "Maj7", "M",
         "m(maj7)", "mmaj7", "mM7", "m7(b5)", "m7b5", "m7", "m9", "m11", "m13", "m6/9", "m6", "min", "m",
         "sus2", "sus4", "sus",
@@ -63,7 +70,7 @@ enum ScoreChordText {
     /// The whole token must be a chord. A partial match is how "Faith"
     /// becomes F and "Amen" becomes Am, which would scatter invented chords
     /// across a page of English lyrics.
-    static func parse(_ raw: String) -> Parsed? {
+    public static func parse(_ raw: String) -> Parsed? {
         let text = normalise(raw)
         guard !text.isEmpty, text.count <= 10 else { return nil }
 
@@ -148,7 +155,7 @@ enum ScoreChordText {
     /// but they are what the player is told, so they are kept with it and
     /// put back round it in any key (`marked`). A bracket inside — 「G(sus4)」,
     /// the quality raised — is the chord's own, and is no mark.
-    static func optionalMarks(_ raw: String) -> (opens: Bool, closes: Bool, bare: String) {
+    public static func optionalMarks(_ raw: String) -> (opens: Bool, closes: Bool, bare: String) {
         var text = raw
         let opens = text.hasPrefix("(") && text.count > 1
         if opens { text.removeFirst() }
@@ -160,7 +167,7 @@ enum ScoreChordText {
     }
 
     /// A chord written as `original` was: its brackets round `symbol`.
-    static func marked(_ symbol: String, like original: String) -> String {
+    public static func marked(_ symbol: String, like original: String) -> String {
         let marks = optionalMarks(original.trimmingCharacters(in: .whitespaces))
         return (marks.opens ? "(" : "") + symbol + (marks.closes ? ")" : "")
     }
@@ -170,7 +177,7 @@ enum ScoreChordText {
     /// a person wrote it (the stand's 코드 고치기), where it is drawn, and by
     /// the glyph reader on a chord row (ChordGlyphs): not by `parse`, which
     /// also judges text read off a page, where a stray slash is not a chord.
-    static func bassOnly(_ raw: String) -> (bass: Int, usesFlats: Bool)? {
+    public static func bassOnly(_ raw: String) -> (bass: Int, usesFlats: Bool)? {
         let text = normalise(raw)
         guard text.hasPrefix("/"), let (note, flats, rest) = readNote(String(text.dropFirst())), rest.isEmpty
         else { return nil }
@@ -178,7 +185,7 @@ enum ScoreChordText {
     }
 
     /// A bass note alone, moved: 「/B」 up two is 「/C#」.
-    static func transposeBassOnly(_ raw: String, by semitones: Int, useFlats: Bool? = nil) -> String? {
+    public static func transposeBassOnly(_ raw: String, by semitones: Int, useFlats: Bool? = nil) -> String? {
         guard let (bass, flats) = bassOnly(raw) else { return nil }
         let names = (useFlats ?? flats) ? flatNames : sharpNames
         return marked("/" + names[((bass + semitones) % 12 + 12) % 12], like: raw)
@@ -192,7 +199,7 @@ enum ScoreChordText {
     /// flats stays in flats. Picking "correctly" per key would mean deciding
     /// that a team's own chart is written wrong, and the point here is to
     /// hand back the same page a step higher.
-    static func transpose(_ parsed: Parsed, by semitones: Int) -> String {
+    public static func transpose(_ parsed: Parsed, by semitones: Int) -> String {
         let names = parsed.usesFlats ? flatNames : sharpNames
         let root = names[((parsed.root + semitones) % 12 + 12) % 12]
         guard let bass = parsed.bass else { return root + parsed.suffix }
@@ -202,7 +209,7 @@ enum ScoreChordText {
 
     /// Convenience: text in, transposed text out, nil when it is not a chord.
     /// An optional chord stays one: 「(E7)」 up two is 「(F#7)」.
-    static func transpose(text: String, by semitones: Int) -> String? {
+    public static func transpose(text: String, by semitones: Int) -> String? {
         guard let parsed = parse(text) else { return nil }
         return marked(transpose(parsed, by: semitones), like: text)
     }
@@ -219,7 +226,7 @@ enum ScoreChordText {
     /// counts against it — and songs tend to open and close on the tonic.
     /// A minor song comes out as its relative major, which shares its
     /// chords; ScoreRecognition.shift compares like with like.
-    static func likelyRoot(of symbols: [String]) -> Int? {
+    public static func likelyRoot(of symbols: [String]) -> Int? {
         let chords = symbols.compactMap(parse)
         guard !chords.isEmpty else { return nil }
 
@@ -258,7 +265,7 @@ enum ScoreChordText {
     /// Only a key standing alone counts: 「(G)」 but not 「(Gospel)」, 「Key of
     /// E」 but not 「Edition」. Returns the relative MAJOR root (0 = C), to
     /// compare with likelyRoot, and the key as written.
-    static func keyHint(in name: String) -> (root: Int, written: String)? {
+    public static func keyHint(in name: String) -> (root: Int, written: String)? {
         var text = name.replacingOccurrences(of: "♯", with: "#").replacingOccurrences(of: "♭", with: "b")
         if let dot = text.range(of: #"\.(pdf|png|jpe?g|heic)$"#, options: [.regularExpression, .caseInsensitive]) {
             text.removeSubrange(dot)

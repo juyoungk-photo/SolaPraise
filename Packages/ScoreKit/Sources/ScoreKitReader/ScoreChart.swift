@@ -33,7 +33,7 @@ import Foundation
 import CoreGraphics
 import Vision
 
-enum ScoreChart {
+public enum ScoreChart {
 
     /// One chord as the chart needs it: which, and where on the page.
     /// Raised whenever the reading changes what it returns, so a 코드표
@@ -45,63 +45,68 @@ enum ScoreChart {
     /// on the syllable, not its dash. 6: the marks of the song's parts —
     /// 「Verse」, 「Chorus」, 「후렴」 — over the bars they start. 9: a
     /// small ♭ glued to its letter read as a flat (ChordGlyphs).
-    static let version = 9
+    public static let version = 9
 
-    struct ChordMark {
-        let id: UUID
+    public struct ChordMark {
+        public let id: UUID
         /// Normalised, origin top-left.
-        let box: CGRect
+        public let box: CGRect
+
+        public init(id: UUID, box: CGRect) {
+            self.id = id
+            self.box = box
+        }
     }
 
-    struct Segment: Equatable, Codable {
+    public struct Segment: Equatable, Codable {
         /// The chord this segment starts with; nil for words before the
         /// first chord of a bar.
-        var chord: UUID?
+        public var chord: UUID?
         /// One entry per verse line under this staff, "" where a verse has
         /// no words here.
-        var lyrics: [String]
+        public var lyrics: [String]
     }
 
     /// One sung position — a syllable column — with the chord that starts
     /// there, if any. The same column across verses holds each verse's
     /// syllable for that note, as in a hymnal.
-    struct Cell: Equatable, Codable {
-        var chord: UUID?
+    public struct Cell: Equatable, Codable {
+        public var chord: UUID?
         /// One per verse line, "" where a verse has none here.
-        var syllables: [String]
+        public var syllables: [String]
         /// Per verse: the syllable is held — printed with a dash after it.
-        var held: [Bool] = []
+        public var held: [Bool] = []
         /// Where across the page it stands, normalised: a long way to the
         /// next is a long note or a rest, where a phrase ends.
-        var at: CGFloat? = nil
+        public var at: CGFloat? = nil
 
-        func isHeld(_ verse: Int) -> Bool { held.indices.contains(verse) && held[verse] }
+        public func isHeld(_ verse: Int) -> Bool { held.indices.contains(verse) && held[verse] }
     }
 
-    struct Bar: Equatable, Codable {
-        var segments: [Segment]
-        var repeatStart = false
-        var repeatEnd = false
+    public struct Bar: Equatable, Codable {
+        public var segments: [Segment]
+        public var repeatStart = false
+        public var repeatEnd = false
         /// The bar note by note, for laying lyrics out as lines.
-        var cells: [Cell] = []
+        public var cells: [Cell] = []
         /// The part of the song this bar starts, as printed over it:
         /// 「Verse 1」, 「Chorus」, 「후렴」, 「A」 (`sectionMark`).
-        var mark: String? = nil
+        public var mark: String? = nil
 
-        var hasChord: Bool { segments.contains { $0.chord != nil } }
+        public var hasChord: Bool { segments.contains { $0.chord != nil } }
     }
 
-    struct System: Equatable, Codable {
-        var bars: [Bar]
+    public struct System: Equatable, Codable {
+        public var bars: [Bar]
         /// How many verse lines were read under this staff.
-        var verses: Int
+        public var verses: Int
     }
 
     // MARK: - Reading
 
     /// `words`: the page's lyrics as already read (ScoreLyrics, with the
     /// hand's corrections laid over them); read here when not given.
-    static func read(_ image: CGImage, chords: [ChordMark], words given: [Word]? = nil) -> [System] {
+    public static func read(_ image: CGImage, chords: [ChordMark], words given: [Word]? = nil) -> [System] {
         let staves = ScoreRecognition.staves(in: image)
         guard !staves.isEmpty else { return [] }
         let words = given ?? lyricWords(in: image, staves: staves.map(\.staff), chords: chords.map(\.box))
@@ -444,17 +449,25 @@ enum ScoreChart {
 
     // MARK: - Lyrics
 
-    struct Word: Codable, Equatable {
-        let text: String
+    public struct Word: Codable, Equatable {
+        public let text: String
         /// Normalised, origin top-left.
-        var box: CGRect
+        public var box: CGRect
         /// Printed with a dash after it — 「며—」: the syllable is held over
         /// the notes that follow.
-        var held = false
+        public var held = false
         /// Which of Vision's lines it was read in, and where in it: the
         /// order it was read is the order it is sung, whatever its box says.
-        var source = -1
-        var order = 0
+        public var source = -1
+        public var order = 0
+
+        public init(text: String, box: CGRect, held: Bool = false, source: Int = -1, order: Int = 0) {
+            self.text = text
+            self.box = box
+            self.held = held
+            self.source = source
+            self.order = order
+        }
     }
 
     /// The words under each staff, one per syllable (Korean) or word
@@ -477,7 +490,7 @@ enum ScoreChart {
     /// Handed the stacked picture before it is read — for the bench, to look at.
     nonisolated(unsafe) static var stackRead: ((CGImage) -> Void)?
 
-    static func lyricWords(in image: CGImage, staves: [CGRect], chords: [CGRect] = []) -> [Word] {
+    public static func lyricWords(in image: CGImage, staves: [CGRect], chords: [CGRect] = []) -> [Word] {
         guard let gray = ScoreRecognition.grayscale(image) else { return [] }
         let w = image.width, h = image.height
 
@@ -780,7 +793,7 @@ enum ScoreChart {
 
     /// A word's box cut down to the ink inside it, across: a syllable's
     /// box from Vision starts where the one before it ended.
-    static func inked(_ word: Word, gray: [UInt8], width: Int, height: Int) -> Word {
+    public static func inked(_ word: Word, gray: [UInt8], width: Int, height: Int) -> Word {
         let x0 = max(0, Int(word.box.minX * CGFloat(width))), x1 = min(width - 1, Int(word.box.maxX * CGFloat(width)))
         let y0 = max(0, Int(word.box.minY * CGFloat(height))), y1 = min(height - 1, Int(word.box.maxY * CGFloat(height)))
         guard x1 > x0, y1 > y0 else { return word }
@@ -824,7 +837,7 @@ enum ScoreChart {
         return out
     }
 
-    static func isKorean(_ text: String) -> Bool {
+    public static func isKorean(_ text: String) -> Bool {
         text.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }
     }
 
@@ -891,10 +904,10 @@ enum ScoreChart {
     /// 후렴, 1절, D.S., Coda — each the box of its line; and `lyricRows`,
     /// each row of lyrics under a staff as one box, from its first
     /// syllable found to its last, a syllable's width to spare each side.
-    struct ReadableLines: Codable {
-        var kept: [CGRect] = []
-        var lyricRows: [CGRect] = []
-        var isEmpty: Bool { kept.isEmpty && lyricRows.isEmpty }
+    public struct ReadableLines: Codable {
+        public var kept: [CGRect] = []
+        public var lyricRows: [CGRect] = []
+        public var isEmpty: Bool { kept.isEmpty && lyricRows.isEmpty }
     }
 
     /// One pass over the page, not the three reads and the vote of
@@ -905,7 +918,7 @@ enum ScoreChart {
     /// a third of them, and a syllable shaded among bright ones reads as
     /// a smudge. Nothing on a page with no staff, where there is nothing
     /// to shade.
-    static func readableLines(in image: CGImage, staves: [CGRect]) -> ReadableLines {
+    public static func readableLines(in image: CGImage, staves: [CGRect]) -> ReadableLines {
         guard let first = staves.min(by: { $0.minY < $1.minY }) else { return ReadableLines() }
         let ceiling = first.minY - first.height / 4
         var lines = ReadableLines()
@@ -1239,7 +1252,7 @@ enum ScoreChart {
     }
 
     /// Words grouped into lines, top to bottom — one per verse.
-    static func verseLines(_ words: [Word]) -> [[Word]] {
+    public static func verseLines(_ words: [Word]) -> [[Word]] {
         var lines: [[Word]] = []
         for word in words.sorted(by: { $0.box.midY < $1.box.midY }) {
             if let last = lines.last, let anchor = last.first,

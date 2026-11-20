@@ -12,7 +12,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/chordparts \
-//          Sources/Chords/ScoreChordText.swift Sources/Chords/ChordParts.swift \
+//          Packages/ScoreKit/Sources/ScoreKitCore/ScoreChordText.swift Sources/Chords/ChordParts.swift \
 //          Tools/check-chord-parts.swift
 //      /tmp/chordparts
 //
