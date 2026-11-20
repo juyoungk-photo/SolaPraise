@@ -3,7 +3,7 @@
 //  SolaPraise
 //
 //  The song index (SongIndex) as the 찬양 tab holds it: built from the feed's
-//  videos, the 곡 목록 and the team's 순서, off the main thread, again only
+//  videos, the leader's notes and the team's 순서, off the main thread, again only
 //  when one of them has changed.
 //
 //  And 콘티 후보 — the songs gathered while looking, in the order they
@@ -64,7 +64,7 @@ final class SongIndexStore: ObservableObject {
     /// `videos` are the tab's videos, sets as well as songs — a set is read
     /// for its set list only. `studio` is 작업실's songs and the key each
     /// was found in.
-    func update(videos cached: [CachedVideo], library: [SongLibrary.Song], team: TeamStore,
+    func update(videos cached: [CachedVideo], notes: [SongNote], team: TeamStore,
                 studio: [(title: String, key: String)] = []) {
         let charts = Set(team.attachments.values.joined()
             .filter { !$0.song.isEmpty && !$0.fileId.hasPrefix("blank:") }
@@ -73,8 +73,8 @@ final class SongIndexStore: ObservableObject {
         hasher.combine(cached.count)
         hasher.combine(cached.first?.videoId)
         hasher.combine(cached.filter { $0.descriptionText != nil }.count)
-        for song in library {
-            hasher.combine(song.title); hasher.combine(song.key); hasher.combine(song.tempo); hasher.combine(song.tags)
+        for note in notes {
+            hasher.combine(note.title); hasher.combine(note.key); hasher.combine(note.tempo); hasher.combine(note.tags)
         }
         hasher.combine(team.services.count)
         hasher.combine(team.songs.count)
@@ -117,7 +117,7 @@ final class SongIndexStore: ObservableObject {
         isBuilding = true
         building = Task {
             let built = await Task.detached(priority: .utility) {
-                var built = SongIndex.build(library: library, services: services, videos: inputs,
+                var built = SongIndex.build(notes: notes, services: services, videos: inputs,
                                             known: Self.chartKeys(charts) + known)
                 if let catalog = SongCatalog.bundled { built.lend(catalog) }
                 return built
@@ -158,7 +158,7 @@ final class SongIndexStore: ObservableObject {
                 for entry in built.entries where entry.otherKeys[.chart] != nil {
                     print("[SongIndex] chart \(entry.title) — \(entry.otherKeys[.chart]!.name), chosen \(entry.keyFact.map { "\($0.source.label) \($0.key.name)" } ?? "-")")
                 }
-                for entry in built.entries where entry.keys.count > 1 || entry.keyFact.map({ $0.source > .library }) == true {
+                for entry in built.entries where entry.keys.count > 1 || entry.keyFact.map({ $0.source > .noted }) == true {
                     print("[SongIndex] key \(entry.title) — \(entry.keys.map { "\($0.source.label) \($0.key.name)" })")
                 }
                 for entry in built.entries where !entry.themes.isEmpty {

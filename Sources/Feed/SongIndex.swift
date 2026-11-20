@@ -10,11 +10,11 @@
 //  order means nothing about the songs in it. Preparing a 콘티 asks other
 //  questions — what else is about 감사, what is fast and in G, what has
 //  not been sung since spring, what follows this one well — and each of
-//  them needs the song, not the upload: one song is fifteen videos, a row
-//  on the 곡 목록 and twenty Sundays of the 순서.
+//  them needs the song, not the upload: one song is fifteen videos, a
+//  note of the leader's and twenty Sundays of the 순서.
 //
 //  Three sources, each saying what it knows best:
-//    • 곡 목록 — the leader's word: 원키, 빠르기, 태그.
+//    • the leader's notes (SongNote, on this device) — 원키, 빠르기, 태그.
 //    • the 순서 — the team's history: the key it was played in, when,
 //      first or last or for 헌금, and beside what.
 //    • the feed's videos — the songs out there, and in a description's
@@ -55,12 +55,12 @@ enum SongIndex {
     enum KeySource: Int, Comparable, CaseIterable {
         // The song catalog's (SongCatalog): songbooks' and collected charts'
         // keys, apart from the team's own charts.
-        case team, library, chart, catalog, video, studio
+        case team, noted, chart, catalog, video, studio
 
         var label: String {
             switch self {
             case .team: return "팀 키"
-            case .library: return "원키"
+            case .noted: return "원키"
             case .chart: return "악보"
             case .catalog: return "악보집"
             case .video: return "영상"
@@ -117,14 +117,14 @@ enum SongIndex {
         /// spellings one song.
         let id: String
         var title: String
-        /// The 곡 목록's 원키.
+        /// The 원키 the leader noted.
         var originalKey: SongKey?
         /// The key the team last played it in.
         var teamKey: SongKey?
         /// A chart's, a video's, 작업실's — by source, the first said.
         var otherKeys: [KeySource: SongKey] = [:]
         var tempo: Tempo?
-        /// Themes from the 곡 목록's 태그 — the leader's word.
+        /// Themes from the leader's 태그 — their word.
         var confirmedThemes: [String] = []
         /// Themes read from the title and lyrics, not already confirmed.
         var suggestedThemes: [String] = []
@@ -135,8 +135,8 @@ enum SongIndex {
         var sung: [Date] = []
         /// Its videos, newest first.
         var videos: [String] = []
-        var libraryRow: Int?
-        var artist: String = ""
+        /// The leader has noted something of it: a 원키, a 빠르기 or a 태그.
+        var isNoted = false
         /// The song catalog's song it is (SongCatalog), when the catalog
         /// knows it under any of its titles.
         var catalogID: String?
@@ -147,7 +147,7 @@ enum SongIndex {
         var key: SongKey? { keyFact?.key }
         var keyFact: (key: SongKey, source: KeySource)? {
             if let teamKey { return (teamKey, .team) }
-            if let originalKey { return (originalKey, .library) }
+            if let originalKey { return (originalKey, .noted) }
             return otherKeys.min { $0.key < $1.key }.map { ($0.value, $0.key) }
         }
         /// Every key anything has said it is in, each once, most trusted
@@ -155,13 +155,12 @@ enum SongIndex {
         var keys: [(key: SongKey, source: KeySource)] {
             var all: [(SongKey, KeySource)] = []
             if let teamKey { all.append((teamKey, .team)) }
-            if let originalKey { all.append((originalKey, .library)) }
+            if let originalKey { all.append((originalKey, .noted)) }
             for (source, key) in otherKeys.sorted(by: { $0.key < $1.key }) { all.append((key, source)) }
             var seen = Set<SongKey>()
             return all.filter { seen.insert($0.0).inserted }.map { (key: $0.0, source: $0.1) }
         }
         var isTeamSong: Bool { !sung.isEmpty }
-        var isInLibrary: Bool { libraryRow != nil }
         var mood: Double? { SongThemes.mood(themes) }
 
         func lastSung(before now: Date) -> Date? { sung.last { $0 <= now } }
@@ -277,7 +276,7 @@ enum SongIndex {
         return !trimmed.isEmpty && trimmed.count <= 40
     }
 
-    static func build(library: [SongLibrary.Song], services: [Service], videos: [Video],
+    static func build(notes: [SongNote] = [], services: [Service], videos: [Video],
                       known: [KnownKey] = []) -> Built {
         var entries: [Entry] = []
         var at: [String: Int] = [:]
@@ -306,15 +305,14 @@ enum SongIndex {
             return entries.count - 1
         }
 
-        // The 곡 목록 first: its titles are the ones a leader typed.
-        for song in library {
-            guard let index = add(song.title) else { continue }
-            entries[index].title = PlanSongTitle.split(song.title).title
-            entries[index].libraryRow = song.row
-            entries[index].originalKey = song.songKey
-            entries[index].tempo = song.pace
-            entries[index].artist = song.artist
-            for tag in song.tags {
+        // The leader's notes first: their titles are the ones a leader chose.
+        for note in notes where !note.isEmpty {
+            guard let index = add(note.title) else { continue }
+            entries[index].title = PlanSongTitle.split(note.title).title
+            entries[index].isNoted = true
+            entries[index].originalKey = note.songKey
+            entries[index].tempo = note.pace
+            for tag in note.tags {
                 if let theme = SongThemes.theme(forTag: tag) {
                     if !entries[index].confirmedThemes.contains(theme.name) {
                         entries[index].confirmedThemes.append(theme.name)
@@ -324,9 +322,6 @@ enum SongIndex {
                 } else if !entries[index].otherTags.contains(tag) {
                     entries[index].otherTags.append(tag)
                 }
-            }
-            if let video = song.videoId, !entries[index].videos.contains(video) {
-                entries[index].videos.append(video)
             }
         }
 
@@ -442,7 +437,7 @@ enum SongIndex {
     /// Not 「(C)」 before a year — that is a copyright line.
     static func statedKey(title: String) -> SongKey? {
         if let key = afterOriginalKey(title) ?? startOfSteps(title) { return key }
-        guard let found = SongListText.keyIn(title) else { return nil }
+        guard let found = SongKey.found(in: title) else { return nil }
         let said = title[found.range]
         if said.uppercased().replacingOccurrences(of: " ", with: "") == "(C)",
            title.range(of: #"\(C\)\s*(?:19|20)\d{2}"#, options: [.regularExpression, .caseInsensitive]) != nil
@@ -457,7 +452,7 @@ enum SongIndex {
         for line in description.components(separatedBy: .newlines) {
             guard line.count <= 60,
                   line.range(of: #"(?i)(?<![a-z])key(?![a-z])|[A-G][#♯b♭]?m?\s*키|원키"#, options: .regularExpression) != nil,
-                  let key = afterOriginalKey(line) ?? startOfSteps(line) ?? SongListText.keyIn(line)?.key else { continue }
+                  let key = afterOriginalKey(line) ?? startOfSteps(line) ?? SongKey.found(in: line)?.key else { continue }
             return key
         }
         return nil
@@ -494,30 +489,6 @@ enum SongIndex {
             for line in lines { counts[channel, default: [:]][line, default: 0] += 1 }
         }
         return counts.mapValues { lines in Set(lines.filter { $0.value >= 3 }.map(\.key)) }
-    }
-
-    /// A song the team has sung that the 곡 목록 does not have yet.
-    struct Unlisted: Equatable {
-        let title: String
-        let times: Int
-        let last: Date
-        /// The key it was last played in — history, not its 원키.
-        let key: SongKey?
-    }
-
-    /// What the 순서 has that the 곡 목록 lacks, most sung first — read by
-    /// the index's own rule for 「one song」, so a medley is its songs and
-    /// two spellings are one.
-    static func unlisted(library: [SongLibrary.Song], services: [Service]) -> [Unlisted] {
-        build(library: library, services: services, videos: [])
-            .entries
-            .filter { !$0.isInLibrary && !$0.sung.isEmpty }
-            .map { Unlisted(title: $0.title, times: $0.sung.count, last: $0.sung.max() ?? .distantPast, key: $0.teamKey) }
-            .sorted { a, b in
-                if a.times != b.times { return a.times > b.times }
-                if a.last != b.last { return a.last > b.last }
-                return a.title < b.title
-            }
     }
 }
 
@@ -621,13 +592,13 @@ extension SongIndex.Built {
             case .theme:
                 let shared = song.themes.filter(other.themes.contains)
                 guard !shared.isEmpty else { continue }
-                let score = Double(shared.count) * 2 + (other.isTeamSong ? 1 : 0) + (other.isInLibrary ? 0.5 : 0)
+                let score = Double(shared.count) * 2 + (other.isTeamSong ? 1 : 0) + (other.isNoted ? 0.5 : 0)
                 found.append(.init(entry: other, score: score, reasons: shared))
             case .key:
                 guard let key = song.key, other.key == key else { continue }
                 var reasons = [key.name]
                 if let pace = other.tempo { reasons.append(pace.rawValue) }
-                found.append(.init(entry: other, score: (other.isTeamSong ? 2 : 0) + (other.isInLibrary ? 1 : 0),
+                found.append(.init(entry: other, score: (other.isTeamSong ? 2 : 0) + (other.isNoted ? 1 : 0),
                                    reasons: reasons))
             case .next:
                 if let next = nextScore(from: song, to: other) { found.append(next) }
@@ -774,13 +745,13 @@ extension SongIndex.Built {
     }
 
     /// Team songs first — they are the ones a 콘티 is made of — then the
-    /// 곡 목록's, then the rest as the feed has them.
+    /// leader has noted, then the rest as the feed has them.
     private func ranked(_ list: [SongIndex.Entry], now: Date) -> [SongIndex.Entry] {
         let order = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($1.id, $0) })
         return list.sorted { a, b in
             let x = a.timesSung(before: now), y = b.timesSung(before: now)
             if x != y { return x > y }
-            if a.isInLibrary != b.isInLibrary { return a.isInLibrary }
+            if a.isNoted != b.isNoted { return a.isNoted }
             return (order[a.id] ?? 0) < (order[b.id] ?? 0)
         }
     }
@@ -840,8 +811,8 @@ extension SongIndex.Built {
                 return last < halfYear && !entry.isComing(after: now)
             }.sorted { $0.timesSung(before: now) > $1.timesSung(before: now) }
             if !resting.isEmpty { shelves.append(Shelf(title: "한동안 안 부른 곡", subtitle: "6개월 넘게", entries: resting)) }
-            let unsung = entries.filter { $0.isInLibrary && !$0.isTeamSong }
-            if !unsung.isEmpty { shelves.append(Shelf(title: "아직 안 불러 본 곡", subtitle: "곡 목록에만 있음", entries: unsung)) }
+            let unsung = entries.filter { $0.isNoted && !$0.isTeamSong }
+            if !unsung.isEmpty { shelves.append(Shelf(title: "아직 안 불러 본 곡", subtitle: "정해 두었지만 아직", entries: unsung)) }
             return shelves
         }
     }
@@ -899,7 +870,7 @@ extension SongIndex.Built {
             let jitter = Self.jitter(entry.id)
             if w > 0 {
                 placed.append(Placed(entry: entry, x: x / w * 0.85 + jitter.0 * 0.12, y: y / w * 0.85 + jitter.1 * 0.12))
-            } else if entry.isTeamSong || entry.isInLibrary {
+            } else if entry.isTeamSong || entry.isNoted {
                 placed.append(Placed(entry: entry, x: jitter.0 * 0.22, y: jitter.1 * 0.22))
             }
         }

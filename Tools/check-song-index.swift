@@ -14,9 +14,8 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/songindex \
-//          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
 //          Sources/Feed/SongSearchSuggestions.swift Sources/Feed/PlanSongTitle.swift \
-//          Sources/Team/SongLibrary.swift Sources/Team/SongListText.swift \
+//          Sources/Feed/SongKey.swift Sources/Feed/SongNote.swift \
 //          Sources/Feed/SongThemes.swift Sources/Feed/SongIndex.swift Sources/Feed/SongQuery.swift \
 //          Sources/Chords/WorshipSetParser.swift Tools/check-song-index.swift
 //      /tmp/songindex
@@ -68,12 +67,13 @@ enum CheckSongIndex {
 
         // MARK: Building
 
-        let library = SongLibrary.parse([
-            SongLibrary.header,
-            ["새벽의 노래", "G", "빠름", "입례, #감사, 찬송가", "예시팀", "", "", "", ""],
-            ["고요한 들판", "D", "느림", "결단", "", "", "", "", ""],
-            ["푸른 언덕", "A", "보통", "", "", "", "", "", ""]
-        ])
+        let notes = [
+            SongNote(title: "새벽의 노래", key: "G", tempo: "빠름", tags: SongNote.tags("입례, #감사, 찬송가")),
+            SongNote(title: "고요한 들판", key: "D", tempo: "느림", tags: ["결단"]),
+            SongNote(title: "푸른 언덕", key: "A", tempo: "보통"),
+            SongNote(title: "아무 말 없는 곡")
+        ]
+        expect(SongNote.tags("입례, #감사, 찬송가 #감사") == ["입례", "감사", "찬송가"], "tags read once each")
         let services = [
             SongIndex.Service(date: day("2026-03-01"), songs: [
                 .init(title: "새벽의 노래", key: "G"), .init(title: "푸른 언덕", key: "A"),
@@ -96,7 +96,7 @@ enum CheckSongIndex {
             SongIndex.Video(videoId: "v4", title: "새벽의 노래 - 피아노 커버", channel: "다른 채널",
                             channelId: "C2", published: day("2026-09-04"))
         ]
-        let built = SongIndex.build(library: library, services: services, videos: videos)
+        let built = SongIndex.build(notes: notes, services: services, videos: videos)
         let now = day("2026-11-18")
 
         let dawn = built.entry(titled: "새벽의 노래")
@@ -108,7 +108,7 @@ enum CheckSongIndex {
         expect(dawn?.slots.contains(.opening) == true, "입례 and being sung first both say 여는 찬양")
         expect(dawn?.originalKey == SongKey("G") && dawn?.teamKey == SongKey("A"), "원키 G, last played in A")
         expect(dawn?.key == SongKey("A"), "the team's key is the one to choose by")
-        expect(dawn?.tempo == .fast, "빠르기 from the 곡 목록")
+        expect(dawn?.tempo == .fast, "빠르기 from the leader's note")
         expect(dawn?.timesSung(before: now) == 2, "sung twice")
 
         let quiet = built.entry(titled: "고요한 들판")
@@ -162,7 +162,7 @@ enum CheckSongIndex {
         let joy = anchors.first { $0.name == "기쁨" }, hand = anchors.first { $0.name == "헌신" }
         expect((joy?.y ?? 0) > (hand?.y ?? 0), "lively above, quiet below")
         // Every theme at once: none on another's place.
-        let all = SongIndex.build(library: [], services: [], videos: SongThemes.all.enumerated().map { i, theme in
+        let all = SongIndex.build( services: [], videos: SongThemes.all.enumerated().map { i, theme in
             // No digits: a title with one is never read as a song.
             SongIndex.Video(videoId: "t\(i)", title: "\(theme.words[0]) 노래 \(String(UnicodeScalar(0xAC00 + i * 28)!))")
         }).map().anchors
@@ -218,33 +218,16 @@ enum CheckSongIndex {
         expect(unknown == ["축복송"] && found.map(\.id) == [dawn!.id], "a word no title has is left out, not a wall: \(unknown)")
         expect(built.answer(SongQuery.parse("빠른 새벽"), now: now).unknown.isEmpty, "a word a title has is kept")
 
-        // MARK: Filling the 곡 목록 (2026-11-18)
+        // MARK: The leader's notes (2026-11-19: on the device, not a sheet)
 
-        let unlisted = SongIndex.unlisted(library: library, services: services)
-        expect(unlisted.map(\.title) == ["강가의 아침"], "the 순서's song the list lacks: \(unlisted.map(\.title))")
-        expect(unlisted.first?.times == 2 && unlisted.first?.key == SongKey("A"), "twice, last in A — the medley's key")
-        expect(SongIndex.unlisted(library: library, services: []).isEmpty, "no 순서, nothing to bring in")
+        expect(built.entry(titled: "아무 말 없는 곡") == nil, "a note that says nothing makes no song")
+        expect(built.entry(titled: "강가의 아침")?.isNoted == false && dawn?.isNoted == true, "noted is the leader's songs only")
 
         expect(SongThemes.tags(["입례", "보혈"], adding: "십자가") == ["입례", "보혈"], "보혈 already says 십자가")
         expect(SongThemes.tags(["입례"], adding: "감사") == ["입례", "감사"], "a theme taken is a tag")
         expect(SongThemes.tags(["입례", "#감사", "감사절"], removing: "감사") == ["입례"], "every tag meaning 감사 goes")
         expect(SongThemes.tags(["입례"], adding: "없는주제") == ["입례"], "only a theme the app knows")
 
-        let sheet = [SongLibrary.header,
-                     ["새벽의 노래", "G", "빠름", "입례, #감사, 찬송가", "예시팀", "", "", "", ""],
-                     ["고요한 들판", "D", "느림", "결단", "", "", "", "", ""],
-                     ["푸른 언덕", "A", "보통", "", "", "", "", "", ""]]
-        let field = library[1]
-        var settled = field; settled.tempo = "보통"; settled.tags = SongThemes.tags(field.tags, adding: "감사")
-        let plan = SongLibrary.settle([(settled, field)], rows: sheet)
-        expect(plan.cells == [.init(column: 2, row: 3, text: "보통"), .init(column: 3, row: 3, text: "결단, 감사")],
-               "빠르기 and 태그 cells only, on its row: \(plan.cells)")
-        let moved = [sheet[0], sheet[2], sheet[1], sheet[3]]
-        expect(SongLibrary.settle([(settled, field)], rows: moved).skipped == ["고요한 들판"], "a row sorted away is not written")
-        let noTags = sheet.map { Array($0.prefix(3)) }
-        let partial = SongLibrary.settle([(settled, field)], rows: noTags)
-        expect(partial.missing == ["태그"] && partial.cells.count == 1, "a tab with no 태그 column says so")
-        expect(SongLibrary.settle([(field, field)], rows: sheet).written.isEmpty, "nothing changed, nothing written")
 
         // MARK: Not every upload is a song (2026-11-18)
 
@@ -252,7 +235,7 @@ enum CheckSongIndex {
                        "화목제 : 하나님과 더욱 친밀하게 💌 예시 목요예배 | 26.07.30",
                        "우리 함께 찬양하며 걸어갈 이 길을, 기쁨과 믿음으로 함께 갑시다",
                        "푸른 언덕 + 바람의 기도 - 예시워십"]
-        let read = SongIndex.build(library: [], services: [], videos: uploads.enumerated().map { i, title in
+        let read = SongIndex.build( services: [], videos: uploads.enumerated().map { i, title in
             SongIndex.Video(videoId: "u\(i)", title: title, channel: "예시팀")
         })
         expect(Set(read.entries.map(\.title)) == ["새벽의 노래", "푸른 언덕", "바람의 기도"],
@@ -279,7 +262,7 @@ enum CheckSongIndex {
         let tracks = WorshipSetParser.parse("00:00 / 01 새벽의 노래 (예시 사, 곡)\nㅣ노래 누군가\n01:59 / 02 바람의 기도 (예시 사, 곡)\n06:46 /04  푸른 언덕")
         expect(tracks.map(\.title) == ["새벽의 노래 (예시 사, 곡)", "바람의 기도 (예시 사, 곡)", "푸른 언덕"],
                "「/ 01」 track numbers are not the title: \(tracks.map(\.title))")
-        expect(SongIndex.build(library: [], services: [], videos: [SongIndex.Video(videoId: "s", title: "새노래 전곡",
+        expect(SongIndex.build( services: [], videos: [SongIndex.Video(videoId: "s", title: "새노래 전곡",
                 description: "00:00 / 01 새벽의 노래 (예시 사, 곡)\n01:59 / 02 바람의 기도", isSong: false)])
                 .entries.map(\.title) == ["새벽의 노래", "바람의 기도"], "and the index reads the songs without credits")
 
@@ -288,7 +271,7 @@ enum CheckSongIndex {
                                   published: day("2026-10-01"), isSong: false)
         let lyric = SongIndex.Video(videoId: "lv1", title: "별빛 아래서 (A키) 가사", channel: "예시팀",
                                     description: "별빛 아래서\nKey: Bb", published: day("2026-10-02"))
-        let keyed = SongIndex.build(library: library, services: services, videos: [set, lyric], known: [
+        let keyed = SongIndex.build(notes: notes, services: services, videos: [set, lyric], known: [
             .init(title: "고요한 들판", key: SongKey("C")!, source: .chart),
             .init(title: "바람의 기도", key: SongKey("Eb")!, source: .studio),
             .init(title: "아무도 모르는 곡", key: SongKey("F")!, source: .chart),
@@ -328,7 +311,7 @@ enum CheckSongIndex {
             expect(read == [song], "「\(line)」 is 「\(song)」: \(read)")
         }
         expect(SongIndex.songParts("축복", channel: nil) == ["축복"], "「축복」 alone is a song's title")
-        let medleySet = SongIndex.build(library: [], services: [], videos: [SongIndex.Video(videoId: "m", title: "금요 예배",
+        let medleySet = SongIndex.build( services: [], videos: [SongIndex.Video(videoId: "m", title: "금요 예배",
                 description: "00:00 광고\n02:00 새벽의 노래+바람의 기도 | Key: D\n09:00 곽예시 목사", isSong: false)])
         expect(medleySet.entries.map(\.title) == ["새벽의 노래", "바람의 기도"] && medleySet.entries.allSatisfy { $0.key == nil },
                "a set's medley is its two songs, with no key said of either: \(medleySet.entries.map(\.title))")

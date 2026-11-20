@@ -786,54 +786,6 @@ actor SheetsClient {
         _ = try await send(url: url, method: "POST", body: body)
     }
 
-    /// A new spreadsheet in the signed-in account's Drive, with one tab
-    /// holding `header`, frozen. Returns its id.
-    ///
-    /// For the 찬양 곡 목록, which a team does not have until someone makes
-    /// it — and making it by hand, with the right header, is a setup step
-    /// with one right answer.
-    func create(title: String, tab: String, header: [String]) async throws -> String {
-        guard var comps = URLComponents(url: base, resolvingAgainstBaseURL: false)
-        else { throw SheetsError.badRange(title) }
-        comps.path = trimmedRoot(comps.path)
-        guard let url = comps.url else { throw SheetsError.badRange(title) }
-
-        struct Body: Encodable {
-            struct Properties: Encodable { let title: String }
-            struct Sheet: Encodable {
-                struct P: Encodable {
-                    struct Grid: Encodable { let frozenRowCount: Int }
-                    let title: String
-                    let gridProperties: Grid
-                }
-                struct Data: Encodable {
-                    struct Row: Encodable {
-                        struct Cell: Encodable {
-                            struct Value: Encodable { let stringValue: String }
-                            let userEnteredValue: Value
-                        }
-                        let values: [Cell]
-                    }
-                    let startRow: Int, startColumn: Int
-                    let rowData: [Row]
-                }
-                let properties: P
-                let data: [Data]
-            }
-            let properties: Properties
-            let sheets: [Sheet]
-        }
-        let body = Body(properties: .init(title: title), sheets: [.init(
-            properties: .init(title: tab, gridProperties: .init(frozenRowCount: 1)),
-            data: [.init(startRow: 0, startColumn: 0, rowData: [
-                .init(values: header.map { .init(userEnteredValue: .init(stringValue: $0)) })
-            ])]
-        )])
-        struct Made: Decodable { let spreadsheetId: String }
-        let data = try await send(url: url, method: "POST", body: body)
-        return try JSONDecoder().decode(Made.self, from: data).spreadsheetId
-    }
-
     /// Several rows after the last row in use, in one write — `append`'s
     /// explicit, A-anchored range for a block. Returns the first row.
     @discardableResult

@@ -1393,8 +1393,8 @@ struct ServicePrepView: View {
 
             // Then one button for adding, moving and removing lines — a
             // line added at the end is usually moved next. Filling from a
-            // playlist and the 키별 찬양 목록 live inside it too (user,
-            // 2026-10-31): all of choosing the songs in one place.
+            // playlist lives inside it too (user, 2026-10-31): all of
+            // choosing the songs in one place.
             // Only for those playing in it, as 콘티에 추가 (mayEditConti).
             if !team.isReadOnly, team.mayEditConti(service) {
                 Button {

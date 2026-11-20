@@ -79,8 +79,6 @@
 	<string>$(TEAM_SHEET_ID)</string>
 	<key>ChurchAccountDomain</key>
 	<string>$(CHURCH_ACCOUNT_DOMAIN)</string>
-	<key>SongLibrarySheetId</key>
-	<string>$(SONG_LIBRARY_SHEET_ID)</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

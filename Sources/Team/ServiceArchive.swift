@@ -152,8 +152,7 @@ final class ServiceArchive: ObservableObject {
     }
 
     /// The list, if it is there — the one linked, else this account's by
-    /// title — for reading what was sung (찬양 곡 목록 가져오기) without
-    /// making it.
+    /// title — without making it.
     static func find(using client: YouTubeAPIClient) async throws -> String? {
         if let linkedId { return linkedId }
         let target = playlistTitle.trimmingCharacters(in: .whitespaces)

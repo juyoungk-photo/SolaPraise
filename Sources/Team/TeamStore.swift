@@ -3884,7 +3884,7 @@ final class TeamStore: ObservableObject {
                     && row.contains { TeamSheet.videoKey($0) == videoId }
             }
             if already { return .alreadyThere }
-            // A song with no video, by name: a 곡 목록 song or a typed 헌금
+            // A song with no video, by name: a typed 헌금
             // 찬양 got a new row on every tap, each said to be added.
             if videoId == nil,
                (Self.parseSongs(existing)[day] ?? []).contains(where: { PlanSongTitle.sameSong($0.title, title) }) {

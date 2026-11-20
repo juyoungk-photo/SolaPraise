@@ -117,7 +117,7 @@ struct SongCard: View {
         if let last = entry.lastSung(before: now) {
             return "\(entry.timesSung(before: now))번 · 마지막 \(SongWhen.since(last, now: now))"
         }
-        if entry.isInLibrary { return "곡 목록 · 아직 안 부름" }
+        if entry.isNoted { return "정해 둔 곡 · 아직 안 부름" }
         return "영상 \(entry.videos.count)개"
     }
 }
@@ -268,7 +268,7 @@ struct SongFinderSection: View {
                     .padding(.horizontal, 16)
             }
             if found.isEmpty {
-                Text(store.isBuilding ? "곡을 모으는 중…" : "이 조건에 맞는 곡이 아직 없습니다. 칩을 하나 빼 보세요. 곡 목록에 원키·빠르기·태그를 적어 두면 더 많이 찾습니다.")
+                Text(store.isBuilding ? "곡을 모으는 중…" : "이 조건에 맞는 곡이 아직 없습니다. 칩을 하나 빼 보세요. 곡의 별자리나 「주제·빠르기 정하기」에서 원키·빠르기·태그를 정해 두면 더 많이 찾습니다.")
                     .font(.dense(.footnote))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)

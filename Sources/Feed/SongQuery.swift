@@ -206,7 +206,7 @@ extension SongIndex.Built {
         entries.filter { query.matches($0, now: now) }.sorted { a, b in
             let x = a.timesSung(before: now), y = b.timesSung(before: now)
             if x != y { return x > y }
-            if a.isInLibrary != b.isInLibrary { return a.isInLibrary }
+            if a.isNoted != b.isNoted { return a.isNoted }
             // A theme the leader confirmed beats one only suggested.
             let ca = query.themes.filter(a.confirmedThemes.contains).count
             let cb = query.themes.filter(b.confirmedThemes.contains).count

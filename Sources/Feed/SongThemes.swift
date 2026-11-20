@@ -4,7 +4,7 @@
 //
 //  What a song is about — 감사, 영광, 십자가 — read from its title and, where
 //  a video's description carries them, its lyrics. A suggestion only: the
-//  leader's word is the 태그 on the 곡 목록, and a tag always wins.
+//  leader's word is the 태그 they note on a song, and a tag always wins.
 //
 //  WHY: songs listed newest-first are connected by nothing but when they
 //  were uploaded. Preparing a 콘티 asks "what else is about 감사?", and

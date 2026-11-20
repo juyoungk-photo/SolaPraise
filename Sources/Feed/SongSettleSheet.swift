@@ -2,14 +2,15 @@
 //  SongSettleSheet.swift
 //  SolaPraise
 //
-//  「주제·빠르기 정하기」: the 곡 목록's songs one under another, each with
-//  its 빠르기 to tap and its themes — the ones the leader said, solid, and
-//  the ones the app read from titles and lyrics, dashed, to take or leave.
-//  Nothing is written until 「N곡 저장」, and then in one write.
+//  「주제·빠르기 정하기」: the songs one under another — the team's most
+//  sung first — each with its 빠르기 to tap and its themes: the ones the
+//  leader said, solid, and the ones the app read from titles and lyrics,
+//  dashed, to take or leave. Nothing is kept until 「N곡 저장」, and then
+//  all at once, on this device (SongNoteStore).
 //
-//  WHY: 빠르기 is what the 흐름 and 「빠른 G」 need most, and nothing in the
-//  app filled it; a theme could be confirmed only one song at a time, in
-//  an edit sheet opened for each. A leader settles thirty songs in the
+//  WHY: 빠르기 is what the 흐름 and 「빠른 G」 need most, and nothing but
+//  the leader can say it; a theme could be confirmed only one song at a
+//  time, from each song's 별자리. A leader settles thirty songs in the
 //  time that took for three.
 //
 //  One layout on both devices: a list, phone-width in an iPad sheet too.
@@ -18,8 +19,8 @@
 import SwiftUI
 
 struct SongSettleSheet: View {
-    @ObservedObject var library: SongLibraryStore
     @ObservedObject private var index = SongIndexStore.shared
+    @ObservedObject private var notes = SongNoteStore.shared
     @Environment(\.dismiss) private var dismiss
 
     enum Filter: String, CaseIterable, Identifiable {
@@ -28,11 +29,11 @@ struct SongSettleSheet: View {
     }
 
     @State private var filter: Filter = .open
-    /// Edited songs by row, until saved.
-    @State private var edits: [Int: SongLibrary.Song] = [:]
-    /// The rows shown, fixed while editing: a song whose 빠르기 was just
+    /// Edited notes by song, until saved.
+    @State private var edits: [String: SongNote] = [:]
+    /// The songs shown, fixed while editing: a song whose 빠르기 was just
     /// set does not leave 「정할 곡」 under the finger.
-    @State private var shown: [Int] = []
+    @State private var shown: [String] = []
     @State private var confirmClose = false
 
     var body: some View {
@@ -44,22 +45,16 @@ struct SongSettleSheet: View {
                     }
                     .pickerStyle(.segmented)
                 } footer: {
-                    Text(index.built.entries.isEmpty
-                         ? "점선 주제(앱이 읽은 제안)는 찬양 탭에서 곡을 모은 뒤 보입니다. 빠르기와 주제는 지금도 정할 수 있습니다."
-                         : "점선은 앱이 제목과 가사에서 읽은 제안입니다. 눌러서 받으면 실선이 되고, 저장하면 곡 목록의 태그가 됩니다.")
+                    Text("점선은 앱이 제목과 가사에서 읽은 제안입니다. 눌러서 받으면 실선이 됩니다. 이 기기에만 저장됩니다.")
                 }
-                if let failure = library.failure {
-                    Label(failure, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote).foregroundStyle(.orange)
-                }
-                let songs = shown.compactMap { row in library.songs.first { $0.row == row } }
-                if songs.isEmpty {
-                    Text(filter == .open ? "모든 곡에 빠르기가 있고, 받지 않은 제안이 없습니다." : "곡 목록이 비어 있습니다.")
+                let entries = shown.compactMap { index.built.entry($0) }
+                if entries.isEmpty {
+                    Text(index.isBuilding ? "곡을 모으는 중…"
+                         : filter == .open ? "모든 곡에 빠르기가 있고, 받지 않은 제안이 없습니다." : "아직 모은 곡이 없습니다.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
-                ForEach(songs) { song in
-                    SettleRow(song: current(song), entry: index.built.entry(titled: song.title),
-                              isEdited: edits[song.row] != nil) { edit(song, $0) }
+                ForEach(entries) { entry in
+                    SettleRow(song: current(entry), entry: entry, isEdited: edits[entry.id] != nil) { edit(entry, $0) }
                 }
             }
             .navigationTitle("주제·빠르기 정하기")
@@ -69,8 +64,8 @@ struct SongSettleSheet: View {
                     Button("닫기") { if edits.isEmpty { dismiss() } else { confirmClose = true } }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(library.isWriting ? "저장 중…" : "\(edits.count)곡 저장") { Task { await save() } }
-                        .disabled(edits.isEmpty || library.isWriting)
+                    Button("\(edits.count)곡 저장") { save() }
+                        .disabled(edits.isEmpty)
                 }
             }
             .confirmationDialog("저장하지 않은 \(edits.count)곡이 있습니다", isPresented: $confirmClose, titleVisibility: .visible) {
@@ -79,59 +74,62 @@ struct SongSettleSheet: View {
             .interactiveDismissDisabled(!edits.isEmpty)
             .onAppear { reshow() }
             .onChange(of: filter) { _, _ in reshow() }
-            // The index may finish after the sheet opened: its suggestions
-            // bring more songs in, and none already shown goes.
+            // The index may finish after the sheet opened: its songs come
+            // in, and none already shown goes.
             .onChange(of: index.isBuilding) { _, building in if !building { reshow(keeping: true) } }
         }
     }
 
-    private func current(_ song: SongLibrary.Song) -> SongLibrary.Song { edits[song.row] ?? song }
-
-    private func edit(_ original: SongLibrary.Song, _ edited: SongLibrary.Song) {
-        edits[original.row] = edited == original ? nil : edited
+    /// What the leader has said of it, with this sitting's changes.
+    private func current(_ entry: SongIndex.Entry) -> SongNote {
+        edits[entry.id] ?? notes.note(for: entry.title) ?? SongNote(title: entry.title)
     }
 
-    /// 「정할 곡」: no 빠르기 yet, or a theme suggested and not yet taken —
-    /// the team's most sung first, as a leader would go through them.
+    private func edit(_ entry: SongIndex.Entry, _ edited: SongNote) {
+        let saved = notes.note(for: entry.title) ?? SongNote(title: entry.title)
+        edits[entry.id] = edited == saved ? nil : edited
+    }
+
+    /// 「정할 곡」: songs the team sang or the leader noted, with no 빠르기
+    /// yet or a theme suggested and not taken; 「전체」: every one of them —
+    /// the most sung first, as a leader would go through them. With no
+    /// 순서 read yet (signed out, a new team), every song the tab has.
     private func reshow(keeping: Bool = false) {
-        let built = index.built
         let now = Date()
         let kept = keeping ? Set(shown) : []
-        shown = library.songs
-            .filter { song in
-                guard filter == .open, !kept.contains(song.row), edits[song.row] == nil else { return true }
-                if song.pace == nil { return true }
-                return !(built.entry(titled: song.title)?.suggestedThemes.isEmpty ?? true)
+        let all = index.built.entries
+        // By the 순서, not by the notes: a first note saved must not narrow
+        // the list to itself.
+        let hasHistory = all.contains { $0.isTeamSong }
+        shown = (hasHistory ? all.filter { $0.isTeamSong || $0.isNoted } : all)
+            .filter { entry in
+                guard filter == .open, !kept.contains(entry.id), edits[entry.id] == nil else { return true }
+                return entry.tempo == nil || !entry.suggestedThemes.isEmpty
             }
             .sorted { a, b in
-                let x = built.entry(titled: a.title)?.timesSung(before: now) ?? 0
-                let y = built.entry(titled: b.title)?.timesSung(before: now) ?? 0
+                let x = a.timesSung(before: now), y = b.timesSung(before: now)
                 if x != y { return x > y }
                 return a.title.localizedStandardCompare(b.title) == .orderedAscending
             }
-            .map(\.row)
+            .map(\.id)
     }
 
-    private func save() async {
-        let changes = edits.values.compactMap { edited -> (edited: SongLibrary.Song, original: SongLibrary.Song)? in
-            guard let original = library.songs.first(where: { $0.row == edited.row }) else { return nil }
-            return (edited, original)
-        }
-        guard let done = await library.settle(changes) else { return }
-        Toast.shared.show(done)
+    private func save() {
+        notes.save(Array(edits.values))
+        Toast.shared.show("\(edits.count)곡을 정했습니다")
         edits = [:]
     }
 }
 
 /// One song: its 빠르기 to tap, its themes to take, drop or add.
 private struct SettleRow: View {
-    let song: SongLibrary.Song
-    let entry: SongIndex.Entry?
+    let song: SongNote
+    let entry: SongIndex.Entry
     let isEdited: Bool
-    let onChange: (SongLibrary.Song) -> Void
+    let onChange: (SongNote) -> Void
 
     private var confirmed: [String] { song.tags.compactMap { SongThemes.theme(forTag: $0)?.name } }
-    private var suggested: [String] { (entry?.suggestedThemes ?? []).filter { !confirmed.contains($0) } }
+    private var suggested: [String] { entry.suggestedThemes.filter { !confirmed.contains($0) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -142,7 +140,7 @@ private struct SettleRow: View {
                 }
                 Text(song.title).font(.body.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(song.songKey?.name ?? entry?.keyFact.map { "\($0.source.label) \($0.key.name)" } ?? "")
+                Text(song.songKey?.name ?? entry.keyFact.map { "\($0.source.label) \($0.key.name)" } ?? "")
                     .font(.callout.weight(.bold))
                     .foregroundStyle(song.songKey != nil ? Color.accentColor : .secondary)
             }

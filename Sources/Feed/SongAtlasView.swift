@@ -112,7 +112,7 @@ struct SongAtlasView: View {
     private func colour(_ entry: SongIndex.Entry) -> Color {
         switch colouring {
         case .tempo: return entry.tempo?.tint ?? Color.gray.opacity(0.6)
-        case .team: return entry.isTeamSong ? .accentColor : entry.isInLibrary ? .teal : Color.gray.opacity(0.5)
+        case .team: return entry.isTeamSong ? .accentColor : entry.isNoted ? .teal : Color.gray.opacity(0.5)
         }
     }
 
@@ -124,7 +124,7 @@ struct SongAtlasView: View {
                 dot(Color.gray.opacity(0.6), "모름")
             case .team:
                 dot(.accentColor, "팀이 부른 곡")
-                dot(.teal, "곡 목록")
+                dot(.teal, "정해 둔 곡")
                 dot(Color.gray.opacity(0.5), "영상만")
             }
             Text("벌려서 곡 이름 · 두 번 탭해 처음으로")

@@ -12,7 +12,7 @@
 //  first; the rest are reasons a leader would give — 같은 키, 4도 위, 감사.
 //
 //  The themes the app read are suggestions until the leader saves them as
-//  the song's 태그 on the 곡 목록 — from here, with one button.
+//  the song's 태그 — from here, with one button, kept on this device.
 //
 
 import SwiftUI
@@ -22,17 +22,14 @@ struct SongConstellationView: View {
 
     @ObservedObject private var store = SongIndexStore.shared
     @ObservedObject private var draft = SongDraft.shared
-    @ObservedObject private var library = SongLibraryStore.shared
-    @EnvironmentObject private var team: TeamStore
-    @EnvironmentObject private var auth: GoogleAuthManager
+    @ObservedObject private var notes = SongNoteStore.shared
     @Environment(\.playerActions) private var host: PlayerHost!
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     /// The songs walked through, the one in the middle last.
     @State private var trail: [String] = []
-    @State private var editing: SongLibrary.Song?
-    @State private var adding = false
+    @State private var editing: SongNote?
     @State private var showsFlow = false
     /// A catalog song the index does not have, opened from a catalog link.
     @State private var catalogSong: String?
@@ -46,7 +43,7 @@ struct SongConstellationView: View {
                     content(entry)
                 } else {
                     ContentUnavailableView("곡을 찾지 못했습니다", systemImage: "music.note",
-                                           description: Text("곡 목록이나 영상이 바뀌었을 수 있습니다."))
+                                           description: Text("예배 순서나 영상이 바뀌었을 수 있습니다."))
                 }
             }
             .navigationTitle(store.built.entry(centre)?.title ?? "")
@@ -67,9 +64,9 @@ struct SongConstellationView: View {
                     .disabled(draft.titles.isEmpty)
                 }
             }
-            .sheet(item: $editing) { song in
-                SongLibraryEditSheet(library: library, original: song,
-                                     proposing: store.built.entry(centre)?.suggestedThemes ?? [])
+            .sheet(item: $editing) { note in
+                let entry = store.built.entry(centre)
+                SongNoteSheet(note: note, proposing: entry?.suggestedThemes ?? [], known: entry?.keys ?? [])
             }
             .sheet(isPresented: $showsFlow) { SongFlowView() }
             .sheet(isPresented: Binding(get: { catalogSong != nil }, set: { if !$0 { catalogSong = nil } })) {
@@ -78,7 +75,14 @@ struct SongConstellationView: View {
                 }
             }
         }
-        .onAppear { if trail.isEmpty { trail = [start] } }
+        .onAppear {
+            if trail.isEmpty { trail = [start] }
+            #if DEBUG
+            if DebugHarness.args.contains("-uiTestNote"), let entry = store.built.entry(start) {
+                editing = notes.note(for: entry.title) ?? SongNote(title: entry.title)
+            }
+            #endif
+        }
     }
 
     // MARK: - Content
@@ -113,7 +117,7 @@ struct SongConstellationView: View {
                     if !list.isEmpty { section(relation, list) }
                 }
                 if groups.allSatisfy({ $0.1.isEmpty }) {
-                    Text("아직 이 곡과 이어진 곡이 없습니다. 곡 목록에 원키·빠르기·태그를 적거나 예배 순서에 넣으면 연결이 생깁니다.")
+                    Text("아직 이 곡과 이어진 곡이 없습니다. 「원키·빠르기·태그」를 정하거나 예배 순서에 넣으면 연결이 생깁니다.")
                         .font(.dense(.footnote))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 16)
@@ -163,7 +167,6 @@ struct SongConstellationView: View {
             parts.append("아직 안 부름")
         }
         if entry.isComing(after: now) { parts.append("곧 부를 예정") }
-        if !entry.artist.isEmpty { parts.append(entry.artist) }
         parts.append("영상 \(entry.videos.count)개")
         return parts.joined(separator: " · ")
     }
@@ -186,44 +189,20 @@ struct SongConstellationView: View {
                     Label("예배에 넣기", systemImage: "calendar.badge.plus")
                 }
                 .buttonStyle(.bordered)
-                libraryButton(entry)
+                noteButton(entry)
             }
             .font(.dense(.subheadline))
             .padding(.horizontal, 16)
         }
     }
 
-    /// The leader's word: 원키 · 빠르기 · 태그 on the 곡 목록, the suggested
-    /// themes already in the tag field to keep or delete.
-    @ViewBuilder
-    private func libraryButton(_ entry: SongIndex.Entry) -> some View {
-        if let row = entry.libraryRow, let song = library.songs.first(where: { $0.row == row }) {
-            Button { editing = song } label: {
-                Label(entry.suggestedThemes.isEmpty ? "원키·빠르기·태그" : "주제 확정",
-                      systemImage: "checkmark.seal")
-            }
-            .buttonStyle(.bordered)
-        } else if library.isConnected {
-            Button {
-                Task { await addToLibrary(entry) }
-            } label: {
-                Label(adding ? "넣는 중…" : "곡 목록에 넣기", systemImage: "text.badge.plus")
-            }
-            .buttonStyle(.bordered)
-            .disabled(adding)
+    /// The leader's word: 원키 · 빠르기 · 태그, kept on this device, the
+    /// suggested themes already in the tag field to keep or delete.
+    private func noteButton(_ entry: SongIndex.Entry) -> some View {
+        Button { editing = notes.note(for: entry.title) ?? SongNote(title: entry.title) } label: {
+            Label(entry.suggestedThemes.isEmpty ? "원키·빠르기·태그" : "주제 확정", systemImage: "checkmark.seal")
         }
-    }
-
-    private func addToLibrary(_ entry: SongIndex.Entry) async {
-        adding = true
-        defer { adding = false }
-        let by = team.lastActingEmail.flatMap { team.rosterName(for: $0) } ?? auth.email ?? ""
-        let video = entry.videos.first.map { "https://youtu.be/\($0)" } ?? ""
-        guard let done = await library.add([.init(title: entry.title, key: entry.key?.name ?? "", video: video)], by: by)
-        else { return }
-        Toast.shared.show(done)
-        // Straight on to its 원키 · 빠르기 · 태그, the themes proposed.
-        if let song = library.songs.first(where: { PlanSongTitle.sameSong($0.title, entry.title) }) { editing = song }
+        .buttonStyle(.bordered)
     }
 
     private func section(_ relation: SongIndex.Built.Relation, _ list: [SongIndex.Built.Neighbour]) -> some View {

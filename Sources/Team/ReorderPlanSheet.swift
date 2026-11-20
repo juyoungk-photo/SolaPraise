@@ -20,7 +20,7 @@
 //
 //  Choosing the songs starts here too: 재생목록에서 찬양 채우기 (run by
 //  ServicePrepView once this has closed — its picker and review are sheets
-//  of their own) and the 키별 찬양 목록, to look up what else is in a key.
+//  of their own). What else is in a key is the 찬양 tab's 키 lens.
 //
 //  Nothing is written until 저장. Dragging is exploratory — you try the
 //  bridge before the second chorus, then put it back — and writing every
@@ -59,7 +59,6 @@ struct ReorderPlanSheet: View {
     @State private var addingSong: AddPlanItemSheet.Mode?
     /// The song open in 곡 정보: title, key, 헌금송 / 헌신찬양.
     @State private var editingSong: Line?
-    @State private var showsLibrary = false
 
     var body: some View {
         NavigationStack {
@@ -131,10 +130,6 @@ struct ReorderPlanSheet: View {
                         // Closing drops a drag not yet saved.
                         .disabled(changed || !canFill)
                     }
-                    // Choosing the next song: the 찬양 곡 목록 by 원키.
-                    Button { showsLibrary = true } label: {
-                        Label("키별 찬양 목록", systemImage: "music.note.list")
-                    }
                 } footer: {
                     if onFill != nil {
                         Text(changed
@@ -176,8 +171,6 @@ struct ReorderPlanSheet: View {
         .sheet(isPresented: Binding(get: { addingSong != nil }, set: { if !$0 { addingSong = nil } }), onDismiss: merge) {
             AddPlanItemSheet(service: service, mode: addingSong ?? .plain).environmentObject(team)
         }
-        // Songs added from the library show here when it closes.
-        .sheet(isPresented: $showsLibrary, onDismiss: merge) { SongLibraryView() }
         .sheet(item: $editingSong) { line in
             SongInfoSheet(item: line.item,
                           churchPrayer: team.churchNote(for: service)?.offeringPrayer,

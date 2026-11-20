@@ -11,7 +11,7 @@
 //  themes it is filed under, its CCLI number, and which teams sang it on
 //  which album.
 //
-//  WHY: a team's 곡 목록 knows a few hundred songs by the name the leader
+//  WHY: a team's 순서 knows a few hundred songs by the name the leader
 //  typed. The same song turns up as a video under its second title, or
 //  its English one, and nothing joined them. The pages collected for the
 //  chord reader already named some 1,100 songs in every spelling, with a
@@ -336,7 +336,7 @@ struct SongCatalog {
     /// The key to lend a song that has none: the one a chart marks as its
     /// own, else the one most charts are in. A songbook's single key is
     /// its arranger's choice, so a lone songbook key is lent too, but only
-    /// after anything the team or the 곡 목록 says.
+    /// after anything the team or the leader says.
     func lentKey(_ song: Song) -> String? {
         song.originalKey ?? song.keys?.first
     }

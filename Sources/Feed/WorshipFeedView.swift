@@ -26,13 +26,12 @@ struct WorshipFeedView: View {
     /// For clients; the counts shown observe it themselves (QuotaCount).
     @Environment(\.quotaLedger) private var quota: QuotaLedger!
     @EnvironmentObject private var team: TeamStore
-    @EnvironmentObject private var planning: PlanningAuth
     @StateObject private var feed = FeedStore()
     /// The tab by song rather than by upload — 주제, 키, 빠르기, 자리, 팀
     /// 기억, 지도 (SongIndex). 최신 is the feed as it was.
     @AppStorage("worship.lens") private var lens: SongIndex.Built.Lens = .latest
     @ObservedObject private var songIndex = SongIndexStore.shared
-    @ObservedObject private var library = SongLibraryStore.shared
+    @ObservedObject private var notes = SongNoteStore.shared
     @ObservedObject private var draft = SongDraft.shared
     @State private var openedSong: SongIndex.Entry?
     @State private var showsFlow = false
@@ -59,7 +58,7 @@ struct WorshipFeedView: View {
     /// A saved topic's query, narrowing the feed to titles that have it.
     @State private var topicFilter: String?
     @State private var showAddPlaylist = false
-    @State private var showLibrary = false
+    @State private var showSettle = false
 
     @Query(sort: [SortDescriptor(\CachedPlaylist.title)])
     private var allPlaylists: [CachedPlaylist]
@@ -117,30 +116,27 @@ struct WorshipFeedView: View {
                 .sheet(isPresented: $showSettings) { SettingsView() }
                 .sheet(isPresented: $showAddTopic) { AddTopicSheet() }
                 .sheet(isPresented: $showAddPlaylist) { AddPlaylistSheet(purpose: .worship) }
-                .sheet(isPresented: $showLibrary) {
-                    SongLibraryView(onSearch: { searchText = $0 })
-                }
+                .sheet(isPresented: $showSettle) { SongSettleSheet() }
                 .sheet(item: $addTarget) { AddToPlaylistSheet(video: $0) }
                 .sheet(item: $openedSong) { SongConstellationView(start: $0.id) }
                 .sheet(isPresented: $showsFlow) { SongFlowView() }
                 .sheet(isPresented: $showsMap) { SongAtlasView() }
                 .feedRefreshable { await refresh() }
                 .task { await refreshIfNeeded() }
-                // The 곡 목록 is what the lenses know a song's 원키, 빠르기
-                // and 태그 from: read once, as its own screen would.
-                .task {
-                    guard library.songs.isEmpty, library.isConnected else { return }
-                    library.configure(auth: auth, planning: planning)
-                    await library.load()
-                }
                 .task(id: indexKey) { updateSongIndex() }
+                #if DEBUG
+                // -uiTestOpenSong: the first song with videos opens in its
+                // 별자리 once the index is built; -uiTestNote opens its note.
+                .onChange(of: songIndex.isBuilding) { _, building in
+                    guard !building, openedSong == nil, DebugHarness.args.contains("-uiTestOpenSong") else { return }
+                    openedSong = songIndex.built.entries.first { !$0.videos.isEmpty }
+                }
+                #endif
                 #if DEBUG
                 .onAppear {
                     if let query = DebugHarness.searchQuery { searchText = query }
-                    // -uiTestLibraryHistory, -uiTestLibrarySettle: the 곡 목록 open on them.
-                    if DebugHarness.args.contains("-uiTestLibraryHistory") || DebugHarness.args.contains("-uiTestLibrarySettle") {
-                        showLibrary = true
-                    }
+                    // -uiTestSettle: 「주제·빠르기 정하기」 open.
+                    if DebugHarness.args.contains("-uiTestSettle") { showSettle = true }
                 }
                 #endif
         }
@@ -149,11 +145,12 @@ struct WorshipFeedView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            // 찬양 곡 목록 by 원키 — "what else is in G?"
-            Button { showLibrary = true } label: {
-                Image(systemName: "music.note.list")
+            // The leader's word on many songs at once: 빠르기 and 주제.
+            // 「What else is in G?」 is the 키 lens.
+            Button { showSettle = true } label: {
+                Image(systemName: "metronome")
             }
-            .accessibilityLabel("찬양 곡 목록")
+            .accessibilityLabel("주제·빠르기 정하기")
 
             Button { showAddPlaylist = true } label: {
                 Image(systemName: "text.badge.plus")
@@ -614,26 +611,26 @@ struct WorshipFeedView: View {
 
     // MARK: - By song
 
-    /// What the index is built from. The 곡 목록 by its contents, not its
-    /// length: a theme confirmed from a song's 별자리 changes one row's tags.
+    /// What the index is built from. The leader's notes by their contents, not
+    /// their count: a theme confirmed from a song's 별자리 changes one note's tags.
     private var indexKey: String {
-        var library = Hasher()
-        for song in self.library.songs {
-            library.combine(song.title); library.combine(song.key); library.combine(song.tempo); library.combine(song.tags)
+        var noted = Hasher()
+        for note in notes.notes {
+            noted.combine(note.title); noted.combine(note.key); noted.combine(note.tempo); noted.combine(note.tags)
         }
         let charts = team.attachments.values.reduce(0) { $0 + $1.count }
-        return "\(allVideos.count)|\(library.finalize())|\(team.services.count)|\(team.songs.count)|\(charts)|\(savedSongs.count)|\(searchedCount)"
+        return "\(allVideos.count)|\(noted.finalize())|\(team.services.count)|\(team.songs.count)|\(charts)|\(savedSongs.count)|\(searchedCount)"
     }
 
     /// The songs of this tab's videos — sets read for their set lists
-    /// only, notices left out — with the 곡 목록, the team's 순서 and its
+    /// only, notices left out — with the leader's notes, the team's 순서 and its
     /// charts, 작업실's keys and this session's searches.
     private func updateSongIndex() {
         let videos = worshipVideos.filter { video in
             !video.isUpcoming && !FeedFilter.isNotice(video.title)
         }
         let studio = savedSongs.compactMap { song in song.keyLabel.map { (title: song.title, key: $0) } }
-        songIndex.update(videos: videos, library: library.songs, team: team, studio: studio)
+        songIndex.update(videos: videos, notes: notes.notes, team: team, studio: studio)
     }
 
     @ViewBuilder
@@ -672,9 +669,9 @@ struct WorshipFeedView: View {
     private var emptyLens: String {
         switch lens {
         case .key:
-            return "키는 예배 순서, 곡 목록의 원키, 악보 파일 이름, 영상 제목·설명·세트리스트에서 옵니다. 아직 키를 아는 곡이 없습니다."
+            return "키는 예배 순서, 정해 둔 원키, 악보, 찬양 카탈로그, 영상 제목·설명·세트리스트에서 옵니다. 아직 키를 아는 곡이 없습니다."
         case .tempo:
-            return "빠르기는 곡 목록에서 옵니다. 곡 목록의 ＋ 메뉴에서 「주제·빠르기 정하기」로 한 번에 정할 수 있습니다."
+            return "빠르기는 리더가 정합니다. 위의 메트로놈 버튼 「주제·빠르기 정하기」에서 여러 곡을 한 번에 정할 수 있습니다."
         case .slot, .memory:
             return "예배 순서가 쌓이면 팀이 어디에 어떤 곡을 불렀는지 여기 모입니다."
         default:

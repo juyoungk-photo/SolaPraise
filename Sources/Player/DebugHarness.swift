@@ -175,22 +175,6 @@ enum DebugHarness {
     /// -uiTestLiveChords
     static var liveChordsDemo: Bool { args.contains("-uiTestLiveChords") }
 
-    /// 찬양 곡 목록 from made-up rows, no sheet: -uiTestLibrary
-    static var sampleLibrary: Bool { args.contains("-uiTestLibrary") }
-    static let sampleLibraryRows: [[String]] = [
-        ["곡", "원키", "빠르기", "태그", "아티스트", "영상", "메모", "넣은 사람", "넣은 때"],
-        ["주의 약속하신 말씀 위에 서", "G", "보통", "찬송가", "", "", "", "", ""],
-        ["주님 뜻대로 살기로 했네", "A", "느림", "결단", "", "", "", "", ""],
-        ["나의 믿음 주께 있네", "D", "보통", "헌신", "", "", "", "", ""],
-        ["Morning Light", "G", "빠름", "입례, 아침", "Example Worship", "", "", "", ""],
-        ["새벽 이슬 같은", "G", "느림", "", "", "", "", "", ""],
-        ["들의 꽃", "E", "느림", "", "예시싱어", "", "", "", ""],
-        ["언덕 위의 집", "F#", "빠름", "축제", "", "", "", "", ""],
-        ["고요한 물가", "Bb", "느림", "", "", "", "", "", ""],
-        ["주의 바람", "Em", "보통", "", "", "", "", "", ""],
-        ["다시 부르는 노래", "", "", "", "", "", "", "", ""]
-    ]
-
     /// 가사 확인 opened on the stand's 코드표 with this video's description
     /// (with -uiTestScore): -uiTestLyricCheck VIDEOID
     static var lyricCheckVideo: String? {
