@@ -70,8 +70,14 @@ struct SongCatalogPanel: View {
                 Text(heading).font(.dense(.headline))
                 Spacer()
                 if let onPlay, let video = catalog.video(song) {
+                    // Whose video, said: 「팀 영상」 read as our team's, or
+                    // several teams' (user, 2026-11-19).
+                    let channel = (song.albums ?? []).first { $0.video == video }?.ch
+                        ?? (song.sung ?? []).first { $0.video == video }?.ch
+                    let team = channel.flatMap { catalog.sources[$0]?.name }
                     Button { onPlay(video, song.title) } label: {
-                        Label("팀 영상", systemImage: "play.circle")
+                        Label(team.map { "듣기 · \($0)" } ?? "듣기", systemImage: "play.circle")
+                            .lineLimit(1)
                     }
                     .buttonStyle(.bordered)
                     .font(.dense(.subheadline))

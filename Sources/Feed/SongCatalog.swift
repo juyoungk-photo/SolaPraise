@@ -181,6 +181,8 @@ struct SongCatalog {
     /// Normalised English title of two words or more → songs. One word —
     /// 「Morning」「Light」 — names too many songs to join any by.
     private let byEnglish: [String: [Int]]
+    /// Each song's names, normalised, its title first — for search.
+    private let searchKeys: [[String]]
 
     init(data: Data) throws {
         let file = try JSONDecoder().decode(File.self, from: data)
@@ -205,6 +207,7 @@ struct SongCatalog {
         }
         byTitle = titles
         byEnglish = english
+        searchKeys = file.songs.map { $0.names.map(Self.key) }
     }
 
     static let resource = "song-catalog"
@@ -226,6 +229,36 @@ struct SongCatalog {
     /// reads them (SongIndex.identity): no spacing, no punctuation.
     static func key(_ text: String) -> String {
         SongSearchSuggestions.normalised(text)
+    }
+
+    // MARK: - Searching by a title
+
+    /// Songs whose title, second title or English title has what was typed
+    /// — so a song no feed has uploaded is still found from the 찬양 search
+    /// (audit 2026-11-20: thousands of songs were reachable by no search).
+    /// Best first: the whole title, then a title's start, then anywhere in
+    /// one — its own title before its other names — and among equals the
+    /// more sung and charted. Unlike `match`, near titles are welcome: it
+    /// is a person choosing.
+    func search(_ text: String, limit: Int = 40) -> [Song] {
+        let wanted = Self.key(text)
+        guard wanted.count >= 2 else { return [] }
+        var found: [(rank: Int, weight: Int, at: Int)] = []
+        for (at, keys) in searchKeys.enumerated() {
+            var rank = Int.max
+            for (n, key) in keys.enumerated() {
+                let base = n == 0 ? 0 : 3
+                if key == wanted { rank = min(rank, base) }
+                else if key.hasPrefix(wanted) { rank = min(rank, base + 1) }
+                else if key.contains(wanted) { rank = min(rank, base + 2) }
+            }
+            guard rank != .max else { continue }
+            let song = songs[at]
+            found.append((rank, (song.sung?.count ?? 0) + song.charts.count + (song.books?.count ?? 0), at))
+        }
+        return found.sorted { a, b in
+            a.rank != b.rank ? a.rank < b.rank : a.weight != b.weight ? a.weight > b.weight : a.at < b.at
+        }.prefix(limit).map { songs[$0.at] }
     }
 
     // MARK: - Matching a title

@@ -133,6 +133,8 @@ struct WorshipFeedView: View {
                 .sheet(isPresented: $showsMap) { SongAtlasView().pageSizedOnIPad() }
                 .sheet(item: $catalogHymn) { song in
                     SongCatalogSheet(title: song.title, songID: song.id) { video, title in
+                        // Closed first: the player is under the sheet.
+                        catalogHymn = nil
                         host.play(queue: [songIndex.playable(video, title: title)], startIndex: 0, purpose: .worship)
                     }
                 }
@@ -547,10 +549,25 @@ struct WorshipFeedView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 let asked = SongQuery.parse(trimmedSearch)
-                if asked.isFaceted {
+                // A title that reads as a theme too — 「하나님의 은혜」 — and
+                // finds nothing as one: the songs by title alone, without
+                // 「곡 찾기 0곡」 above them.
+                let byTitle = asked.isFaceted && songIndex.built.answer(asked).0.isEmpty
+                    && SongCatalog.bundled?.search(trimmedSearch, limit: 1).isEmpty == false
+                if asked.isFaceted && !byTitle {
                     SongFinderSection(query: asked, onChange: { searchText = $0 }, onOpen: { openedSong = $0 },
                                       onListen: listen)
                 }
+                // The songs a title names — the catalog's too — then the
+                // videos. Under 「곡 찾기」 (「은혜」 is a theme and a
+                // word in titles) the catalog's others only.
+                SongTitleResults(text: trimmedSearch, onOpen: { openedSong = $0 }, onListen: listen,
+                                     onCatalog: { catalogHymn = $0 },
+                                     onPlayCatalog: { song, video in
+                                         host.play(queue: [songIndex.playable(video, title: song.title)],
+                                                   startIndex: 0, purpose: .worship)
+                                     },
+                                     showsEntries: !asked.isFaceted || byTitle)
                 let local = localMatches
                 if !local.isEmpty {
                     ResultSection(title: "내 채널·주제에서", subtitle: "\(local.count)개 · 저장된 영상", videos: local) { video in

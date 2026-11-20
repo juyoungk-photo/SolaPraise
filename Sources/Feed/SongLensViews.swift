@@ -189,6 +189,123 @@ struct SongShelvesView: View {
     }
 }
 
+/// 「찬양·곡 검색」 by a title: the songs it names, above the videos —
+/// the team's and the feed's as cards, the catalog's others as rows — so
+/// a song no followed channel uploaded is found too (audit 2026-11-20).
+struct SongTitleResults: View {
+    let text: String
+    let onOpen: (SongIndex.Entry) -> Void
+    let onListen: (SongIndex.Entry) -> Void
+    let onCatalog: (SongCatalog.Song) -> Void
+    let onPlayCatalog: (SongCatalog.Song, String) -> Void
+    /// False under 「곡 찾기」, which already shows the team's songs as
+    /// cards: only the catalog's others then.
+    var showsEntries = true
+
+    @ObservedObject private var store = SongIndexStore.shared
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var showsAll = false
+
+    /// Catalog rows shown before 「더 보기」.
+    private static let firstRows = 6
+
+    var body: some View {
+        let catalog = SongCatalog.bundled
+        let found = catalog?.search(text) ?? []
+        let foundIDs = Set(found.map(\.id))
+        let wanted = SongCatalog.key(text)
+        let built = store.built
+        // The team's and the feed's: by its own title, or by a name the
+        // catalog knows it by — its English title, a second title.
+        let entries = wanted.count < 2 || !showsEntries ? [] : built.entries.filter { entry in
+            SongCatalog.key(entry.title).contains(wanted) || entry.catalogID.map(foundIDs.contains) == true
+        }.sorted { a, b in
+            let (x, y) = (SongCatalog.key(a.title), SongCatalog.key(b.title))
+            let (rx, ry) = (x == wanted ? 0 : x.hasPrefix(wanted) ? 1 : 2, y == wanted ? 0 : y.hasPrefix(wanted) ? 1 : 2)
+            if rx != ry { return rx < ry }
+            if a.isTeamSong != b.isTeamSong { return a.isTeamSong }
+            return a.videos.count > b.videos.count
+        }
+        let known = Set(built.entries.compactMap(\.catalogID))
+        let others = found.filter { !known.contains($0.id) }
+        if !entries.isEmpty || !others.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("곡").font(.dense(.headline))
+                    Text([entries.isEmpty ? nil : "팀·영상 \(entries.count)",
+                          others.isEmpty ? nil : "카탈로그 \(others.count)"].compactMap { $0 }.joined(separator: " · "))
+                        .font(.dense(.caption))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+                if !entries.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 12) {
+                            ForEach(entries.prefix(30)) { entry in
+                                SongCardButton(entry: entry, width: sizeClass == .regular ? 200 : 150,
+                                               onListen: { onListen(entry) }, onOpen: { onOpen(entry) })
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                }
+                if let catalog, !others.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(showsAll ? others : Array(others.prefix(Self.firstRows))) { song in
+                            catalogRow(song, catalog)
+                            Divider().padding(.leading, 16)
+                        }
+                        if others.count > Self.firstRows {
+                            Button(showsAll ? "접기" : "카탈로그에서 \(others.count - Self.firstRows)곡 더") { showsAll.toggle() }
+                                .font(.dense(.caption))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+            }
+            .onChange(of: text) { _, _ in showsAll = false }
+        }
+    }
+
+    private func catalogRow(_ song: SongCatalog.Song, _ catalog: SongCatalog) -> some View {
+        let video = catalog.video(song)
+        let facts = [catalog.bookLabels(song).first, song.by?.first,
+                     song.originalKey.map { "원키 \($0)" } ?? song.keys?.first.map { "\($0) 키" }]
+            .compactMap { $0 }
+        return HStack(spacing: 10) {
+            Button { onCatalog(song) } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(song.title)
+                        .font(.dense(.subheadline))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                    if !facts.isEmpty {
+                        Text(facts.joined(separator: " · "))
+                            .font(.dense(.caption))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if let video {
+                Button { onPlayCatalog(song, video) } label: {
+                    Image(systemName: "play.circle").font(.title3)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tint)
+                .accessibilityLabel("\(song.title) 듣기")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+}
+
 /// A song card as the 찬양 tab's lenses show it. A tap plays it, as a
 /// video card does under 최신 — every lens's card going to the player,
 /// not some to the player and some to the song page (user, 2026-11-20) —

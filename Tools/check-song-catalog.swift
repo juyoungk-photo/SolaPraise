@@ -113,6 +113,17 @@ enum CheckSongCatalog {
         expect(id("모르는 제목 (별빛 아래 서서)") == "c0001", "the second title in parentheses")
         expect(id("새벽 별 노래 [찬송가 12장]") == "c0001", "a hymn number in brackets")
         expect(id("푸른 들판 지나 Green Fields") == "c0002", "the Korean half beside an English one")
+        // Search, for a person choosing: near titles welcome, best first.
+        func found(_ text: String) -> [String] { catalog.search(text).map(\.id) }
+        expect(found("승리의 깃발").prefix(2) == ["c0004", "c0005"], "search: the whole title, then a longer one")
+        expect(Set(found("깃발")) == ["c0004", "c0005"], "search: a word inside titles")
+        expect(found("별노래").first == "c0001", "search: written solid, inside a title")
+        expect(found("별빛 아래").first == "c0001", "search: a second title")
+        expect(found("morning").first == "c0008", "search: an English title that is the word itself first")
+        expect(Set(found("morning")) == ["c0001", "c0003", "c0008"], "search: every English title starting so")
+        expect(found("노").isEmpty, "search: one letter asks for nothing")
+        expect(found("없는 제목").isEmpty, "search: nothing found is nothing")
+
         // One letter off is another song — two numbers in one songbook.
         expect(id("승리의 깃발") == "c0004", "the shorter of two near titles")
         expect(id("승리의 깃발을") == "c0005", "the longer of two near titles")
