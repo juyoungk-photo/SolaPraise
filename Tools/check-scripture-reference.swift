@@ -104,6 +104,58 @@ struct CheckScriptureReference {
         print("\(allDifferent ? "ok  " : "FAIL") 66권이 서로 다른 주소: \(codes.count)")
         if !allDifferent { failures += 1 }
 
+        // Opening the Bible by chapter and verse, as typed in the 말씀 search.
+        func open(_ typed: String, _ want: String?) {
+            let got = ScriptureReference.lookUp(typed)?.display
+            let ok = got == want
+            print("\(ok ? "ok  " : "FAIL") open 「\(typed)」 → \(got ?? "없음")")
+            if !ok { failures += 1 }
+        }
+        open("요 3:16", "요한복음 3:16")
+        open("요3:16", "요한복음 3:16")
+        open("요한복음 3장 16절", "요한복음 3:16")
+        open("요한복음 3장 16-18절", "요한복음 3:16-18")
+        open("요한복음 3장", "요한복음 3장")
+        open("롬8", "로마서 8장")
+        open("시편 23편", "시편 23장")
+        open("시 23", "시편 23장")
+        open("요일 4:8", "요한일서 4:8")
+        open("요한일서 4:8", "요한일서 4:8")
+        open("살전 5:16~18", "데살로니가전서 5:16-18")
+        open("1 John 4:8", "요한일서 4:8")
+        open("john 3:16", "요한복음 3:16")
+        open("Psalms 23", "시편 23장")
+        open("창세기", "창세기 1장")
+        open("말 3:10", "말라기 3:10")
+        // Not a reference: nothing, rather than a wrong page.
+        open("요", nil)
+        open("사랑", nil)
+        open("주일에 11", nil)
+        open("요한 3:16", nil)
+        open("요 3:16 말씀", nil)
+
+        let starting = ScriptureReference.books(startingWith: "요한")
+        let okBooks = starting == ["요한복음", "요한일서", "요한이서", "요한삼서", "요한계시록"]
+        print("\(okBooks ? "ok  " : "FAIL") books starting 요한 → \(starting)")
+        if !okBooks { failures += 1 }
+
+        // The chapter counts the book and chapter picker draws, against the
+        // bundled 개역한글 itself — when run from the repository's root.
+        struct Book: Decodable { struct Chapter: Decodable { let chapter: Int }; let chapters: [Chapter] }
+        let folder = URL(fileURLWithPath: "Resources/bible-krv")
+        if FileManager.default.fileExists(atPath: folder.path) {
+            var wrong: [String] = []
+            for code in ScriptureReference.canonicalCodes {
+                let data = try? Data(contentsOf: folder.appendingPathComponent(code + ".json"))
+                let book = data.flatMap { try? JSONDecoder().decode(Book.self, from: $0) }
+                if book?.chapters.count != ScriptureReference.chapterCounts[code]
+                    || ScriptureReference.koreanName(code) == nil { wrong.append(code) }
+            }
+            let ok = wrong.isEmpty && ScriptureReference.canonicalCodes.count == 66
+            print("\(ok ? "ok  " : "FAIL") 66 books, chapters as bundled \(wrong)")
+            if !ok { failures += 1 }
+        }
+
         if failures > 0 { print("\(failures) failed"); exit(1) }
         print("all scripture reference checks passed")
     }

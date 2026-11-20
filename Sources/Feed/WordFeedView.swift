@@ -56,16 +56,58 @@ struct WordFeedView: View {
     @EnvironmentObject private var daily: DailyReading
     @State private var showReading = false
     @State private var playlistError: String?
+    /// 「요 3:16」: the Bible opened where it is typed (BibleOpenView).
+    @State private var bibleTyped = ""
+    @State private var bibleOpening: BibleOpening?
+    @AppStorage("bible.lastOpened") private var lastOpened = ""
+
+    /// What 성경 펴기 opens on: the books, a book's chapters, or a place.
+    struct BibleOpening: Identifiable {
+        var spot: BibleSpot? = nil
+        var book: String? = nil
+        var id: String { spot.map { "\($0.code)\($0.chapter)\($0.verses.map { "\($0)" } ?? "")" } ?? book ?? "books" }
+    }
 
     var body: some View {
         NavigationStack {
             Group {
-                if channels.isEmpty {
+                if !bibleTyped.trimmingCharacters(in: .whitespaces).isEmpty {
+                    bibleJump
+                } else if channels.isEmpty {
                     emptyState
                 } else {
                     feedScroll
                 }
             }
+            // A place in the Bible straight from the tab: 「요 3:16」, as a
+            // printed Bible is opened (user, 2026-11-20).
+            .appSearchable(
+                text: $bibleTyped,
+                prompt: "성경 펴기 · 요 3:16",
+                drawer: true,
+                suggestions: ScriptureReference.books(startingWith: bibleTyped).map {
+                    SearchSuggestion(text: $0 + " ", symbol: "book.closed")
+                },
+                onSubmit: {
+                    if let spot = ScriptureReference.lookUp(bibleTyped).flatMap(BibleSpot.init) {
+                        bibleOpening = BibleOpening(spot: spot)
+                    }
+                }
+            )
+            .sheet(item: $bibleOpening) { opening in
+                BibleOpenView(start: opening.spot, startBook: opening.book).pageSizedOnIPad()
+            }
+            #if DEBUG
+            // -uiTestBible "요 3:16": the Bible opened there; 「책」 for the
+            // books, 「검색 롬」 for the search box with 롬 typed.
+            .onAppear {
+                guard let i = DebugHarness.args.firstIndex(of: "-uiTestBible"), i + 1 < DebugHarness.args.count else { return }
+                let asked = DebugHarness.args[i + 1]
+                if asked == "책" { bibleOpening = BibleOpening() }
+                else if asked.hasPrefix("검색 ") { bibleTyped = String(asked.dropFirst(3)) }
+                else if let spot = ScriptureReference.lookUp(asked).flatMap(BibleSpot.init) { bibleOpening = BibleOpening(spot: spot) }
+            }
+            #endif
             .fullScreenCover(isPresented: $showReading) {
                 ReadingView { showReading = false }
             }
@@ -128,6 +170,7 @@ struct WordFeedView: View {
             LazyVStack(alignment: .leading, spacing: 26, pinnedViews: [.sectionHeaders]) {
                 Section {
                 bibleBar
+                bibleOpenBar
                 heroRow
 
                 if !pinnedPlaylists.isEmpty {
@@ -210,10 +253,80 @@ struct WordFeedView: View {
         } actions: {
             Button("Add a channel") { showAddChannel = true }
                 .buttonStyle(.borderedProminent)
+            // The Bible opens without any channel.
+            Button("성경 펴기") { bibleOpening = BibleOpening() }
         }
     }
 
     // MARK: - Derived data
+
+    /// What the 말씀 search box opens: the passage typed, else the books
+    /// its letters start.
+    private var bibleJump: some View {
+        let passage = ScriptureReference.lookUp(bibleTyped)
+        let books = ScriptureReference.books(startingWith: bibleTyped)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if let passage, let spot = BibleSpot(passage) {
+                    Button { bibleOpening = BibleOpening(spot: spot) } label: {
+                        Label("\(passage.display) 펴기", systemImage: "book")
+                            .font(.dense(.headline))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
+                    }
+                    .buttonStyle(.plain)
+                } else if !books.isEmpty {
+                    ForEach(books, id: \.self) { name in
+                        Button {
+                            let code = ScriptureReference.canonicalCodes.first { ScriptureReference.koreanName($0) == name }
+                            bibleOpening = BibleOpening(book: code)
+                        } label: {
+                            Label(name, systemImage: "book.closed")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 10)
+                        }
+                        .buttonStyle(.plain)
+                        Divider()
+                    }
+                } else {
+                    Text("「요 3:16」「로마서 8」「시편 23편」처럼 책과 장·절을 적으세요.")
+                        .font(.dense(.footnote))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    /// 성경 펴기: the books, or where reading stopped.
+    private var bibleOpenBar: some View {
+        let last = BibleSpot(stored: lastOpened)
+        return HStack(spacing: 8) {
+            Button { bibleOpening = BibleOpening() } label: {
+                Label("성경 펴기", systemImage: "book")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: last == nil ? .infinity : nil, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            if let last {
+                Button { bibleOpening = BibleOpening(spot: last) } label: {
+                    Label("이어 읽기 · \(last.title)", systemImage: "bookmark")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+    }
 
     /// The text itself, before any video.
     ///

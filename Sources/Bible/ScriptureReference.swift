@@ -208,6 +208,114 @@ extension ScriptureReference {
         return cache
     }()
 
+    // MARK: - A reference typed into a search
+
+    /// The books in their order, by code: for search results read in the
+    /// Bible's own order.
+    static let canonicalCodes: [String] = [
+        "GEN","EXO","LEV","NUM","DEU","JOS","JDG","RUT","1SA","2SA","1KI","2KI","1CH","2CH",
+        "EZR","NEH","EST","JOB","PSA","PRO","ECC","SNG","ISA","JER","LAM","EZK","DAN","HOS",
+        "JOL","AMO","OBA","JON","MIC","NAM","HAB","ZEP","HAG","ZEC","MAL",
+        "MAT","MRK","LUK","JHN","ACT","ROM","1CO","2CO","GAL","EPH","PHP","COL","1TH","2TH",
+        "1TI","2TI","TIT","PHM","HEB","JAS","1PE","2PE","1JN","2JN","3JN","JUD","REV"
+    ]
+
+    /// Short forms for a search box only — 「룻 1」「요일 4:8」. Not for
+    /// titles: 「에」「나」「말」 come before a number in ordinary titles
+    /// (「주일에 11.15」 would be Esther).
+    private static let typedShortForms: [(korean: String, english: String)] = [
+        ("룻","Ruth"),("스","Ezra"),("에","Esther"),("아","Song of Solomon"),("애","Lamentations"),
+        ("호","Hosea"),("욜","Joel"),("암","Amos"),("옵","Obadiah"),("욘","Jonah"),("미","Micah"),
+        ("나","Nahum"),("합","Habakkuk"),("습","Zephaniah"),("학","Haggai"),("슥","Zechariah"),
+        ("말","Malachi"),("살전","1 Thessalonians"),("살후","2 Thessalonians"),("딤전","1 Timothy"),
+        ("딤후","2 Timothy"),("딛","Titus"),("몬","Philemon"),("요일","1 John"),("요이","2 John"),
+        ("요삼","3 John"),("유","Jude"),("시편","Psalm")
+    ]
+
+    /// Every full Korean name, one per book.
+    private static var fullNames: [(korean: String, english: String)] {
+        books.filter { $0.korean.count >= 2 && bookCodes[$0.english] != nil }
+            .reduce(into: [(korean: String, english: String)]()) { out, book in
+                if !out.contains(where: { $0.english == book.english }) { out.append(book) }
+            }
+    }
+
+    /// The names a search box takes, longest first: full and short Korean
+    /// names, and English ones — 「John」「1 John」「Psalms」.
+    private static let typedNames: [(name: String, english: String)] = {
+        var names = books.map { (name: $0.korean, english: $0.english) }
+            + typedShortForms.map { (name: $0.korean, english: $0.english) }
+        names += bookCodes.keys.map { (name: $0.lowercased(), english: $0) }
+        names.append((name: "psalms", english: "Psalm"))
+        return names.sorted { $0.name.count > $1.name.count }
+    }()
+
+    nonisolated(unsafe) private static let typedRest = try! NSRegularExpression(
+        pattern: #"^\s*(\d{1,3})\s*(?:장|편)?\s*(?::?\s*(\d{1,3}(?:\s*[-–—~]\s*\d{1,3})?)\s*절?)?\s*$"#)
+
+    /// The passage a search names — the whole query, not a reference found
+    /// inside it: 「요 3:16」「요한복음 3장 16-18절」「시편 23편」「롬8」
+    /// 「1 John 4:8」. A full book name alone is its first chapter; a short
+    /// form alone, or any other word, is nothing.
+    static func lookUp(_ query: String) -> Passage? {
+        let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return nil }
+        let lowered = typed.lowercased()
+        for entry in typedNames where lowered.hasPrefix(entry.name) {
+            let rest = String(lowered.dropFirst(entry.name.count))
+            guard let korean = fullNames.first(where: { $0.english == entry.english })?.korean else { continue }
+            if rest.trimmingCharacters(in: .whitespaces).isEmpty {
+                // 「요한복음」 alone: its first chapter. 「요」 alone: nothing.
+                guard entry.name == korean || entry.name == entry.english.lowercased() else { continue }
+                return Passage(koreanBook: korean, englishBook: entry.english, chapter: 1, verses: nil)
+            }
+            let ns = rest as NSString
+            guard let match = typedRest.firstMatch(in: rest, range: NSRange(location: 0, length: ns.length)),
+                  let chapter = Int(ns.substring(with: match.range(at: 1))), chapter > 0 else { continue }
+            var verses: String?
+            if match.range(at: 2).location != NSNotFound {
+                verses = ns.substring(with: match.range(at: 2))
+                    .replacingOccurrences(of: "[–—~]", with: "-", options: .regularExpression)
+                    .replacingOccurrences(of: " ", with: "")
+            }
+            return Passage(koreanBook: korean, englishBook: entry.english, chapter: chapter, verses: verses)
+        }
+        return nil
+    }
+
+    /// Books whose Korean name starts with what is typed — 「요한」 →
+    /// 요한복음, 요한일서… — for the search box's suggestions, in order.
+    static func books(startingWith typed: String) -> [String] {
+        let typed = typed.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty, typed.rangeOfCharacter(from: .decimalDigits) == nil else { return [] }
+        return canonicalCodes.compactMap(koreanName).filter { $0.hasPrefix(typed) && $0 != typed }
+    }
+
+    /// A book's full Korean name by its code: 「JHN」 → 요한복음.
+    static func koreanName(_ code: String) -> String? {
+        guard let english = bookCodes.first(where: { $0.value == code })?.key else { return nil }
+        return fullNames.first { $0.english == english }?.korean
+    }
+
+    /// Chapters in each book, as the Korean Bible numbers them — checked
+    /// against the bundled 개역한글 (Tools/check-scripture-reference.swift).
+    static let chapterCounts: [String: Int] = [
+        "GEN":50,"EXO":40,"LEV":27,"NUM":36,"DEU":34,"JOS":24,"JDG":21,"RUT":4,"1SA":31,"2SA":24,
+        "1KI":22,"2KI":25,"1CH":29,"2CH":36,"EZR":10,"NEH":13,"EST":10,"JOB":42,"PSA":150,"PRO":31,
+        "ECC":12,"SNG":8,"ISA":66,"JER":52,"LAM":5,"EZK":48,"DAN":12,"HOS":14,"JOL":3,"AMO":9,
+        "OBA":1,"JON":4,"MIC":7,"NAM":3,"HAB":3,"ZEP":3,"HAG":2,"ZEC":14,"MAL":4,
+        "MAT":28,"MRK":16,"LUK":24,"JHN":21,"ACT":28,"ROM":16,"1CO":16,"2CO":13,"GAL":6,"EPH":6,
+        "PHP":4,"COL":4,"1TH":5,"2TH":3,"1TI":6,"2TI":4,"TIT":3,"PHM":1,"HEB":13,"JAS":5,
+        "1PE":5,"2PE":3,"1JN":5,"2JN":1,"3JN":1,"JUD":1,"REV":22
+    ]
+
+    /// A passage by its book's code.
+    static func passage(code: String, chapter: Int, verses: String?) -> Passage? {
+        guard let english = bookCodes.first(where: { $0.value == code })?.key,
+              let korean = fullNames.first(where: { $0.english == english })?.korean else { return nil }
+        return Passage(koreanBook: korean, englishBook: english, chapter: chapter, verses: verses)
+    }
+
     /// Pulls a reference out of a title like
     /// "[모닝워십] 화, 9.22.2026 욕심쟁이 세상 (사사기 9:46–57) @…".
     static func passage(in title: String) -> Passage? {
