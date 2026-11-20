@@ -35,6 +35,7 @@ struct SongPageView: View {
     @EnvironmentObject private var team: TeamStore
     @Environment(\.playerActions) private var host: PlayerHost!
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeSongSheet) private var closeSheet
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     /// One song walked to, and the way it was reached.
@@ -58,6 +59,7 @@ struct SongPageView: View {
     var body: some View {
         if standalone {
             NavigationStack { page }
+                .environment(\.closeSongSheet, dismiss)
         } else {
             page
         }
@@ -101,7 +103,7 @@ struct SongPageView: View {
         .navigationDestination(isPresented: $showsFlow) { SongFlowView(standalone: false) }
         .navigationDestination(item: $catalogSong) { pick in
             SongCatalogSheet(title: pick.title, songID: pick.id, standalone: false) { video, title in
-                host.play(queue: [store.playable(video, title: title)], startIndex: 0, purpose: .worship)
+                listen(queue: [store.playable(video, title: title)], startIndex: 0, purpose: .worship)
             }
         }
         .onAppear {
@@ -181,7 +183,7 @@ struct SongPageView: View {
                 let queue = store.queue(entries.map(\.1))
                 if !queue.isEmpty {
                     Button {
-                        host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
+                        listen(queue: queue, startIndex: 0, purpose: .worship, curated: true)
                     } label: { Label("이 길로 듣기", systemImage: "play.fill") }
                 }
             }
@@ -262,6 +264,20 @@ struct SongPageView: View {
 
     // MARK: - Listening
 
+    /// Played on the player — the sheet closed first, as the player is
+    /// under it (user, 2026-11-19: 「바로 플레이어로」).
+    private func listen(queue: [PlayableVideo], startIndex: Int, purpose: Purpose, curated: Bool = false) {
+        guard !queue.isEmpty else { return }
+        host.play(queue: queue, startIndex: startIndex, purpose: purpose, curated: curated)
+        // After the 듣기 menu has gone: a sheet asked to close while its
+        // menu is still closing stays up (seen on iPad).
+        let close = closeSheet ?? dismiss
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            close()
+        }
+    }
+
     /// One team's video of the song.
     private struct Version: Identifiable { let id: String; let label: String }
 
@@ -293,8 +309,12 @@ struct SongPageView: View {
     @ViewBuilder
     private func listen(_ entry: SongIndex.Entry) -> some View {
         let all = versions(entry)
+        // Whichever is picked, every version goes to the player as one
+        // queue starting there — the next team's is a swipe away (user,
+        // 2026-11-19).
         let play = { (version: Version) in
-            host.play(queue: [store.playable(version.id, title: entry.title)], startIndex: 0, purpose: .worship)
+            listen(queue: all.map { store.playable($0.id, title: entry.title) },
+                   startIndex: all.firstIndex { $0.id == version.id } ?? 0, purpose: .worship, curated: true)
         }
         if all.count == 1, let only = all.first {
             Button { play(only) } label: { Label("듣기 · \(only.label)", systemImage: "play.fill") }

@@ -39,6 +39,7 @@ struct SongAtlasView: View {
     var body: some View {
         if standalone {
             NavigationStack { page }
+                .environment(\.closeSongSheet, dismiss)
         } else {
             page
         }
@@ -227,7 +228,25 @@ struct SongAtlasView: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Closes the sheet a song page sits in — its own, or the Song Map's
+    /// or 흐름's it was pushed onto — so what it starts playing is seen:
+    /// the player is under the sheet.
+    @Entry var closeSongSheet: DismissAction?
+}
+
 extension View {
+    /// The iPad's form sheet, sized to a width of its own; the iPhone's
+    /// sheet is full width either way.
+    @ViewBuilder
+    func widerFormOnIPad(_ width: CGFloat = 640) -> some View {
+        if #available(iOS 18.0, *) {
+            frame(idealWidth: width).presentationSizing(.form.fitted(horizontal: true, vertical: false))
+        } else {
+            self
+        }
+    }
+
     /// The larger page presentation where the system has it (iOS 18); the
     /// iPhone's sheet is full width either way.
     @ViewBuilder

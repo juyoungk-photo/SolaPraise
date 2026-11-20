@@ -38,6 +38,7 @@ struct SongFlowView: View {
     var body: some View {
         if standalone {
             NavigationStack { page }
+                .environment(\.closeSongSheet, dismiss)
         } else {
             page
         }
