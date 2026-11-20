@@ -88,7 +88,7 @@ struct SongAtlasView: View {
                     .frame(width: 140)
                 }
             }
-            .navigationDestination(item: $opened) { SongConstellationView(start: $0, standalone: false) }
+            .navigationDestination(item: $opened) { SongPageView(start: $0, standalone: false) }
         }
     }
 

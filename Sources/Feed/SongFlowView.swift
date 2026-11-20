@@ -23,7 +23,7 @@ struct SongFlowView: View {
     @Environment(\.dismiss) private var dismiss
 
     enum Source: String, CaseIterable, Identifiable {
-        case draft = "콘티 후보", week = "이번 주 콘티"
+        case draft = "담아 둔 곡", week = "이번 주 콘티"
         var id: String { rawValue }
     }
     @State private var source: Source = .draft
@@ -58,7 +58,7 @@ struct SongFlowView: View {
                 if set.isEmpty {
                     Section {
                         Text(source == .draft
-                             ? "곡을 열어 「콘티 후보에 담기」로 모으면 여기서 흐름으로 봅니다."
+                             ? "곡을 열어 「담아 두기」로 모으면 여기서 흐름으로 봅니다."
                              : "다가오는 예배에 아직 곡이 없습니다.")
                             .font(.dense(.footnote))
                             .foregroundStyle(.secondary)
@@ -98,17 +98,17 @@ struct SongFlowView: View {
                             draft.clear()
                             for entry in weekSongs { draft.toggle(entry.title) }
                             source = .draft
-                        } label: { Label("후보로 복사", systemImage: "doc.on.doc") }
+                        } label: { Label("담아 둔 곡으로 복사", systemImage: "doc.on.doc") }
                     }
                     if source == .draft, !draft.titles.isEmpty {
                         Menu {
-                            Button("후보 비우기", role: .destructive) { draft.clear() }
+                            Button("담아 둔 곡 비우기", role: .destructive) { draft.clear() }
                         } label: { Image(systemName: "ellipsis.circle") }
                     }
                 }
             }
             .onChange(of: source) { _, _ in gap = nil }
-            .navigationDestination(item: $opened) { SongConstellationView(start: $0, standalone: false) }
+            .navigationDestination(item: $opened) { SongPageView(start: $0, standalone: false) }
         }
     }
 

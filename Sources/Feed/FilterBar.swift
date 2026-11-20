@@ -79,7 +79,7 @@ struct WorshipFilterRow: View {
         if draftCount > 0 {
             Divider().frame(height: 18).padding(.horizontal, 2)
             Button(action: openFlow) {
-                Label("후보 \(draftCount)", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                Label("담아 둔 곡 \(draftCount)", systemImage: "tray.full")
                     .font(.dense(.caption2).weight(.medium))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
@@ -87,7 +87,7 @@ struct WorshipFilterRow: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("콘티 후보 \(draftCount)곡 흐름 보기")
+            .accessibilityLabel("담아 둔 곡 \(draftCount)곡 흐름 보기")
         }
     }
 

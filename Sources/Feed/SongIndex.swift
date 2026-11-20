@@ -958,122 +958,145 @@ extension SongIndex.Built {
     }
 }
 
-// MARK: - What to sing next, and why
+// MARK: - Six ways on from a song
 
 extension SongIndex.Built {
 
-    /// A song to sing after another, with the reason in words.
-    struct Next: Identifiable {
-        enum Why { case team, elsewhere, fit }
+    /// The ways to go on from a song. None is 「the」 next song: a leader
+    /// wanders, and each way is a reason to (user, 2026-11-19).
+    enum Direction: String, CaseIterable, Identifiable {
+        case after = "뒤에 이어 부른"
+        case before = "앞에 부른"
+        case together = "같은 예배에 함께"
+        case confession = "같은 고백"
+        case hands = "같은 손에서"
+        case sound = "소리로 이어지는"
+        var id: String { rawValue }
+
+        var symbol: String {
+            switch self {
+            case .after: return "arrow.right"
+            case .before: return "arrow.left"
+            case .together: return "square.stack"
+            case .confession: return "text.quote"
+            case .hands: return "person.crop.circle"
+            case .sound: return "music.note"
+            }
+        }
+    }
+
+    /// One step on from a song, with the reason in words.
+    struct Step: Identifiable {
         let entry: SongIndex.Entry
-        let why: Why
-        /// 「우리 팀이 3번 이어 부름」「마커스 · 2024 세트리스트」.
-        let evidence: String
-        /// The keys as sung there, else as known: 「G → A」.
-        let from: SongKey?
-        let to: SongKey?
-        /// What the two share: 「헌신」「찬송가끼리」「같은 빠르기」.
-        let shared: [String]
-        let score: Double
+        /// 「우리 팀 3번 · 마커스 외 1팀」「헌신 · 감사」「E → A 4도 위」.
+        let why: String
+        /// How strong: times sung so, for the width of a line.
+        let weight: Double
         var id: String { entry.id }
-        var move: KeyMove? { KeyMove(from: from, to: to) }
     }
 
-    /// The songs to sing after `id`, in three kinds by how strong the
-    /// reason is: the team sang it next; another team did, in a set list
-    /// or a medley; or its key and what it is about follow on. A song is in
-    /// one kind only, the strongest; one with no reason is in none.
-    func nextSongs(after id: String, limit: Int = 5) -> (team: [Next], elsewhere: [Next], fit: [Next]) {
-        guard let song = entry(id) else { return ([], [], []) }
-        var taken: Set<String> = [id]
-
-        var team: [Next] = []
-        for (other, times) in followed[id] ?? [:] {
-            guard let next = entry(other) else { continue }
-            team.append(Next(entry: next, why: .team, evidence: "우리 팀이 \(times)번 이어 부름",
-                             from: song.key, to: next.key, shared: shared(song, next), score: Double(times)))
-        }
-        team = Array(team.sorted { $0.score != $1.score ? $0.score > $1.score : $0.entry.title < $1.entry.title }.prefix(limit))
-        team.forEach { taken.insert($0.id) }
-
-        // Another team's sets: who sang what straight after it, newest first.
-        var heard: [String: [(set: SongIndex.SungSet, from: SongKey?, to: SongKey?)]] = [:]
-        for i in setsWith[id] ?? [] {
-            let set = sets[i]
-            for (at, sung) in set.songs.enumerated() where sung.id == id && at + 1 < set.songs.count {
-                let next = set.songs[at + 1]
-                guard !taken.contains(next.id) else { continue }
-                heard[next.id, default: []].append((set, sung.key, next.key))
+    /// The steps one way from `id`, strongest first. 같은 손에서 needs the
+    /// catalog and is made where the catalog is (SongIndexStore).
+    func steps(_ direction: Direction, from id: String, limit: Int = 8) -> [Step] {
+        guard let song = entry(id) else { return [] }
+        var found: [Step] = []
+        switch direction {
+        case .after, .before:
+            // The team's 순서 and other teams' sets, one song either side.
+            var team: [String: Int] = [:]
+            if direction == .after {
+                team = followed[id] ?? [:]
+            } else {
+                for (other, next) in followed { if let times = next[id] { team[other] = times } }
             }
-        }
-        var elsewhere: [Next] = []
-        for (other, times) in heard {
-            guard let next = entry(other) else { continue }
-            let sorted = times.sorted { ($0.set.date ?? .distantPast) > ($1.set.date ?? .distantPast) }
-            let first = sorted[0]
-            let teams = Set(sorted.compactMap { $0.set.channel })
-            // 「가팀 · 2026 세트리스트」; 「가팀 · 2번, 최근 2026」;
-            // 「가팀 외 1팀 · 3번, 최근 2026」.
-            var evidence = Self.said(first.set)
-            if sorted.count > 1 {
-                let year = first.set.date.map { Calendar.current.component(.year, from: $0) }.flatMap { $0 > 1990 ? ", 최근 \($0)" : nil } ?? ""
-                let who = teams.count > 1 ? "\(first.set.channel ?? "") 외 \(teams.count - 1)팀" : (first.set.channel ?? "")
-                evidence = "\(who) · \(sorted.count)번\(year)"
+            var heard: [String: [SongIndex.SungSet]] = [:]
+            for i in setsWith[id] ?? [] {
+                let set = sets[i]
+                for (at, sung) in set.songs.enumerated() where sung.id == id {
+                    let other = direction == .after ? at + 1 : at - 1
+                    guard set.songs.indices.contains(other), set.songs[other].id != id else { continue }
+                    heard[set.songs[other].id, default: []].append(set)
+                }
             }
-            elsewhere.append(Next(entry: next, why: .elsewhere, evidence: evidence,
-                                  from: first.from ?? song.key, to: first.to ?? next.key,
-                                  shared: shared(song, next), score: Double(teams.count * 2 + sorted.count)))
-        }
-        elsewhere = Array(elsewhere.sorted { $0.score != $1.score ? $0.score > $1.score : $0.entry.title < $1.entry.title }.prefix(limit))
-        elsewhere.forEach { taken.insert($0.id) }
-
-        // A key that leads on, and something more in common — a key alone is
-        // every song in G.
-        var fit: [Next] = []
-        if let from = song.key {
-            for other in entries where !taken.contains(other.id) {
+            for other in Set(team.keys).union(heard.keys) {
+                guard let next = entry(other) else { continue }
+                var said: [String] = []
+                if let times = team[other] { said.append("우리 팀 \(times)번") }
+                if let sets = heard[other] { said.append(Self.who(sets)) }
+                let weight = Double(team[other] ?? 0) * 3 + Double(heard[other]?.count ?? 0)
+                found.append(Step(entry: next, why: said.joined(separator: " · "), weight: weight))
+            }
+        case .together:
+            // In one service or one set, not side by side: the songs a
+            // worship was made of.
+            var team: [String: Int] = [:]
+            for (other, both) in together[id] ?? [:] {
+                let beside = (followed[id]?[other] ?? 0) + (followed[other]?[id] ?? 0)
+                if both > beside { team[other] = both - beside }
+            }
+            var heard: [String: [SongIndex.SungSet]] = [:]
+            for i in setsWith[id] ?? [] {
+                let set = sets[i]
+                let at = set.songs.firstIndex { $0.id == id } ?? 0
+                for (n, sung) in set.songs.enumerated() where sung.id != id && abs(n - at) > 1 {
+                    heard[sung.id, default: []].append(set)
+                }
+            }
+            for other in Set(team.keys).union(heard.keys) {
+                guard let next = entry(other) else { continue }
+                var said: [String] = []
+                if let times = team[other] { said.append("우리 예배 \(times)번") }
+                if let sets = heard[other] { said.append(Self.who(sets)) }
+                found.append(Step(entry: next, why: said.joined(separator: " · "),
+                                  weight: Double(team[other] ?? 0) * 3 + Double(heard[other]?.count ?? 0)))
+            }
+        case .confession:
+            for other in entries where other.id != id {
+                let shared = song.themes.filter(other.themes.contains)
+                guard !shared.isEmpty else { continue }
+                let weight = Double(shared.count) * 2 + (other.isTeamSong ? 1 : 0) + (other.videos.isEmpty ? 0 : 0.3)
+                    + Double(song.confirmedThemes.filter(other.confirmedThemes.contains).count)
+                found.append(Step(entry: other, why: shared.prefix(3).joined(separator: " · "), weight: weight))
+            }
+        case .hands:
+            return []
+        case .sound:
+            // A key a band moves to without a seam, and the same pace or the
+            // same mode: what the ear would carry on with.
+            guard let from = song.key else { return [] }
+            for other in entries where other.id != id {
                 guard let to = other.key, let move = KeyMove(from: from, to: to), move.ease >= 1 else { continue }
-                let common = shared(song, other)
-                guard !common.isEmpty else { continue }
-                let score = Double(move.ease) * 1.5 + Double(common.count) * 1.2
-                    + (other.isTeamSong ? 1 : 0) + (other.isNoted ? 0.5 : 0) + (other.videos.isEmpty ? 0 : 0.3)
-                fit.append(Next(entry: other, why: .fit, evidence: "", from: from, to: to, shared: common, score: score))
+                let samePace = song.tempo != nil && song.tempo == other.tempo
+                guard move.ease == 2 || samePace else { continue }
+                var said = ["\(from.name) → \(to.name) \(Self.saying(move))"]
+                if samePace, let pace = other.tempo { said.append(pace.rawValue) }
+                let weight = Double(move.ease) + (samePace ? 1 : 0) + (other.isTeamSong ? 1 : 0)
+                    + (other.videos.isEmpty ? 0 : 0.5) + (song.isHymn == other.isHymn ? 0.3 : 0)
+                found.append(Step(entry: other, why: said.joined(separator: " · "), weight: weight))
             }
         }
-        fit = Array(fit.sorted { $0.score != $1.score ? $0.score > $1.score : $0.entry.title < $1.entry.title }.prefix(limit))
-        return (team, elsewhere, fit)
+        return Array(found.sorted { $0.weight != $1.weight ? $0.weight > $1.weight : $0.entry.title < $1.entry.title }
+            .prefix(limit))
     }
 
-    /// What two songs have in common, in words.
-    func shared(_ a: SongIndex.Entry, _ b: SongIndex.Entry) -> [String] {
-        var out = Array(a.themes.filter(b.themes.contains).prefix(2))
-        if let x = a.tempo, x == b.tempo { out.append("같은 빠르기") }
-        if a.isHymn, b.isHymn { out.append("찬송가끼리") }
-        return out
-    }
-
-    /// 「채널 · 2024 세트리스트」.
-    static func said(_ set: SongIndex.SungSet) -> String {
-        let year = set.date.map { Calendar.current.component(.year, from: $0) }.flatMap { $0 > 1990 ? "\($0) " : nil } ?? ""
-        let kind = set.kind == .setList ? "세트리스트" : "메들리"
-        return [set.channel, year + kind].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    /// The sets `id` was sung in, each cut to the songs round it — one
-    /// before, two after — newest first.
-    func flows(around id: String, limit: Int = 3) -> [(set: SongIndex.SungSet, songs: [(id: String, key: SongKey?)])] {
-        let found = (setsWith[id] ?? []).map { sets[$0] }
-            .sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
-        var out: [(set: SongIndex.SungSet, songs: [(id: String, key: SongKey?)])] = []
-        var seen: Set<String> = []
-        for set in found {
-            guard let at = set.songs.firstIndex(where: { $0.id == id }) else { continue }
-            let window = Array(set.songs[max(0, at - 1)...min(set.songs.count - 1, at + 2)])
-            let shape = window.map(\.id).joined(separator: ">")
-            guard window.count > 1, seen.insert(shape).inserted else { continue }
-            out.append((set, window))
-            if out.count == limit { break }
+    /// 「마커스 · 2026」; 「마커스 · 3번」; 「마커스 외 1팀 · 3번」.
+    static func who(_ sets: [SongIndex.SungSet]) -> String {
+        let newest = sets.max { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }
+        let teams = Set(sets.compactMap(\.channel))
+        let name = newest?.channel ?? "다른 팀"
+        if sets.count == 1 {
+            let year = newest?.date.map { Calendar.current.component(.year, from: $0) }.flatMap { $0 > 1990 ? " · \($0)" : nil } ?? ""
+            return name + year
         }
-        return out
+        return (teams.count > 1 ? "\(name) 외 \(teams.count - 1)팀" : name) + " · \(sets.count)번"
+    }
+
+    /// 「4도 위, 전조 쉬움」 — the step and what it asks of the band.
+    static func saying(_ move: KeyMove) -> String {
+        switch move.ease {
+        case 2: return move.label
+        case 1: return "\(move.label), 전조 쉬움"
+        default: return "\(move.label), 간주로 이어야"
+        }
     }
 }

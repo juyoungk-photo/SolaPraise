@@ -249,7 +249,7 @@ struct SongFinderSection: View {
                     .padding(.horizontal, 16)
             }
             if found.isEmpty {
-                Text(store.isBuilding ? "곡을 모으는 중…" : "이 조건에 맞는 곡이 아직 없습니다. 칩을 하나 빼 보세요. 곡의 별자리나 「주제·빠르기 정하기」에서 원키·빠르기·태그를 정해 두면 더 많이 찾습니다.")
+                Text(store.isBuilding ? "곡을 모으는 중…" : "이 조건에 맞는 곡이 아직 없습니다. 칩을 하나 빼 보세요. 곡 화면이나 「주제·빠르기 정하기」에서 원키·빠르기·태그를 정해 두면 더 많이 찾습니다.")
                     .font(.dense(.footnote))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)

@@ -120,7 +120,7 @@ struct WorshipFeedView: View {
                 .sheet(isPresented: $showAddPlaylist) { AddPlaylistSheet(purpose: .worship) }
                 .sheet(isPresented: $showSettle) { SongSettleSheet() }
                 .sheet(item: $addTarget) { AddToPlaylistSheet(video: $0) }
-                .sheet(item: $openedSong) { SongConstellationView(start: $0.id) }
+                .sheet(item: $openedSong) { SongPageView(start: $0.id) }
                 .sheet(isPresented: $showsFlow) { SongFlowView() }
                 .sheet(isPresented: $showsMap) { SongAtlasView() }
                 .sheet(item: $catalogHymn) { song in

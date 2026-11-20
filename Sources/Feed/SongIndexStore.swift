@@ -139,7 +139,7 @@ final class SongIndexStore: ObservableObject {
                 print("[SongIndex] said: \(said)")
                 // Other teams' sets: how many, and how many songs they give a next song.
                 let lists = built.sets.filter { $0.kind == .setList }.count
-                let withNext = built.entries.filter { !built.nextSongs(after: $0.id).elsewhere.isEmpty }.count
+                let withNext = built.entries.filter { !built.steps(.after, from: $0.id).isEmpty }.count
                 print("[SongIndex] sets: \(built.sets.count) (set lists \(lists), medleys \(built.sets.count - lists)); songs with a next from them: \(withNext)")
                 // How the index meets the catalog: each song's match, and
                 // how many the catalog connects it to.
