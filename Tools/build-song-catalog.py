@@ -1237,6 +1237,20 @@ def cmd_build(config, out_path):
             continue
         with open(path, encoding="utf-8") as f:
             records = [json.loads(line) for line in f if line.strip()]
+        # A title the index wrote solid, spaced as a songbook prints it
+        # (Tools/space-song-titles.py): the same letters, spaces put in.
+        spacing = {}
+        spacing_path = at(config, index["spacing"]) if index.get("spacing") else None
+        if spacing_path and os.path.exists(spacing_path):
+            with open(spacing_path, encoding="utf-8") as f:
+                for line in f:
+                    if line.strip():
+                        pair = json.loads(line)
+                        if pair["spaced"].replace(" ", "") == pair["solid"].replace(" ", ""):
+                            spacing[pair["solid"]] = pair["spaced"]
+        for record in records:
+            record["title"] = spacing.get(record["title"].strip(), record["title"])
+            record["alts"] = [spacing.get(a.strip(), a) for a in record.get("alts", [])]
         # Two numbers of one book are two songs, whatever their titles: a
         # title the book gives more than once — 「주님의 노래」 — names
         # none of them, so each goes by its first line, else stays alone.
