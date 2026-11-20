@@ -48,7 +48,10 @@ enum CheckSongCatalog {
     {"version":1,"made":"2026-01-01",
      "sources":[{"id":"b","kind":"blog","name":"블로그","postURL":"https://example.com/{post}"},
                 {"id":"k","kind":"book","name":"노래책 1집","short":"노래책1"},
-                {"id":"v1","kind":"channel","name":"가상 찬양팀"}],
+                {"id":"v1","kind":"channel","name":"가상 찬양팀"},
+                {"id":"h","kind":"hymnal","name":"가상 찬송가","short":"찬송가","postURL":"https://example.com/hymn/{post}"},
+                {"id":"o","kind":"hymnal-old","name":"옛 찬송가","short":"옛"},
+                {"id":"p","kind":"publisher","name":"가상 출판사","short":"출판사","postURL":"https://example.com/song/{post}"}],
      "songs":[
       {"id":"c0001","title":"새벽 별 노래","variants":["별빛 아래 서서"],"english":["Morning Star Song"],
        "by":["홍길동"],"keys":["G","A"],"originalKey":"A","medley":["c0002"],"scripture":["시 19:1"],
@@ -68,7 +71,15 @@ enum CheckSongCatalog {
                  {"ch":"v1","list":"PL2","title":"둘째 앨범","year":2025,"track":3,"video":"vid2"}],
        "sung":[{"ch":"v1","video":"vid2","year":2025}]},
       {"id":"c0010","title":"앨범 동무","charts":[],"albums":[{"ch":"v1","list":"PL1","title":"첫 앨범","year":2024,"track":2,"video":"vid3"}],
-       "sung":[{"ch":"v1","video":"vid3","year":2024}]}
+       "sung":[{"ch":"v1","video":"vid3","year":2024}]},
+      {"id":"c0011","title":"끝맺는 노래","hymn":644,"english":["Closing Song"],"books":[{"book":"h","no":644}],
+       "refs":[{"src":"h","id":644}],"themes":["송영"],"time":"4/4","charts":[]},
+      {"id":"c0012","title":"끝맺는 노래","hymn":645,"books":[{"book":"h","no":645},{"book":"o","no":558}],"charts":[]},
+      {"id":"c0013","title":"높은 곳의 노래","hymn":8,"english":["Song of the High Place"],"originalKey":"Eb",
+       "books":[{"book":"h","no":8},{"book":"o","no":9}],"charts":[]},
+      {"id":"c0014","title":"빛의 노래","english":["Song Of Light"],"ccli":1234567,"themes":["Easter","Praise"],
+       "refs":[{"src":"p","id":42}],"charts":[]},
+      {"id":"c0015","title":"다른 빛 노래","english":["Light Song (Live)"],"ccli":1234567,"charts":[]}
      ]}
     """#
 
@@ -84,6 +95,7 @@ enum CheckSongCatalog {
             exit(1)
         }
         func id(_ title: String) -> String? { catalog.match(title)?.song.id }
+        let first0 = catalog.song("c0001")!
         func how(_ title: String) -> SongCatalog.How? { catalog.match(title)?.how }
 
         // Spacing, punctuation and case are not the song.
@@ -113,8 +125,33 @@ enum CheckSongCatalog {
         expect(id("Morning") == nil, "a one-word English title")
         expect(id("") == nil && id("가") == nil, "nothing, or one letter")
 
+        // The hymnal: a number names a hymn its words cannot.
+        expect(id("끝맺는 노래") == nil, "a title the hymnal gives two hymns joins neither")
+        expect(id("찬송가 644장 끝맺는 노래") == "c0011" && how("찬송가 644장 끝맺는 노래") == .number, "the number decides")
+        expect(id("새찬송가 645장") == "c0012", "새찬송가 and a number")
+        expect(id("8장 높은 곳의 노래") == "c0013", "a number before the title")
+        expect(id("통일 558장") == "c0012" && id("통일찬송가 9장") == "c0013", "the older hymnal's numbers")
+        expect(id("찬송가 300장") == nil && id("찬송가 999장") == nil, "a number no hymn has")
+        expect(id("새벽 별 노래 (찬송가 8장)") == "c0001", "the words before the number")
+        let hymn = catalog.song("c0013")!
+        expect(catalog.bookLabels(hymn) == ["찬송가 8장", "옛 9장"], "hymnal places by 장: \(catalog.bookLabels(hymn))")
+        expect(catalog.inHymnal(hymn) && !catalog.inHymnal(first0), "in the hymnal or not")
+        expect(catalog.lentKey(hymn) == "Eb", "the hymnal's key is lent")
+        let amen = catalog.song("c0011")!
+        expect(catalog.refs(amen).map(\.url.absoluteString) == ["https://example.com/hymn/644"]
+               && catalog.refs(amen).first?.name == "찬송가", "the hymn's page")
+        expect(amen.time == "4/4" && amen.themes == ["송영"], "time and topics decode")
+
+        // A publisher's translation: one CCLI number, one original.
+        expect(id("Song Of Light") == "c0014", "its English original")
+        let light = catalog.related(to: catalog.song("c0014")!)
+        expect(light.map(\.song.id) == ["c0015"] && light.first?.link == .original
+               && light.first?.reason == "Light Song (Live)", "two translations of one CCLI number: \(light.map(\.song.id))")
+        expect(catalog.refs(catalog.song("c0014")!).first?.url.absoluteString == "https://example.com/song/42",
+               "the publisher's page")
+
         // Keys, books, charts.
-        let first = catalog.song("c0001")!, second = catalog.song("c0002")!
+        let first = first0, second = catalog.song("c0002")!
         expect(catalog.lentKey(first) == "A", "the key a chart marks as its own comes first")
         expect(catalog.lentKey(second) == "E", "else the key most charts are in")
         expect(catalog.lentKey(catalog.song("c0006")!) == nil, "no key, none lent")

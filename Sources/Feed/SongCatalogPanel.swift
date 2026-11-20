@@ -4,10 +4,11 @@
 //
 //  What the song catalog (SongCatalog) knows of one song, under its
 //  별자리: its other and English titles, who wrote and translated it,
-//  where a songbook numbers it, the keys its charts are in, the scripture
-//  printed over it, the teams and albums that sang it — and the songs the
-//  catalog connects it to: one medley, one album, one original, one
-//  chapter, one composer.
+//  where a songbook or the hymnal numbers it, the keys its charts are in,
+//  the scripture printed over it, the themes it is filed under, its CCLI
+//  number, the teams and albums that sang it — and the songs the catalog
+//  connects it to: one medley, one album, one original, one chapter, one
+//  composer.
 //
 //  WHY: the 별자리's lines come from the team's own history and the
 //  leader's tags; a song the team has sung twice has few. The catalog
@@ -57,6 +58,18 @@ struct SongCatalogPanel: View {
             facts(catalog, song)
             keys(song)
             if !related.isEmpty { links(related) }
+            let pages = catalog.refs(song)
+            if !pages.isEmpty {
+                ChipFlow(spacing: 6) {
+                    ForEach(Array(pages.enumerated()), id: \.offset) { _, page in
+                        SwiftUI.Link(destination: page.url) {
+                            Label(page.name, systemImage: "arrow.up.right.square")
+                        }
+                        .buttonStyle(.bordered)
+                        .font(.dense(.caption))
+                    }
+                }
+            }
             Text(sourceLine(catalog, song))
                 .font(.dense(.caption2))
                 .foregroundStyle(.tertiary)
@@ -77,8 +90,12 @@ struct SongCatalogPanel: View {
             if let english = song.english, !english.isEmpty { row("영어", english.prefix(2).joined(separator: " · ")) }
             if let by = song.by, !by.isEmpty { row("작사·작곡", by.prefix(4).joined(separator: ", ")) }
             if let translated = song.translated, !translated.isEmpty { row("번역", translated.joined(separator: ", ")) }
-            let books = catalog.bookLabels(song) + (song.hymn.map { $0 > 0 ? ["찬송가 \($0)장"] : ["찬송가"] } ?? [])
+            let hymn = catalog.inHymnal(song) ? [] : (song.hymn.map { $0 > 0 ? ["찬송가 \($0)장"] : ["찬송가"] } ?? [])
+            let books = catalog.bookLabels(song) + hymn
             if !books.isEmpty { row("찬양집", books.joined(separator: " · ")) }
+            if let ccli = song.ccli { row("CCLI", String(ccli)) }
+            let themes = Self.themes(song)
+            if !themes.isEmpty { row("주제", themes.prefix(6).joined(separator: " · ")) }
             let passages = catalog.passages(song)
             if !passages.isEmpty { row("말씀", passages.prefix(3).map(\.display).joined(separator: " · ")) }
             let teams = catalog.teams(song)
@@ -101,18 +118,59 @@ struct SongCatalogPanel: View {
         }
     }
 
+    /// The hymnal's topics as it prints them; of a publisher's English
+    /// themes, those a worship leader plans by, in Korean. The rest —
+    /// 「Mountains」「Feet」, words of the song more than themes — are left out.
+    static func themes(_ song: SongCatalog.Song) -> [String] {
+        var out: [String] = []
+        for theme in song.themes ?? [] {
+            let hangul = theme.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }
+            guard let label = hangul ? theme : themeNames[theme] else { continue }
+            if !out.contains(label) { out.append(label) }
+        }
+        return out
+    }
+
+    static let themeNames: [String: String] = [
+        "Adoration": "경배", "Worship": "예배", "Praise": "찬양", "Exaltation": "높임", "Glory": "영광",
+        "Majesty": "위엄", "Kingship": "왕 되심", "King": "왕 되심", "Throne": "왕 되심", "Almighty": "전능",
+        "Holiness": "거룩", "Love": "사랑", "Love of God": "사랑", "Grace": "은혜", "Mercy": "긍휼",
+        "Compassion": "긍휼", "Faithfulness": "신실하심", "Goodness": "선하심", "Creation": "창조",
+        "Creator": "창조", "Trinity": "삼위일체", "Holy Spirit": "성령", "Spirit": "성령", "Presence": "임재",
+        "Cross": "십자가", "Crucifixion": "십자가", "Calvary": "십자가", "Blood": "보혈", "Atonement": "속죄",
+        "Sacrifice": "희생", "Lamb": "어린양", "Lamb Of God": "어린양", "Salvation": "구원", "Savior": "구원",
+        "Redemption": "구속", "Redeemer": "구속", "Forgiveness": "용서", "Resurrection": "부활",
+        "Second Coming": "재림", "Heaven": "천국", "Kingdom": "하나님 나라", "Eternal": "영원",
+        "Faith": "믿음", "Trust": "신뢰", "Hope": "소망", "Assurance": "확신", "Confidence": "확신",
+        "Surrender": "내려놓음", "Commitment": "헌신", "Devotion": "헌신", "Offering": "헌신",
+        "Humility": "겸손", "Prayer": "기도", "Intercession": "중보", "Abiding": "거함", "Rest": "안식",
+        "Peace": "평안", "Quietness": "고요", "Calm": "고요", "Comfort": "위로", "Encouragement": "위로",
+        "Refuge": "피난처", "Rock": "반석", "Shepherd": "목자", "Guidance": "인도하심", "Strength": "힘",
+        "Power": "능력", "Victory": "승리", "Battle": "영적 전쟁", "Freedom": "자유", "Deliverance": "자유",
+        "Healing": "치유", "Restoration": "회복", "Renewal": "회복", "Revival": "부흥", "Joy": "기쁨",
+        "Rejoicing": "기쁨", "Celebration": "기쁨", "Gratitude": "감사", "Thankfulness": "감사",
+        "Thanksgiving": "감사", "Blessing": "축복", "Benediction": "축복", "Declaration": "선포",
+        "Proclamation": "선포", "Testimony": "간증", "Bible": "말씀", "Truth": "진리", "Promises": "약속",
+        "Covenant": "언약", "Suffering": "고난", "Trials": "고난", "Waiting": "기다림", "Unity": "하나됨",
+        "Church": "교회", "Nations": "열방", "Missions": "선교", "Communion": "성찬", "Baptism": "세례",
+        "Christian Life": "신앙생활", "Advent": "대림절", "Christmas": "성탄", "Christmas Eve": "성탄",
+        "Incarnation": "성탄", "Lent": "사순절", "Palm Sunday": "종려주일", "Good Friday": "고난주간",
+        "Easter": "부활절", "Pentecost": "성령강림", "Funeral": "장례", "Hymn": "찬송", "Modern Hymn": "찬송"
+    ]
+
     // MARK: - Keys and chords
 
     @ViewBuilder
     private func keys(_ song: SongCatalog.Song) -> some View {
         let original = song.originalKey.flatMap(SongKey.init)
         let charted = (song.keys ?? []).compactMap(SongKey.init).filter { $0 != original }
-        if original != nil || !charted.isEmpty || song.harmony != nil {
+        if original != nil || !charted.isEmpty || song.harmony != nil || song.time != nil {
             ChipFlow(spacing: 6) {
                 if let original { SongTag(text: "원키 \(original.name)", tint: .accentColor) }
                 ForEach(Array(charted.prefix(6).enumerated()), id: \.offset) { _, key in
                     SongTag(text: "악보 \(key.name)")
                 }
+                if let time = song.time { SongTag(text: "\(time) 박자") }
                 if let harmony = song.harmony {
                     SongTag(text: Self.level(harmony), tint: .purple)
                     ForEach(harmony.flavours.compactMap(Self.flavour), id: \.self) { SongTag(text: $0, tint: .purple) }

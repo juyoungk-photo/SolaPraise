@@ -3,11 +3,13 @@
 //  SolaPraise
 //
 //  The songs gathered to teach the chord reader — chart lists and
-//  songbooks — and the albums of the worship channels the team follows, as
-//  one catalog: each song once, with its other titles, its English title,
-//  who wrote and who translated it, the keys its charts are in, where a
-//  songbook numbers it, the scripture printed over it, and which teams
-//  sang it on which album.
+//  songbooks — the albums of the worship channels the team follows, the
+//  hymnal, and a chart publisher's set of translated songs, as one
+//  catalog: each song once, with its other titles, its English title, who
+//  wrote and who translated it, the keys its charts are in, where a
+//  songbook or the hymnal numbers it, the scripture printed over it, the
+//  themes it is filed under, its CCLI number, and which teams sang it on
+//  which album.
 //
 //  WHY: a team's 곡 목록 knows a few hundred songs by the name the leader
 //  typed. The same song turns up as a video under its second title, or
@@ -36,15 +38,29 @@ struct SongCatalog {
 
     struct Source: Decodable, Equatable {
         let id: String
-        /// 「blog」, 「book」 or 「channel」 — a worship team's YouTube channel.
+        /// 「blog」, 「book」, 「channel」 — a worship team's YouTube
+        /// channel —, 「hymnal」 — numbered by 장; 「hymnal-old」 the one
+        /// it replaced, whose numbers older charts still give — or
+        /// 「publisher」, a chart publisher whose set gave facts only: no
+        /// chart of it is here.
         let kind: String
         let name: String
         /// A songbook's short name, for 「노래책1 12」.
         let short: String?
-        /// A blog post's address, with 「{post}」 for its number.
+        /// A blog post's address, with 「{post}」 for its number; a
+        /// hymnal's or a publisher's page of one song, the same way.
         let postURL: String?
 
         var isBook: Bool { kind == "book" }
+        var isHymnal: Bool { kind.hasPrefix("hymnal") }
+        var isOlderHymnal: Bool { kind == "hymnal-old" }
+    }
+
+    /// A page outside about the song: a publisher's page of it, or the
+    /// hymnal's page of the hymn (its score and accompaniment).
+    struct Ref: Decodable, Equatable {
+        let src: String
+        let id: Int
     }
 
     struct BookPlace: Decodable, Equatable {
@@ -118,6 +134,13 @@ struct SongCatalog {
         let medley: [String]?
         let albums: [AlbumPlace]?
         let sung: [Sung]?
+        /// The CCLI song number: one original, whatever it is called here.
+        let ccli: Int?
+        /// What the hymnal or a publisher files it under: 「송영」「Easter」.
+        let themes: [String]?
+        /// The hymnal's time signature: 「4/4」.
+        let time: String?
+        let refs: [Ref]?
 
         /// Every name the song goes by, its title first.
         var names: [String] { [title] + (variants ?? []) + (english ?? []) }
@@ -195,6 +218,9 @@ struct SongCatalog {
         /// A piece of the title: what is in or outside its parentheses, or
         /// its Korean half beside an English one.
         case part
+        /// The hymn number it gives — 「찬송가 8장」, 「통일 9장」 — when
+        /// its words name no one song: two hymns can share a title.
+        case number
     }
 
     struct Match: Equatable {
@@ -214,6 +240,36 @@ struct SongCatalog {
         if let found = lookUp(whole, how: nil) { return found }
         for piece in Self.pieces(of: whole) {
             if let found = lookUp(piece, how: .part) { return found }
+        }
+        if let (number, unified) = Self.hymnNumber(in: whole) {
+            // The hymnal's own number first: a chart's number may be another
+            // edition's.
+            let printed = songs.filter { song in
+                (song.books ?? []).contains { place in
+                    place.no == number && sources[place.book].map { unified ? $0.isOlderHymnal : $0.isHymnal && !$0.isOlderHymnal } == true
+                }
+            }
+            let hits = printed.isEmpty && !unified ? songs.filter { $0.hymn == number } : printed
+            if hits.count == 1 { return Match(song: hits[0], how: .number) }
+        }
+        return nil
+    }
+
+    /// 「찬송가 8장」「새찬송가 8장」「8장 가나다」 — a 새찬송가
+    /// number; 「통일 9장」「통일찬송가 9장」 — the older hymnal's.
+    static func hymnNumber(in title: String) -> (Int, unified: Bool)? {
+        let patterns: [(String, Bool)] = [
+            (#"통일\s*(?:찬송가)?\s*(\d{1,3})\s*장?"#, true),
+            (#"찬송가?\s*(\d{1,3})\s*장?"#, false),
+            (#"^\s*(\d{1,3})\s*장(?!\p{L})"#, false)
+        ]
+        for (pattern, unified) in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let ns = title as NSString
+            if let found = regex.firstMatch(in: title, range: NSRange(location: 0, length: ns.length)),
+               let number = Int(ns.substring(with: found.range(at: 1))), (1...700).contains(number) {
+                return (number, unified)
+            }
         }
         return nil
     }
@@ -285,12 +341,27 @@ struct SongCatalog {
         song.originalKey ?? song.keys?.first
     }
 
-    /// 「노래책1 12」「노래책2」 — where the song is printed.
+    /// 「노래책1 12」「노래책2」「찬송가 8장」 — where the song is printed.
     func bookLabels(_ song: Song) -> [String] {
         (song.books ?? []).compactMap { place in
             guard let source = sources[place.book] else { return nil }
             let name = source.short ?? source.name
-            return place.no.map { "\(name) \($0)" } ?? name
+            let unit = source.isHymnal ? "장" : ""
+            return place.no.map { "\(name) \($0)\(unit)" } ?? name
+        }
+    }
+
+    /// Whether the hymnal itself numbers it — so 「찬송가 N장」 is not said twice.
+    func inHymnal(_ song: Song) -> Bool {
+        (song.books ?? []).contains { sources[$0.book]?.isHymnal == true }
+    }
+
+    /// The outside pages about the song, each with its source's name.
+    func refs(_ song: Song) -> [(name: String, url: URL)] {
+        (song.refs ?? []).compactMap { ref in
+            guard let source = sources[ref.src], let pattern = source.postURL,
+                  let url = URL(string: pattern.replacingOccurrences(of: "{post}", with: String(ref.id))) else { return nil }
+            return (source.short ?? source.name, url)
         }
     }
 
@@ -436,6 +507,11 @@ struct SongCatalog {
                     add(other, .album, shared.title)
                     onAlbum += found.count - before
                 }
+            }
+        }
+        if let ccli = song.ccli {
+            for other in songs where other.id != song.id && other.ccli == ccli {
+                add(other, .original, other.english?.first ?? "CCLI \(ccli)")
             }
         }
         let originals = Set((song.english ?? []).filter { $0.split(separator: " ").count >= 2 }.map(Self.key))

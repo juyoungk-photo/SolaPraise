@@ -5,9 +5,11 @@
 #
 #  It reads what is kept outside the repository, beside the pages collected
 #  for the chord reader: a config naming the sources, their lists and
-#  pages, and two things read once and kept — the text at the head of each
-#  page (Vision) and the worship channels' albums (the YouTube API). Those
-#  two are read again only when asked, since each costs minutes or quota.
+#  pages, and what was read once and kept — the text at the head of each
+#  page (Vision), the worship channels' albums (the YouTube API), and the
+#  facts of the hymnal and of a publisher's translated songs
+#  (collect-song-facts.py, one page every few seconds). Each is read
+#  again only when asked, since each costs minutes or quota.
 #
 #  The catalog it writes is gitignored. Nothing it reads or writes may be
 #  committed: the repository is public, and these name songs, songbooks
@@ -17,6 +19,7 @@
 #      Tools/build-song-catalog.sh                 # build from what was read
 #      Tools/build-song-catalog.sh --reread-pages  # OCR the page heads again
 #      Tools/build-song-catalog.sh --recollect     # read the channels' albums again
+#      Tools/build-song-catalog.sh --refacts       # read the hymnal and the translations again
 #
 #  SOLAPRAISE_TESTDATA points at the kept data (default
 #  ~/Documents/Project/SolaPraise-testdata); its catalog/sources.json is
@@ -31,11 +34,12 @@ WORK="${TMPDIR:-/tmp}/song-catalog"
 mkdir -p "$WORK"
 [ -f "$CONFIG" ] || { echo "no config at $CONFIG"; exit 2; }
 
-reread=0; recollect=0
+reread=0; recollect=0; refacts=0
 for arg in "$@"; do
     case "$arg" in
         --reread-pages) reread=1 ;;
         --recollect) recollect=1 ;;
+        --refacts) refacts=1 ;;
         *) echo "unknown option $arg"; exit 2 ;;
     esac
 done
@@ -57,6 +61,19 @@ if [ "$recollect" = 1 ] || [ ! -s "$DATA/catalog/albums.jsonl" ]; then
         mv "$WORK/albums.jsonl" "$DATA/catalog/albums.jsonl"
     fi
 fi
+
+for kind in hymnal translations; do
+    file=$(python3 -I -c "import json,sys; c=json.load(open(sys.argv[1])); print(c.get(sys.argv[2], {}).get('file', ''))" "$CONFIG" "$kind")
+    [ -n "$file" ] || continue
+    if [ "$refacts" = 1 ] || [ ! -s "$DATA/$file" ]; then
+        echo "reading $kind (a few seconds a page)…"
+        if [ "$refacts" = 1 ]; then
+            python3 -I Tools/collect-song-facts.py "$CONFIG" "$kind" --again
+        else
+            python3 -I Tools/collect-song-facts.py "$CONFIG" "$kind"
+        fi
+    fi
+done
 
 python3 -I Tools/build-song-catalog.py build "$CONFIG" Resources/song-catalog.json
 echo "review: $DATA/catalog/review.txt"
