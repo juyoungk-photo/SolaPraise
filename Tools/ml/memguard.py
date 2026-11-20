@@ -16,7 +16,12 @@ So, on the Mac's GPU:
 - A batch that does not fit under the cap is not dropped and the run does
   not stop: train.py splits it into parts and sums their gradients — the
   same step over the same strips. The size that failed is remembered, so a
-  batch as wide is split up front next time.
+  batch as wide is split up front next time — but only for a while: when
+  the cap goes back up, or after a few hundred steps without a failure,
+  whole batches are tried again (a failed try costs about a second).
+  r11's second night (2026-11-20) kept one failure from a moment of low
+  memory, learned with a wide margin, and split 70% of all its steps after
+  the cap had long been back up.
 - When the rest of the Mac runs short (simulators, builds), the cap comes
   down and batches split more; when memory is back, it goes up again. Only
   when the Mac is nearly out even at the lowest cap does the run save, let
@@ -62,6 +67,8 @@ def is_oom(e):
 
 class MemoryGuard:
     LOW, OK, SHORT = 12, 35, 6          # % free on the Mac: lower the cap / raise it / pause
+    MARGIN = 0.85                       # a learned limit sits this far under the size that failed
+    FORGET = 10                         # checks (20 steps each) without a failure before trying whole again
 
     def __init__(self, device, budget_gb=None, log=print):
         self.on = device.type == "mps"
@@ -70,6 +77,7 @@ class MemoryGuard:
         self.floor = min(self.budget, 6.0)
         self.cap = self.budget
         self.cells_per_gb = None         # strips × width that fit in a GB, learned from a batch that did not
+        self.quiet = 0                   # checks since the last failure
         self.splits = 0                  # batches trained in parts since the last report
         self.paused = 0.0
         if self.on:
@@ -94,8 +102,9 @@ class MemoryGuard:
     def failed(self, batch, width, parts):
         """A batch in `parts` parts did not fit: remember the size, give the next try."""
         self.release()
-        fit = 0.6 * batch * width / parts / self.cap
+        fit = self.MARGIN * batch * width / parts / self.cap
         self.cells_per_gb = fit if self.cells_per_gb is None else min(self.cells_per_gb, fit)
+        self.quiet = 0
         nxt = max(parts + 1, self.parts(batch, width))
         if nxt > batch:
             raise RuntimeError("memory: one strip %d wide does not fit in %.1f GB" % (width, self.cap))
@@ -116,6 +125,11 @@ class MemoryGuard:
         elif free >= self.OK and self.cap < self.budget:
             self._set(min(self.budget, round(self.cap / 0.75, 1)))
             self.log("memory: Mac at %d%% free — GPU cap back up to %.1f GB" % (free, self.cap))
+            self.cells_per_gb = None     # what failed under the lower cap may fit now: try whole
+        if self.cells_per_gb is not None:
+            self.quiet += 1
+            if self.quiet >= self.FORGET:
+                self.cells_per_gb = None
         return free < self.SHORT and self.cap <= self.floor
 
     def wait(self, until=20, longest=3 * 3600):
