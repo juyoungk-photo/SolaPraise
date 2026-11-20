@@ -137,6 +137,11 @@ enum SongIndex {
         var videos: [String] = []
         /// The leader has noted something of it: a 원키, a 빠르기 or a 태그.
         var isNoted = false
+        /// Its 새찬송가 number: the catalog's (SongCatalog), else one a
+        /// title gives — 「[찬송가 288장] …」.
+        var hymn: Int?
+        /// A hymn by its number, or a song the leader tagged 찬송가.
+        var isHymn: Bool { hymn != nil || otherTags.contains("찬송가") }
         /// The song catalog's song it is (SongCatalog), when the catalog
         /// knows it under any of its titles.
         var catalogID: String?
@@ -295,12 +300,18 @@ enum SongIndex {
         }
 
         func add(_ title: String) -> Int? {
-            let song = PlanSongTitle.split(title).title
+            let split = PlanSongTitle.split(title)
+            let song = split.title
             guard usable(song) else { return nil }
-            if let index = slot(for: song) { return index }
+            if let index = slot(for: song) {
+                if entries[index].hymn == nil { entries[index].hymn = split.hymn }
+                return index
+            }
             let id = identity(song)
             guard !id.isEmpty else { return nil }
-            entries.append(Entry(id: id, title: song))
+            var entry = Entry(id: id, title: song)
+            entry.hymn = split.hymn
+            entries.append(entry)
             at[id] = entries.count - 1
             return entries.count - 1
         }
@@ -365,9 +376,10 @@ enum SongIndex {
             for part in parts {
                 guard let index = add(part) else { continue }
                 if !entries[index].videos.contains(video.videoId) { entries[index].videos.append(video.videoId) }
-                // A medley's key and description are every song's; read
-                // them for none.
+                // A medley's key, hymn number and description are every
+                // song's; read them for none.
                 guard parts.count == 1 else { continue }
+                if entries[index].hymn == nil { entries[index].hymn = PlanSongTitle.split(video.title, channel: video.channel).hymn }
                 if entries[index].otherKeys[.video] == nil,
                    let key = statedKey(title: video.title) ?? video.description.flatMap(statedKey(description:)) {
                     entries[index].otherKeys[.video] = key
@@ -720,6 +732,9 @@ extension SongIndex.Built {
         case key = "키"
         case tempo = "빠르기"
         case slot = "자리"
+        /// The whole 새찬송가 by number and topic, sung or not: a hymn is
+        /// chosen by what is in the hymnal, not by what the feed has.
+        case hymns = "찬송가"
         case memory = "팀 기억"
         case map = "지도"
         var id: String { rawValue }
@@ -731,6 +746,7 @@ extension SongIndex.Built {
             case .key:    return "music.quarternote.3"
             case .tempo:  return "metronome"
             case .slot:   return "list.number"
+            case .hymns:  return "book.closed"
             case .memory: return "calendar"
             case .map:    return "point.3.connected.trianglepath.dotted"
             }
@@ -758,7 +774,7 @@ extension SongIndex.Built {
 
     func shelves(_ lens: Lens, now: Date = Date()) -> [Shelf] {
         switch lens {
-        case .latest, .map:
+        case .latest, .map, .hymns:
             return []
         case .theme:
             var byTheme: [String: [SongIndex.Entry]] = [:]

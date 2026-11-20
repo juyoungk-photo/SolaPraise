@@ -316,6 +316,19 @@ enum CheckSongIndex {
         expect(medleySet.entries.map(\.title) == ["새벽의 노래", "바람의 기도"] && medleySet.entries.allSatisfy { $0.key == nil },
                "a set's medley is its two songs, with no key said of either: \(medleySet.entries.map(\.title))")
 
+        // MARK: 찬송가, a kind people choose by (2026-11-19)
+
+        let hymnQuery = SongQuery.parse("찬송가 288")
+        expect(hymnQuery.hymnal && hymnQuery.hymnNumber == 288 && hymnQuery.words.isEmpty, "「찬송가 288」 is the hymn: \(hymnQuery.chips)")
+        expect(SongQuery.parse("288장").hymnNumber == 288, "「288장」 is a hymn number")
+        expect(SongQuery.parse("288").hymnNumber == nil, "a bare number alone is not")
+        let hymns = SongIndex.build(services: [], videos: [
+            SongIndex.Video(videoId: "h1", title: "[찬송가 288장] 예시 찬송 | 예시팀", channel: "예시팀"),
+            SongIndex.Video(videoId: "h2", title: "새벽의 노래 | 예시팀", channel: "예시팀")])
+        expect(hymns.entries.first { $0.hymn == 288 } != nil, "a title's hymn number is kept: \(hymns.entries.map { "\($0.title) \($0.hymn ?? 0)" })")
+        expect(hymns.search(SongQuery.parse("찬송가")).map(\.hymn) == [288], "「찬송가」 finds hymns only")
+        expect(hymns.search(SongQuery.parse("288장")).count == 1, "「288장」 finds that hymn")
+
         if failures == 0 { print("all song index checks passed") } else { print("\(failures) failed"); exit(1) }
     }
 }

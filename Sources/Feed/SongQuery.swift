@@ -26,6 +26,10 @@ struct SongQuery: Equatable {
     var often = false
     /// 「안 불러본」: never in the 순서.
     var unsung = false
+    /// 「찬송가」: hymns only.
+    var hymnal = false
+    /// 「288장」「찬송가 288」: that hymn.
+    var hymnNumber: Int?
     /// Words that are none of the above, as typed.
     var words: [String] = []
 
@@ -33,6 +37,7 @@ struct SongQuery: Equatable {
     /// the title search alone.
     var isFaceted: Bool {
         key != nil || tempo != nil || !themes.isEmpty || slot != nil || resting || often || unsung
+            || hymnal || hymnNumber != nil
     }
 
     /// Words that ask for nothing: 「G 찬양」 is 「G」, 「주일 마지막에 부를
@@ -73,10 +78,27 @@ struct SongQuery: Equatable {
         }
         for raw in tokens {
             let token = raw.trimmingCharacters(in: CharacterSet(charactersIn: "#.!?"))
+            // 「찬송가」「새찬송가」「hymn」; 「288장」, or a bare number after 「찬송가」.
+            if ["찬송가", "새찬송가", "찬송", "hymn", "hymns"].contains(token.lowercased()) {
+                query.hymnal = true
+                continue
+            }
+            if let number = Self.hymnNumber(token, afterHymnal: query.hymnal), query.hymnNumber == nil {
+                query.hymnNumber = number
+                continue
+            }
             if let facet = Self.reading(token) { query.take(facet); continue }
             query.words.append(raw)
         }
         return query
+    }
+
+    /// 「288장」 — or 「288」 just after 「찬송가」.
+    private static func hymnNumber(_ token: String, afterHymnal: Bool) -> Int? {
+        var digits = token
+        if digits.hasSuffix("장") { digits.removeLast() } else if !afterHymnal { return nil }
+        guard let number = Int(digits), (1...645).contains(number) else { return nil }
+        return number
     }
 
     private enum Facet {
@@ -153,6 +175,8 @@ struct SongQuery: Equatable {
         if resting { out.append(("오래 안 부른", "오래 안 부른")) }
         if often { out.append(("요즘 많이 부른", "요즘 많이 부른")) }
         if unsung { out.append(("안 불러본", "안 불러본")) }
+        if hymnal { out.append(("찬송가", "찬송가")) }
+        if let hymnNumber { out.append(("\(hymnNumber)장", "\(hymnNumber)장")) }
         out += words.map { ($0, $0) }
         return out
     }
@@ -178,6 +202,8 @@ struct SongQuery: Equatable {
                   entry.sung.filter({ $0 >= halfYear && $0 <= now }).count >= 2 else { return false }
         }
         if unsung, entry.isTeamSong { return false }
+        if hymnal, !entry.isHymn { return false }
+        if let hymnNumber, entry.hymn != hymnNumber { return false }
         if !words.isEmpty {
             let title = SongSearchSuggestions.normalised(entry.title)
             for word in words where !title.contains(SongSearchSuggestions.normalised(word)) { return false }

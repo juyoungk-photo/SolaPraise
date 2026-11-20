@@ -247,6 +247,7 @@ extension SongIndex.Built {
         for i in entries.indices {
             guard let song = catalog.match(entries[i].title)?.song else { continue }
             entries[i].catalogID = song.id
+            if let number = catalog.hymnalNumber(song) { entries[i].hymn = number }
             if entries[i].otherKeys[.catalog] == nil, let key = catalog.lentKey(song).flatMap(SongKey.init) {
                 entries[i].otherKeys[.catalog] = key
             }

@@ -269,6 +269,8 @@ extension SongCatalog.Link {
 /// catalog link — on a sheet of its own, its own links followed in place.
 struct SongCatalogSheet: View {
     let title: String
+    /// The catalog's song, when known — a hymn picked by number.
+    var songID: String? = nil
     var onPlay: ((String, String) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
@@ -281,7 +283,7 @@ struct SongCatalogSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                SongCatalogPanel(title: current, songID: trail.last?.id, onOpen: { trail.append($0) }, onPlay: onPlay)
+                SongCatalogPanel(title: current, songID: trail.last?.id ?? songID, onOpen: { trail.append($0) }, onPlay: onPlay)
                     .padding(.vertical, 12)
             }
             .navigationTitle(current)

@@ -36,6 +36,8 @@ struct WorshipFeedView: View {
     @State private var openedSong: SongIndex.Entry?
     @State private var showsFlow = false
     @State private var showsMap = false
+    /// A hymn the index does not have, picked in the 찬송가 lens.
+    @State private var catalogHymn: SongCatalog.Song?
 
     @Query(sort: [SortDescriptor(\Channel.sortOrder), SortDescriptor(\Channel.addedAt)])
     private var allChannels: [Channel]
@@ -121,6 +123,11 @@ struct WorshipFeedView: View {
                 .sheet(item: $openedSong) { SongConstellationView(start: $0.id) }
                 .sheet(isPresented: $showsFlow) { SongFlowView() }
                 .sheet(isPresented: $showsMap) { SongAtlasView() }
+                .sheet(item: $catalogHymn) { song in
+                    SongCatalogSheet(title: song.title, songID: song.id) { video, title in
+                        host.play(queue: [songIndex.playable(video, title: title)], startIndex: 0, purpose: .worship)
+                    }
+                }
                 .feedRefreshable { await refresh() }
                 .task { await refreshIfNeeded() }
                 .task(id: indexKey) { updateSongIndex() }
@@ -135,6 +142,9 @@ struct WorshipFeedView: View {
                 #if DEBUG
                 .onAppear {
                     if let query = DebugHarness.searchQuery { searchText = query }
+                    // -uiTestLens 찬송가: that lens.
+                    if let i = DebugHarness.args.firstIndex(of: "-uiTestLens"), i + 1 < DebugHarness.args.count,
+                       let chosen = SongIndex.Built.Lens(rawValue: DebugHarness.args[i + 1]) { lens = chosen }
                     // -uiTestSettle: 「주제·빠르기 정하기」 open.
                     if DebugHarness.args.contains("-uiTestSettle") { showSettle = true }
                 }
@@ -638,6 +648,16 @@ struct WorshipFeedView: View {
         switch lens {
         case .latest:
             EmptyView()
+        case .hymns:
+            if let catalog = SongCatalog.bundled {
+                HymnalView(catalog: catalog, built: songIndex.built,
+                           onOpen: { openedSong = $0 }, onCatalog: { catalogHymn = $0 })
+            } else {
+                Text("이 빌드에는 찬송가 목록이 없습니다.")
+                    .font(.dense(.footnote))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+            }
         case .map:
             Button { showsMap = true } label: {
                 VStack(alignment: .leading, spacing: 6) {

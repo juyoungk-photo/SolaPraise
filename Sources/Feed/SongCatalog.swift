@@ -351,6 +351,41 @@ struct SongCatalog {
         }
     }
 
+    /// Its number in the 새찬송가, if the hymnal prints it.
+    func hymnalNumber(_ song: Song) -> Int? {
+        (song.books ?? []).first { sources[$0.book].map { $0.isHymnal && !$0.isOlderHymnal } == true }?.no
+    }
+
+    /// Its number in the 통일찬송가, if that one printed it.
+    func unifiedNumber(_ song: Song) -> Int? {
+        (song.books ?? []).first { sources[$0.book]?.isOlderHymnal == true }?.no
+    }
+
+    struct Hymn: Identifiable {
+        let number: Int
+        let song: Song
+        var id: Int { number }
+    }
+
+    /// The 새찬송가, by number.
+    var hymnal: [Hymn] {
+        songs.compactMap { song in hymnalNumber(song).map { Hymn(number: $0, song: song) } }
+            .sorted { $0.number < $1.number }
+    }
+
+    /// The hymnal's topics in its own order — each where its first hymn
+    /// stands — with how many hymns each has.
+    var hymnalTopics: [(name: String, count: Int)] {
+        var first: [String: Int] = [:], count: [String: Int] = [:]
+        for hymn in hymnal {
+            for theme in hymn.song.themes ?? [] {
+                first[theme] = min(first[theme] ?? .max, hymn.number)
+                count[theme, default: 0] += 1
+            }
+        }
+        return first.keys.sorted { first[$0]! < first[$1]! }.map { ($0, count[$0]!) }
+    }
+
     /// Whether the hymnal itself numbers it — so 「찬송가 N장」 is not said twice.
     func inHymnal(_ song: Song) -> Bool {
         (song.books ?? []).contains { sources[$0.book]?.isHymnal == true }
