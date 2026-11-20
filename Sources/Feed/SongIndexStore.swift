@@ -234,6 +234,31 @@ final class SongIndexStore: ObservableObject {
         entries.compactMap { entry in entry.videos.first.map { playable($0, title: entry.title) } }
     }
 
+    /// Every video of the song there is: the feed's, then each worship
+    /// team's in the catalog — each named by its team and year, so 「듣기」
+    /// says whose (user, 2026-11-19: 「팀영상? 우리팀? 워십팀?」).
+    func versions(_ entry: SongIndex.Entry) -> [SongVersion] {
+        var out: [SongVersion] = []
+        func year(_ date: Date?) -> String? {
+            date.map { Calendar.current.component(.year, from: $0) }.flatMap { $0 > 1990 ? String($0) : nil }
+        }
+        func add(_ id: String, _ parts: [String?]) {
+            guard !out.contains(where: { $0.id == id }) else { return }
+            let label = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            out.append(SongVersion(id: id, label: label.isEmpty ? "영상" : label))
+        }
+        for id in entry.videos {
+            let facts = videos[id]
+            add(id, [facts?.channel, year(facts?.published)])
+        }
+        if let catalog = SongCatalog.bundled, let song = entry.catalogID.flatMap(catalog.song) {
+            for sung in (song.sung ?? []).sorted(by: { ($0.year ?? 0) > ($1.year ?? 0) }) {
+                add(sung.video, [catalog.sources[sung.ch]?.name, sung.year.map(String.init)])
+            }
+        }
+        return out
+    }
+
     func thumbnail(_ entry: SongIndex.Entry) -> URL? {
         for id in entry.videos {
             if let url = videos[id]?.thumbnail { return url }
@@ -330,4 +355,10 @@ final class SongDraft: ObservableObject {
             built.entry(titled: title) ?? SongIndex.Entry(id: SongIndex.identity(title), title: title)
         }
     }
+}
+
+/// One team's video of a song.
+struct SongVersion: Identifiable, Hashable {
+    let id: String
+    let label: String
 }

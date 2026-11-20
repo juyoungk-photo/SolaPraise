@@ -42,17 +42,20 @@ struct WorshipFilterRow: View {
         // Where the width allows — an iPad — the lenses and the feed's
         // menus share one line; else the menus go under the lenses.
         ViewThatFits(in: .horizontal) {
+            // iPad: 최신's own menus right beside it, the other lenses
+            // moved along to make room (user, 2026-11-20).
             HStack(spacing: 6) {
-                lenses
-                Spacer(minLength: 12)
-                if lens == .latest { lengthMenu; channelMenu }
+                lensChip(.latest)
+                if lens == .latest { channelMenu; lengthMenu }
+                lenses(after: .latest)
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .fixedSize(horizontal: true, vertical: false)
             VStack(alignment: .leading, spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) { lenses }
+                    HStack(spacing: 6) { lenses() }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
                 }
@@ -60,8 +63,8 @@ struct WorshipFilterRow: View {
                 // by song, across every channel.
                 if lens == .latest {
                     HStack(spacing: 8) {
-                        lengthMenu
                         channelMenu
+                        lengthMenu
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 16)
@@ -73,9 +76,10 @@ struct WorshipFilterRow: View {
         .background(Color(.systemBackground))
     }
 
+    /// The lens chips — all, or those after one already drawn.
     @ViewBuilder
-    private var lenses: some View {
-        ForEach(SongIndex.Built.Lens.allCases) { option in lensChip(option) }
+    private func lenses(after first: SongIndex.Built.Lens? = nil) -> some View {
+        ForEach(SongIndex.Built.Lens.allCases.filter { $0 != first }) { option in lensChip(option) }
         if draftCount > 0 {
             Divider().frame(height: 18).padding(.horizontal, 2)
             Button(action: openFlow) {
@@ -168,8 +172,9 @@ struct WorshipFilterRow: View {
         .accessibilityLabel("채널: \(channel?.shortTitle ?? topic?.label ?? "모든 채널")")
     }
 
-    /// Length is not one of a kind with the others — it narrows whatever
-    /// is chosen — so it is a menu at the front, filled when it is on.
+    /// Length is not one of a kind with the others — it narrows the 최신
+    /// feed to songs, or to long sets — so it is a menu, filled when it is
+    /// set to anything but 찬양곡.
     private var lengthMenu: some View {
         Menu {
             ForEach(WorshipLength.allCases) { option in
@@ -177,12 +182,12 @@ struct WorshipFilterRow: View {
                     length = option
                 } label: {
                     if length == option { Label(option.title, systemImage: "checkmark") }
-                    else { Text(option.title) }
+                    else { Label(option.title, systemImage: option.symbol) }
                 }
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: "clock")
+                Image(systemName: length.symbol)
                 Text(length.title)
                 Image(systemName: "chevron.down").font(.system(size: 7, weight: .semibold))
             }
@@ -208,15 +213,26 @@ struct WorshipFilterRow: View {
 /// the genre filter it does not depend on an uploader having written the
 /// right word in the title.
 enum WorshipLength: String, CaseIterable, Identifiable {
-    case all, song, set
+    /// 찬양곡 first: the usual, and the menu's top line (user, 2026-11-20).
+    case song, all, set
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .song: return "찬양곡"
         case .all:  return "모든 길이"
-        case .song: return "곡"
         case .set:  return "긴 묶음"
+        }
+    }
+
+    /// What the menu's chip shows: a song, everything, a long set — not a
+    /// clock, as it chooses what kind of video rather than a time.
+    var symbol: String {
+        switch self {
+        case .song: return "music.note"
+        case .all:  return "square.grid.2x2"
+        case .set:  return "music.note.list"
         }
     }
 

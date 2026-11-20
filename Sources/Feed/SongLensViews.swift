@@ -94,15 +94,20 @@ struct SongCard: View {
 
             Text(entry.title)
                 .font(.dense(.subheadline).weight(.medium))
-                .lineLimit(2, reservesSpace: true)
+                // Not reserving a second line: a one-line title left an
+                // empty line above the themes (user, 2026-11-20).
+                .lineLimit(2)
                 .foregroundStyle(Color.primary)
-            HStack(spacing: 3) {
-                ForEach(entry.confirmedThemes.prefix(2), id: \.self) { SongTag(text: $0) }
-                ForEach(entry.suggestedThemes.prefix(max(0, 2 - entry.confirmedThemes.count)), id: \.self) {
-                    SongTag(text: $0, suggested: true)
+            // Only when there are themes: an empty row was a gap.
+            if !entry.confirmedThemes.isEmpty || !entry.suggestedThemes.isEmpty {
+                HStack(spacing: 3) {
+                    ForEach(entry.confirmedThemes.prefix(2), id: \.self) { SongTag(text: $0) }
+                    ForEach(entry.suggestedThemes.prefix(max(0, 2 - entry.confirmedThemes.count)), id: \.self) {
+                        SongTag(text: $0, suggested: true)
+                    }
                 }
+                .frame(height: 16, alignment: .leading)
             }
-            .frame(height: 16, alignment: .leading)
             Text(history)
                 .font(.dense(.caption2))
                 .foregroundStyle(.secondary)
@@ -128,6 +133,9 @@ struct SongShelvesView: View {
     let empty: String
     let onOpen: (SongIndex.Entry) -> Void
     let onPlay: ([SongIndex.Entry]) -> Void
+    /// A card tapped: the song's versions played. The shelf's songs in a
+    /// row are the ▶ at the end of its title (user, 2026-11-20).
+    let onListen: (SongIndex.Entry) -> Void
 
     @ObservedObject private var store = SongIndexStore.shared
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -167,11 +175,9 @@ struct SongShelvesView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 12) {
                                 ForEach(shelf.entries.prefix(Self.perShelf)) { entry in
-                                    Button { onOpen(entry) } label: {
-                                        SongCard(entry: entry, thumbnail: store.thumbnail(entry),
-                                                 width: sizeClass == .regular ? 200 : 150)
-                                    }
-                                    .buttonStyle(.plain)
+                                    SongCardButton(entry: entry, width: sizeClass == .regular ? 200 : 150,
+                                                   onListen: { onListen(entry) },
+                                                   onOpen: { onOpen(entry) })
                                 }
                             }
                             .padding(.horizontal, 16)
@@ -179,6 +185,43 @@ struct SongShelvesView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+/// A song card as the 찬양 tab's lenses show it. A tap plays it, as a
+/// video card does under 최신 — every lens's card going to the player,
+/// not some to the player and some to the song page (user, 2026-11-20) —
+/// with the song's other versions queued after. The song page is the ⓘ
+/// in the corner, or a long press.
+struct SongCardButton: View {
+    let entry: SongIndex.Entry
+    let width: CGFloat
+    let onListen: () -> Void
+    let onOpen: () -> Void
+
+    @ObservedObject private var store = SongIndexStore.shared
+
+    var body: some View {
+        Button(action: onListen) {
+            SongCard(entry: entry, thumbnail: store.thumbnail(entry), width: width)
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .topTrailing) {
+            Button(action: onOpen) {
+                Image(systemName: "info.circle.fill")
+                    .font(.system(size: 18))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Color.white, Color.black.opacity(0.55))
+                    .padding(6)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(entry.title) 곡 화면")
+        }
+        .contextMenu {
+            Button(action: onListen) { Label("듣기", systemImage: "play.fill") }
+            Button(action: onOpen) { Label("곡 화면", systemImage: "info.circle") }
         }
     }
 }
@@ -203,6 +246,8 @@ struct SongFinderSection: View {
     let query: SongQuery
     let onChange: (String) -> Void
     let onOpen: (SongIndex.Entry) -> Void
+    /// A card tapped: the song's versions played.
+    let onListen: (SongIndex.Entry) -> Void
 
     @ObservedObject private var store = SongIndexStore.shared
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -257,11 +302,9 @@ struct SongFinderSection: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(found.prefix(40)) { entry in
-                            Button { onOpen(entry) } label: {
-                                SongCard(entry: entry, thumbnail: store.thumbnail(entry),
-                                         width: sizeClass == .regular ? 200 : 150)
-                            }
-                            .buttonStyle(.plain)
+                            SongCardButton(entry: entry, width: sizeClass == .regular ? 200 : 150,
+                                           onListen: { onListen(entry) },
+                                           onOpen: { onOpen(entry) })
                         }
                     }
                     .padding(.horizontal, 16)

@@ -236,12 +236,14 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// The iPad's form sheet, sized to a width of its own; the iPhone's
-    /// sheet is full width either way.
+    /// The iPad's form sheet, sized to a width and height of its own — the
+    /// system keeps it inside the screen; the iPhone's sheet is full width
+    /// either way.
     @ViewBuilder
-    func widerFormOnIPad(_ width: CGFloat = 640) -> some View {
+    func widerFormOnIPad(width: CGFloat = 640, height: CGFloat? = nil) -> some View {
         if #available(iOS 18.0, *) {
-            frame(idealWidth: width).presentationSizing(.form.fitted(horizontal: true, vertical: false))
+            frame(idealWidth: width, idealHeight: height)
+                .presentationSizing(.form.fitted(horizontal: true, vertical: height != nil))
         } else {
             self
         }

@@ -18,7 +18,8 @@
 //  so no window opens over another; only the 원키·빠르기·태그 form is a
 //  sheet.
 //
-//  iPad: the six ways in two columns. iPhone: one column, same order.
+//  iPad: the four ways side by side in one row. iPhone: one column, same
+//  order.
 //
 
 import SwiftUI
@@ -278,47 +279,20 @@ struct SongPageView: View {
         }
     }
 
-    /// One team's video of the song.
-    private struct Version: Identifiable { let id: String; let label: String }
-
-    /// Every video of the song there is: the feed's, then each worship
-    /// team's in the catalog — each named by its team and year, so 「듣기」
-    /// says whose (user, 2026-11-19: 「팀영상? 우리팀? 워십팀?」).
-    private func versions(_ entry: SongIndex.Entry) -> [Version] {
-        var out: [Version] = []
-        func year(_ date: Date?) -> String? {
-            date.map { Calendar.current.component(.year, from: $0) }.flatMap { $0 > 1990 ? String($0) : nil }
-        }
-        func add(_ id: String, _ parts: [String?]) {
-            guard !out.contains(where: { $0.id == id }) else { return }
-            let label = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-            out.append(Version(id: id, label: label.isEmpty ? "영상" : label))
-        }
-        for id in entry.videos {
-            let facts = store.videos[id]
-            add(id, [facts?.channel, year(facts?.published)])
-        }
-        if let catalog = SongCatalog.bundled, let song = entry.catalogID.flatMap(catalog.song) {
-            for sung in (song.sung ?? []).sorted(by: { ($0.year ?? 0) > ($1.year ?? 0) }) {
-                add(sung.video, [catalog.sources[sung.ch]?.name, sung.year.map(String.init)])
-            }
-        }
-        return out
-    }
-
     @ViewBuilder
     private func listen(_ entry: SongIndex.Entry) -> some View {
-        let all = versions(entry)
+        let all = store.versions(entry)
         // Whichever is picked, every version goes to the player as one
         // queue starting there — the next team's is a swipe away (user,
         // 2026-11-19).
-        let play = { (version: Version) in
+        let play = { (version: SongVersion) in
             listen(queue: all.map { store.playable($0.id, title: entry.title) },
                    startIndex: all.firstIndex { $0.id == version.id } ?? 0, purpose: .worship, curated: true)
         }
         if all.count == 1, let only = all.first {
             Button { play(only) } label: { Label("듣기 · \(only.label)", systemImage: "play.fill") }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
+                .fontWeight(.semibold)
         } else if !all.isEmpty {
             Menu {
                 Section("어느 팀의 영상으로 들을까요") {
@@ -329,7 +303,10 @@ struct SongPageView: View {
             } label: {
                 Label("듣기 · \(all.count)개", systemImage: "play.fill")
             }
-            .buttonStyle(.borderedProminent)
+            // Like the buttons beside it, only bolder: filled in the
+            // accent, its words were hard to read (user, 2026-11-20).
+            .buttonStyle(.bordered)
+            .fontWeight(.semibold)
         }
     }
 
@@ -458,9 +435,9 @@ struct SongPageView: View {
     }
 
     private func ways(_ entry: SongIndex.Entry) -> some View {
-        let columns = sizeClass == .regular
-            ? [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)]
-            : [GridItem(.flexible(), alignment: .top)]
+        // iPad: one row of four (user, 2026-11-20); iPhone: one column.
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top),
+                            count: sizeClass == .regular ? SongIndex.Built.Direction.shown.count : 1)
         return VStack(alignment: .leading, spacing: 10) {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
                 ForEach(groups(entry), id: \.direction) { group in

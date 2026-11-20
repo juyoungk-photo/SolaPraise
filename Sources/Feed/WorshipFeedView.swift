@@ -121,10 +121,11 @@ struct WorshipFeedView: View {
                 .sheet(isPresented: $showSettle) { SongSettleSheet() }
                 .sheet(item: $addTarget) { AddToPlaylistSheet(video: $0) }
                 .sheet(item: $openedSong) {
-                    // iPad: the form-sized window, a little wider so the
-                    // ways sit two to a row (user, 2026-11-19: the smaller
-                    // window feels natural).
-                    SongPageView(start: $0.id).widerFormOnIPad()
+                    // iPad: a window over the tab rather than the whole
+                    // page (user, 2026-11-19: the smaller window feels
+                    // natural), wide enough for the four ways in one row
+                    // and taller than the form sheet (user, 2026-11-20).
+                    SongPageView(start: $0.id).widerFormOnIPad(width: 760, height: 960)
                 }
                 .sheet(isPresented: $showsFlow) { SongFlowView() }
                 // Song Map's columns want the width: a page on iPad, not a
@@ -547,7 +548,8 @@ struct WorshipFeedView: View {
             LazyVStack(alignment: .leading, spacing: 22) {
                 let asked = SongQuery.parse(trimmedSearch)
                 if asked.isFaceted {
-                    SongFinderSection(query: asked, onChange: { searchText = $0 }, onOpen: { openedSong = $0 })
+                    SongFinderSection(query: asked, onChange: { searchText = $0 }, onOpen: { openedSong = $0 },
+                                      onListen: listen)
                 }
                 let local = localMatches
                 if !local.isEmpty {
@@ -706,8 +708,18 @@ struct WorshipFeedView: View {
                                 let queue = songIndex.queue(entries)
                                 guard !queue.isEmpty else { return }
                                 host.play(queue: queue, startIndex: 0, purpose: .worship)
-                            })
+                            },
+                            onListen: listen)
         }
+    }
+
+    /// A song card tapped: every version of the song as one queue, as the
+    /// song page's 「듣기」 plays it — the shelf's songs in a row are its ▶
+    /// (user, 2026-11-20). A song with no video opens its page.
+    private func listen(_ entry: SongIndex.Entry) {
+        let queue = songIndex.versions(entry).map { songIndex.playable($0.id, title: entry.title) }
+        guard !queue.isEmpty else { openedSong = entry; return }
+        host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
     }
 
     private var emptyLens: String {
