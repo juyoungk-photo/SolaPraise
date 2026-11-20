@@ -51,6 +51,11 @@ struct StudioView: View {
 
     private enum ImportKind { case audio, score }
     @State private var importing: ImportKind?
+    /// What the open importer was opened for. Kept apart from `importing`:
+    /// the picker's closing sets that to nil, and on iOS 26 it closes
+    /// before the files are handed over — picked charts were then taken
+    /// for audio and nothing was added.
+    @State private var importKind: ImportKind = .score
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showPhotos = false
     @State private var renaming: LocalScores.Item?
@@ -145,7 +150,7 @@ struct StudioView: View {
             allowedContentTypes: importing == .score ? [.pdf, .image] : [.audio, .mp3, .wav, .mpeg4Audio],
             allowsMultipleSelection: importing == .score
         ) { result in
-            let kind = importing
+            let kind = importKind
             importing = nil
             guard case .success(let urls) = result, !urls.isEmpty else { return }
             if kind == .score {
@@ -174,7 +179,7 @@ struct StudioView: View {
     private var scoresSection: some View {
         Section {
             HStack(spacing: 10) {
-                Button { importing = .score } label: {
+                Button { importKind = .score; importing = .score } label: {
                     Label("파일", systemImage: "doc.badge.plus")
                         .frame(maxWidth: .infinity)
                 }
@@ -265,6 +270,7 @@ struct StudioView: View {
             }
 
             Button {
+                importKind = .audio
                 importing = .audio
             } label: {
                 VStack(alignment: .leading, spacing: 6) {

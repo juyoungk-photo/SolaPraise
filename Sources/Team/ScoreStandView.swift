@@ -2731,7 +2731,7 @@ final class ScoreStandModel: ObservableObject {
         // A reading by an older recogniser is dropped unless someone fixed
         // it by hand — then their corrections win over any new reading.
         var saved = ScoreEditStore.load(item.id)
-        if let old = saved, !old.edited, old.version != ScoreRecognition.version { saved = nil }
+        if let old = saved, !old.edited, old.imported != true, old.version != ScoreRecognition.version { saved = nil }
         // The pages only: what is shown at once. Chords come from a kept
         // reading, or are read when a key change, 코드표 or 편집 asks.
         #if DEBUG
@@ -4142,26 +4142,28 @@ final class ScoreStandModel: ObservableObject {
         }
         let wanted = item.pages ?? Array(0..<source.pageCount)
         let out = PDFDocument()
+        // Where it came from goes with it: brought into 작업실 elsewhere, it
+        // replaces that device's copy, and its corrections find their page.
+        if let stamp = ChartAnnotations.stamp(of: source) { ChartAnnotations.stamp(out, stamp) }
         for (part, index) in wanted.enumerated() {
             guard let page = source.page(at: index)?.copy() as? PDFPage else { continue }
+            ChartAnnotations.clear(page)
             let bounds = page.bounds(for: .mediaBox)
             let chords = state.pages.indices.contains(part) ? state.pages[part].chords : []
-            for chord in chords where chord.userAdded || chord.corrected == true || chord.offset != .zero {
-                let placed = chord.placed
-                let rect = CGRect(x: bounds.minX + placed.minX * bounds.width,
-                                  y: bounds.maxY - placed.maxY * bounds.height,
-                                  width: placed.width * bounds.width, height: placed.height * bounds.height)
-                    .insetBy(dx: -2, dy: -1)
-                let annotation = PDFAnnotation(bounds: rect, forType: .freeText, withProperties: nil)
-                annotation.contents = chord.original
-                annotation.font = UIFont.boldSystemFont(ofSize: max(6, rect.height * 0.75))
+            // Corrections shown over the printed chords; the rest of the
+            // reading hidden, so this app opens the file already read.
+            for chord in chords {
+                let changed = chord.userAdded || chord.corrected == true || chord.offset != .zero
+                let mark = ChartAnnotations.Chord(text: chord.original, box: chord.placed, corrected: changed)
+                guard changed else {
+                    page.addAnnotation(ChartAnnotations.hidden(mark, in: bounds))
+                    continue
+                }
+                let annotation = ChartAnnotations.shown(mark, in: bounds)
+                annotation.font = UIFont.boldSystemFont(ofSize: max(6, annotation.bounds.height * 0.75))
                 annotation.fontColor = .black
                 annotation.color = .white
                 annotation.alignment = .center
-                let border = PDFBorder()
-                border.lineWidth = 0
-                annotation.border = border
-                annotation.userName = "SolaPraise"
                 page.addAnnotation(annotation)
             }
             // The marks drawn by hand, as ink annotations — one width a
@@ -4487,6 +4489,10 @@ enum ScoreEditStore {
         /// When it was last corrected by hand, here or on a stand in the
         /// room: of two charts of one song, the later is the room's.
         var correctedAt: Date? = nil
+        /// Brought in with the chart — an answer key's chords, or a chart
+        /// exported from another device (ChartAnnotations). Kept through a
+        /// new recogniser, like a correction: it was never this app's guess.
+        var imported: Bool? = nil
     }
 
     private static var folder: URL? {
@@ -4544,6 +4550,11 @@ enum ScoreFileCache {
 
     static func has(_ id: String) -> Bool {
         ScoreEditStore.file(id, in: folder).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+    }
+
+    /// A chart replaced on this device: the next opening takes the new file.
+    static func remove(_ id: String) {
+        if let url = ScoreEditStore.file(id, in: folder) { try? FileManager.default.removeItem(at: url) }
     }
 
     /// A chart, not what Drive sends in its place for a file not shared by

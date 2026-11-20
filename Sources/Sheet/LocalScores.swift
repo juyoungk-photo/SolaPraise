@@ -18,6 +18,7 @@
 
 import Foundation
 import UIKit
+import PDFKit
 
 @MainActor
 final class LocalScores: ObservableObject {
@@ -28,6 +29,9 @@ final class LocalScores: ObservableObject {
         let file: String
         var title: String
         let addedAt: Date
+        /// Where the chart came from, when its PDF says (ChartAnnotations):
+        /// the same chart brought in again replaces this one.
+        var stamp: ChartAnnotations.Stamp? = nil
     }
 
     @Published private(set) var items: [Item] = []
@@ -64,10 +68,64 @@ final class LocalScores: ObservableObject {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: source) else { return nil }
-        let title = source.deletingPathExtension().lastPathComponent
-        if source.pathExtension.lowercased() == "pdf" { return add(data: data, extension: "pdf", title: title) }
+        // A Mac writes file names decomposed (ㅇ+ㅝ+ㄴ); kept composed, as typed.
+        let title = source.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping
+        if source.pathExtension.lowercased() == "pdf" { return add(pdf: data, title: title) }
         guard let jpeg = Self.chartJPEG(data) else { return nil }
         return add(data: jpeg, extension: "jpg", title: title)
+    }
+
+    /// A PDF, with what it carries of this app's (ChartAnnotations): its
+    /// chords — an answer key, or a chart exported from another device —
+    /// start the stand off instead of a reading, and a chart brought in
+    /// again replaces its first copy, unless that one was corrected here.
+    @discardableResult
+    func add(pdf data: Data, title: String) -> Item? {
+        guard let document = PDFDocument(data: data) else { return add(data: data, extension: "pdf", title: title) }
+        let stamp = ChartAnnotations.stamp(of: document)
+        let pages = ChartAnnotations.chords(in: document)
+        // Kept as printed: the stand draws its own chords over the page.
+        var stored = data
+        if pages != nil {
+            for index in 0..<document.pageCount { document.page(at: index).map(ChartAnnotations.clear) }
+            stored = document.dataRepresentation() ?? data
+        }
+        var item: Item
+        if let stamp, let index = items.firstIndex(where: { $0.stamp?.id == stamp.id }),
+           (items[index].file as NSString).pathExtension.lowercased() == "pdf" {
+            item = items[index]
+            let key = standItem(for: item).id
+            // Corrected here by hand: those corrections stay, and so does the file they are on.
+            if let kept = ScoreEditStore.load(key), kept.edited, kept.imported != true { return item }
+            guard (try? stored.write(to: url(for: item), options: .atomic)) != nil else { return nil }
+            ScoreFileCache.remove(key)
+            ScoreEditStore.remove(key)
+            items[index].stamp = stamp
+            save()
+        } else {
+            guard let added = add(data: stored, extension: "pdf", title: title) else { return nil }
+            item = added
+            if let stamp, let index = items.firstIndex(where: { $0.id == added.id }) {
+                items[index].stamp = stamp
+                item = items[index]
+                save()
+            }
+        }
+        if let pages { seed(pages, for: item) }
+        return item
+    }
+
+    /// The chords a PDF brought, kept as this chart's reading: an answer
+    /// key outlives a new recogniser (ScoreEditStore.Saved.imported);
+    /// chords corrected by hand on another device come as corrections.
+    private func seed(_ pages: [[ChartAnnotations.Chord]], for item: Item) {
+        let chords = pages.map { page in
+            page.map { ScoreChord(original: $0.text, box: $0.box, corrected: $0.corrected ? true : nil) }
+        }
+        let corrected = pages.joined().contains { $0.corrected }
+        ScoreEditStore.write(.init(pages: chords, edited: corrected, version: ScoreRecognition.version,
+                                   marksCorrections: true, correctedAt: corrected ? Date() : nil, imported: true),
+                             for: standItem(for: item).id)
     }
 
     /// A photo: stored as a JPEG, whatever the camera wrote.
@@ -87,6 +145,34 @@ final class LocalScores: ObservableObject {
         items.append(item)
         save()
         return item
+    }
+
+    // MARK: - Charts of a catalog song
+
+    /// The charts here a catalog song has, by the catalog's own rule: the
+    /// title as the file named it, less what is in its parentheses — key,
+    /// version, songbook number (「가나다 (가나워십 · C 원키)」).
+    func charts(of song: SongCatalog.Song, in catalog: SongCatalog) -> [Item] {
+        if catalogIndex == nil {
+            var index: [String: [UUID]] = [:]
+            for item in items {
+                if let found = catalog.match(item.title) { index[found.song.id, default: []].append(item.id) }
+            }
+            catalogIndex = index
+        }
+        let ids = catalogIndex?[song.id] ?? []
+        return items.filter { ids.contains($0.id) }
+    }
+
+    /// Rebuilt when the list changes.
+    private var catalogIndex: [String: [UUID]]?
+
+    /// What a chart's title says beside the song: 「가나워십 · C 원키」.
+    static func versionLabel(_ title: String) -> String? {
+        guard let open = title.lastIndex(of: "("), title.hasSuffix(")") else { return nil }
+        let inside = title[title.index(after: open)..<title.index(before: title.endIndex)]
+            .trimmingCharacters(in: .whitespaces)
+        return inside.isEmpty ? nil : inside
     }
 
     // MARK: - Changing the list
@@ -118,9 +204,11 @@ final class LocalScores: ObservableObject {
               let stored = try? JSONDecoder().decode([Item].self, from: data) else { items = []; return }
         // A file removed behind the app's back is not offered.
         items = stored.filter { FileManager.default.fileExists(atPath: url(for: $0).path) }
+        catalogIndex = nil
     }
 
     private func save() {
+        catalogIndex = nil
         guard let data = try? JSONEncoder().encode(items) else { return }
         try? data.write(to: indexURL, options: .atomic)
     }

@@ -38,6 +38,16 @@ struct SongCatalogPanel: View {
     var showsLinks = true
     var heading = "찬양 카탈로그"
 
+    @ObservedObject private var scores = LocalScores.shared
+    /// A chart from 작업실 opened on the stand.
+    @State private var stand: StandChart?
+
+    private struct StandChart: Identifiable {
+        let id = UUID()
+        let item: ScoreStandItem
+        let title: String
+    }
+
     var body: some View {
         if let catalog, let song = songID.flatMap(catalog.song) ?? catalog.match(title)?.song {
             content(catalog, song)
@@ -62,6 +72,7 @@ struct SongCatalogPanel: View {
             }
             facts(catalog, song)
             keys(song)
+            studioCharts(catalog, song)
             if showsLinks, !related.isEmpty { links(related) }
             let pages = catalog.refs(song)
             if !pages.isEmpty {
@@ -80,6 +91,34 @@ struct SongCatalogPanel: View {
                 .foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 16)
+    }
+
+    // MARK: - 작업실 악보
+
+    /// The song's charts this device keeps in 작업실 — brought in from
+    /// Files, named by the song — each a tap from the stand: no searching
+    /// the web for a chart the device already has.
+    @ViewBuilder
+    private func studioCharts(_ catalog: SongCatalog, _ song: SongCatalog.Song) -> some View {
+        let charts = scores.charts(of: song, in: catalog)
+        if !charts.isEmpty {
+            ChipFlow(spacing: 6) {
+                ForEach(charts) { item in
+                    Button {
+                        stand = StandChart(item: scores.standItem(for: item), title: song.title)
+                    } label: {
+                        Label(["작업실 악보", LocalScores.versionLabel(item.title)].compactMap { $0 }
+                                .joined(separator: " · "),
+                              systemImage: "music.note.list")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .font(.dense(.subheadline))
+                }
+            }
+            .fullScreenCover(item: $stand) { chart in
+                ScoreStandView(items: [chart.item], setTitle: chart.title)
+            }
+        }
     }
 
     // MARK: - Facts
