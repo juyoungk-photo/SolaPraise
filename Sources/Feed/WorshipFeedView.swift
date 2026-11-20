@@ -133,6 +133,12 @@ struct WorshipFeedView: View {
                 .feedRefreshable { await refresh() }
                 .task { await refreshIfNeeded() }
                 .task(id: indexKey) { updateSongIndex() }
+                // The team's 곡 정보 (the sheet's hidden 곡정보 tab), read once
+                // the team is, and again when who this is changes.
+                .task(id: "\(team.services.count)|\(team.isSignedUpMember)") {
+                    notes.configure(team: team)
+                    await notes.refresh()
+                }
                 #if DEBUG
                 // -uiTestOpenSong: the first song with videos opens in its
                 // 별자리 once the index is built; -uiTestNote opens its note.
@@ -164,10 +170,13 @@ struct WorshipFeedView: View {
             // The leader's word on many songs at once: 빠르기 and 주제.
             // 「What else is in G?」 is the 키 lens.
             // Not the metronome: at toolbar size it read as a warning sign.
-            Button { showSettle = true } label: {
-                Image(systemName: "checklist")
+            // Only for the signed up: it writes the team's 곡 정보.
+            if team.isSignedUpMember {
+                Button { showSettle = true } label: {
+                    Image(systemName: "checklist")
+                }
+                .accessibilityLabel("주제·빠르기 정하기")
             }
-            .accessibilityLabel("주제·빠르기 정하기")
 
             Button { showAddPlaylist = true } label: {
                 Image(systemName: "text.badge.plus")

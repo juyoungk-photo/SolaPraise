@@ -32,6 +32,7 @@ struct SongPageView: View {
     @ObservedObject private var store = SongIndexStore.shared
     @ObservedObject private var draft = SongDraft.shared
     @ObservedObject private var notes = SongNoteStore.shared
+    @EnvironmentObject private var team: TeamStore
     @Environment(\.playerActions) private var host: PlayerHost!
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -246,12 +247,15 @@ struct SongPageView: View {
                     Label("예배에 넣기", systemImage: "calendar.badge.plus")
                 }
                 .buttonStyle(.bordered)
-                // The leader's word: 원키 · 빠르기 · 태그, kept on this device,
-                // the suggested themes already in the tag field.
-                Button { editing = notes.note(for: entry.title) ?? SongNote(title: entry.title) } label: {
-                    Label(entry.suggestedThemes.isEmpty ? "원키·빠르기·태그" : "주제 확정", systemImage: "checkmark.seal")
+                // The team's word: 원키 · 빠르기 · 태그, saved to its 곡 정보,
+                // the suggested themes already in the tag field. Only for
+                // the signed up, as the sheet is theirs to write.
+                if team.isSignedUpMember {
+                    Button { editing = notes.note(for: entry.title) ?? SongNote(title: entry.title) } label: {
+                        Label(entry.suggestedThemes.isEmpty ? "원키·빠르기·태그" : "주제 확정", systemImage: "checkmark.seal")
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
             }
             .font(.dense(.subheadline))
         }

@@ -2456,6 +2456,53 @@ final class TeamStore: ObservableObject {
                           url: file.url, addedBy: "")
     }
 
+    // MARK: - The 곡정보 tab
+
+    private var hasSongInfoTab = false
+
+    /// Every song's latest 원키·빠르기·태그 saved by the team, or nil when
+    /// the sheet could not be read; empty when the tab is not made yet.
+    func readSongInfo() async -> [(songID: String, catalogID: String?, note: SongNote)]? {
+        guard let client, let sheetId = TeamSheetSource.current else { return nil }
+        do {
+            guard try await client.tabTitles(sheetId: sheetId).contains(SongInfoTab.tab) else { return [] }
+            hasSongInfoTab = true
+            return SongInfoTab.notes(from: try await client.readTable(sheetId: sheetId, tab: SongInfoTab.tab))
+        } catch {
+            return nil
+        }
+    }
+
+    /// Saves to the tab, one row each, appended — never written over, so
+    /// two members saving at once both land. Only for the signed up
+    /// (isSignedUpMember). The tab is made the first time, and hidden.
+    func writeSongInfo(_ saves: [(note: SongNote, songID: String, catalogID: String?)]) async -> String? {
+        guard isSignedUpMember else { return "예배 신청을 한 팀원만 곡 정보를 고칠 수 있습니다" }
+        guard let client, let sheetId = TeamSheetSource.current else { return "팀 시트가 연결되어 있지 않습니다" }
+        let who = lastActingEmail.flatMap { rosterName(for: $0) } ?? lastActingEmail ?? ""
+        let at = TeamSheet.dateFormatter.string(from: Date())
+        do {
+            if !hasSongInfoTab, !(try await client.tabTitles(sheetId: sheetId)).contains(SongInfoTab.tab) {
+                try await client.addSheet(sheetId: sheetId, title: SongInfoTab.tab)
+                let last = TeamSheet.columnLetter(SongInfoTab.header.count - 1)
+                try await client.write(sheetId: sheetId, range: "\(SongInfoTab.tab)!A1:\(last)1", row: SongInfoTab.header)
+                if let gid = try await client.tabGid(sheetId: sheetId, title: SongInfoTab.tab) {
+                    try? await client.formatUpdate(sheetId: sheetId, requests: [[
+                        "updateSheetProperties": ["properties": ["sheetId": gid, "hidden": true], "fields": "hidden"]
+                    ]])
+                }
+            }
+            hasSongInfoTab = true
+            let rows = saves.map { SongInfoTab.row($0.note, songID: $0.songID, catalogID: $0.catalogID, by: who, at: at) }
+            _ = try await client.appendRows(sheetId: sheetId, tab: SongInfoTab.tab, rows: rows)
+            return nil
+        } catch SheetsClient.SheetsError.http(403, _) {
+            return "이 계정은 팀 시트를 고칠 수 없습니다"
+        } catch {
+            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
     // MARK: - The 교정 tab
 
     /// What a write came to: the writing it is (「tab#3」), and the row as

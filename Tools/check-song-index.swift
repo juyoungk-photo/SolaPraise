@@ -348,6 +348,20 @@ enum CheckSongIndex {
         expect(sound.allSatisfy { $0.why.contains("→") }, "the sound way says the keys: \(sound.map(\.why))")
         expect(built.steps(.confession, from: dawn!.id).allSatisfy { !$0.why.isEmpty }, "the same confession names it")
 
+        // MARK: The 곡정보 tab (2026-11-19)
+
+        let saved = SongInfoTab.notes(from: [
+            SongInfoTab.header,
+            SongInfoTab.row(SongNote(title: "새벽의 노래", key: "G", tempo: "빠름"), songID: "새벽의노래", catalogID: "c1", by: "가", at: "1"),
+            [],
+            SongInfoTab.row(SongNote(title: "바람의 기도", tags: ["감사"]), songID: "바람의기도", catalogID: nil, by: "나", at: "2"),
+            SongInfoTab.row(SongNote(title: "새벽의 노래", key: "A", tempo: "빠름", tags: ["감사", "기쁨"]), songID: "새벽의노래", catalogID: "c1", by: "나", at: "3"),
+        ])
+        expect(saved.map(\.songID) == ["새벽의노래", "바람의기도"], "each song once, header and blanks left out: \(saved.map(\.songID))")
+        expect(saved.first?.note == SongNote(title: "새벽의 노래", key: "A", tempo: "빠름", tags: ["감사", "기쁨"]),
+               "the latest save of a song is what it is")
+        expect(saved.first?.catalogID == "c1" && saved.last?.catalogID == nil, "the catalog's id kept where there is one")
+
         if failures == 0 { print("all song index checks passed") } else { print("\(failures) failed"); exit(1) }
     }
 }

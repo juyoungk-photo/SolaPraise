@@ -2,8 +2,9 @@
 //  SongNoteSheet.swift
 //  SolaPraise
 //
-//  One song's 원키, 빠르기 and 태그, as the leader says them — kept on
-//  this device (SongNoteStore) on 「저장」. The keys already known of the
+//  One song's 원키, 빠르기 and 태그, as a signed-up member says them —
+//  saved to the team's 곡 정보 (SongNoteStore, the sheet's hidden 곡정보
+//  tab) on 「저장」. The keys already known of the
 //  song, and where each came from, are shown to choose from.
 //
 //  One layout on both devices: a form, phone-width in an iPad sheet.
@@ -58,7 +59,7 @@ struct SongNoteSheet: View {
                     }
                 }
                 Section {
-                    Text("이 기기에만 저장됩니다. 곡을 고르고 이어 주는 데 씁니다.")
+                    Text("저장하면 팀 곡 정보가 되어, 예배를 신청한 팀원 모두의 앱에 보이고 찬양 카탈로그에도 들어갑니다.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -71,8 +72,15 @@ struct SongNoteSheet: View {
                     Button("저장") {
                         var edited = note
                         edited.tags = SongNote.tags(tags)
-                        store.save(edited)
                         dismiss()
+                        Task {
+                            if let failure = await store.save(edited) {
+                                Toast.shared.show("이 기기에만 남겼습니다 — \(failure)",
+                                                  symbol: "exclamationmark.triangle.fill", tint: .orange)
+                            } else {
+                                Toast.shared.show("팀 곡 정보에 저장했습니다")
+                            }
+                        }
                     }
                 }
             }

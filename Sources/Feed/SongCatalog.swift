@@ -150,6 +150,9 @@ struct SongCatalog {
         /// one is named, arrangers with the composer.
         let credit: Credit?
         let refs: [Ref]?
+        /// The team's 곡 정보 folded in (SongInfoTab): its 빠르기 and tags.
+        let tempo: String?
+        let tags: [String]?
 
         /// Every name the song goes by, its title first.
         var names: [String] { [title] + (variants ?? []) + (english ?? []) }

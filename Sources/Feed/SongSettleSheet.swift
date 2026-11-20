@@ -6,7 +6,7 @@
 //  sung first — each with its 빠르기 to tap and its themes: the ones the
 //  leader said, solid, and the ones the app read from titles and lyrics,
 //  dashed, to take or leave. Nothing is kept until 「N곡 저장」, and then
-//  all at once, on this device (SongNoteStore).
+//  all at once, to the team's 곡 정보 (SongNoteStore).
 //
 //  WHY: 빠르기 is what the 흐름 and 「빠른 G」 need most, and nothing but
 //  the leader can say it; a theme could be confirmed only one song at a
@@ -45,7 +45,7 @@ struct SongSettleSheet: View {
                     }
                     .pickerStyle(.segmented)
                 } footer: {
-                    Text("점선은 앱이 제목과 가사에서 읽은 제안입니다. 눌러서 받으면 실선이 됩니다. 이 기기에만 저장됩니다.")
+                    Text("점선은 앱이 제목과 가사에서 읽은 제안입니다. 눌러서 받으면 실선이 됩니다. 저장하면 팀 곡 정보가 되어 모두의 앱에 보입니다.")
                 }
                 let entries = shown.compactMap { index.built.entry($0) }
                 if entries.isEmpty {
@@ -115,9 +115,15 @@ struct SongSettleSheet: View {
     }
 
     private func save() {
-        notes.save(Array(edits.values))
-        Toast.shared.show("\(edits.count)곡을 정했습니다")
+        let changed = Array(edits.values)
         edits = [:]
+        Task {
+            if let failure = await notes.save(changed) {
+                Toast.shared.show("이 기기에만 남겼습니다 — \(failure)", symbol: "exclamationmark.triangle.fill", tint: .orange)
+            } else {
+                Toast.shared.show("\(changed.count)곡을 팀 곡 정보에 저장했습니다")
+            }
+        }
     }
 }
 

@@ -1012,6 +1012,53 @@ def hymn_credit(record):
     return credit or None
 
 
+def apply_song_info(config, songs, review):
+    """The team's 곡 정보 — the team sheet's hidden 곡정보 tab, exported as
+    JSON rows or CSV — laid over the songs: a 원키, a 빠르기 and tags a
+    signed-up member saved in the app (SongInfoTab). Each song's latest
+    row counts; matched by title, as the app's song id is the title
+    without spacing. A row naming no song here is reported, not added."""
+    spec = config.get("song_info")
+    path = at(config, spec["file"]) if spec else None
+    if not path or not os.path.exists(path):
+        return 0
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    try:
+        rows = json.loads(text)
+    except ValueError:
+        rows = list(csv.reader(text.splitlines()))
+    latest, order = {}, []
+    for row in rows:
+        cells = [str(c).strip() for c in row] + [""] * 8
+        song_id, title = cells[0], cells[2]
+        if not song_id or song_id == "곡 id" or not title:
+            continue
+        if song_id not in latest:
+            order.append(song_id)
+        latest[song_id] = {"title": title, "key": cells[3], "tempo": cells[4],
+                           "tags": [t.strip() for t in re.split(r"[,#·]", cells[5]) if t.strip()]}
+    by_name = {}
+    for song in songs:
+        for name in [song["title"]] + song.get("variants", []):
+            by_name.setdefault(norm(name), song)
+    applied = 0
+    for song_id in order:
+        info = latest[song_id]
+        song = by_name.get(norm(info["title"])) or by_name.get(norm(song_id))
+        if song is None:
+            review.append(f"song info, no song: {info['title']}")
+            continue
+        if info["key"]:
+            song["originalKey"] = info["key"]
+        if info["tempo"]:
+            song["tempo"] = info["tempo"]
+        if info["tags"]:
+            song["tags"] = info["tags"]
+        applied += 1
+    return applied
+
+
 def load_hymnal(config, review):
     spec = config.get("hymnal")
     path = at(config, spec["file"]) if spec else None
@@ -1549,6 +1596,11 @@ def cmd_build(config, out_path):
         if medleys.get(old):
             song["medley"] = sorted({old_index[o] for o in medleys[old]})
         del song["_ids"]
+
+    # --- The team's 곡 정보, over everything collected.
+    applied = apply_song_info(config, songs, review)
+    if applied:
+        review.append(f"song info applied: {applied}")
 
     sources = []
     for blog in config["blogs"]:

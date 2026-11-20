@@ -256,6 +256,15 @@ extension SongIndex.Built {
             if entries[i].otherKeys[.catalog] == nil, let key = catalog.lentKey(song).flatMap(SongKey.init) {
                 entries[i].otherKeys[.catalog] = key
             }
+            // The team's 곡 정보 the catalog was built with, under what this
+            // device has read since: a 빠르기, themes the team confirmed.
+            if entries[i].tempo == nil, let pace = song.tempo.flatMap({ Tempo($0) }) { entries[i].tempo = pace }
+            for tag in song.tags ?? [] {
+                if let theme = SongThemes.theme(forTag: tag), !entries[i].confirmedThemes.contains(theme.name) {
+                    entries[i].confirmedThemes.append(theme.name)
+                    entries[i].suggestedThemes.removeAll { $0 == theme.name }
+                }
+            }
         }
     }
 
