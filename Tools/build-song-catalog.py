@@ -540,7 +540,7 @@ def read_head(lines, number_title=False, number=None):
         for line in lines:
             m = re.match(r"^\s*(\d{1,3})\s*[.,]\s*(.+)$", line["text"])
             if not m and number is not None:
-                # 「276나를 향한…」「85 일어나라…」: the page's own number,
+                # 「12가나다 노래」「12 가나다 노래」: the page's own number,
                 # printed onto the title with no stop after it.
                 m = re.match(r"^\s*(%d)\s*(?=[가-힣])(.+)$" % number, line["text"])
             if m and hangul(m.group(2)) >= 2 and line["y"] < 0.06:
@@ -1205,6 +1205,37 @@ def cmd_build(config, out_path):
                              "signature": signature(chords, key) if key else None, "number": number,
                              "page": stem})
 
+    # --- Songbooks known by their index alone: a number and a title for each
+    # song, no pages (a published index of a songbook). Nothing but the title and where the
+    # book numbers it; a title written solid gives way to a spaced one from
+    # anywhere else.
+    for index in config.get("indexes", []):
+        path = at(config, index["file"])
+        if not os.path.exists(path):
+            review.append(f"no index file: {index['id']}")
+            continue
+        with open(path, encoding="utf-8") as f:
+            records = [json.loads(line) for line in f if line.strip()]
+        # Two numbers of one book are two songs, whatever their titles: a
+        # title the book gives more than once — 「주님의 노래」 — names
+        # none of them, so each goes by its first line, else stays alone.
+        shared = Counter(norm(r["title"]) for r in records)
+        for record in records:
+            title = tidy(record["title"])
+            # A second name as short as a title; a longer one is the song's
+            # first line, and lyrics are not kept.
+            alts = [tidy(a) for a in record.get("alts", []) if tidy(a) and len(norm(a)) <= 12]
+            if shared[norm(title)] > 1:
+                firsts = [a for a in alts if shared[norm(a)] <= 1 and norm(a) != norm(title)]
+                title, alts = (firsts[0], []) if firsts else (f"{title} ({index['short']} {record['no']})", [])
+            if hangul(title) + latin(title) < 2:
+                continue
+            mentions.append({"src": index["id"], "post": None, "group": None, "title": title,
+                             "alts": alts, "artists": [],
+                             "hymn": None, "keys": [], "orig": [], "english": [], "by": [], "translated": [],
+                             "scripture": [], "medley": False, "draft_key": None, "signature": None,
+                             "number": record["no"], "page": None, "index": True})
+
     # --- Worship channels: albums and collections (collect-album-tracks.swift)
     channels = {}
     albums_file = at(config, config["albums"]["file"]) if config.get("albums") else None
@@ -1378,7 +1409,7 @@ def cmd_build(config, out_path):
         charts = []
         channel_ids = {c["id"] for c in channels.values()}
         for m in sorted(group, key=lambda m: (m["src"], m["post"] or 0, m.get("page") or "")):
-            if m["src"] in channel_ids or m.get("reference"):
+            if m["src"] in channel_ids or m.get("reference") or m.get("index"):
                 continue
             entry = {"src": m["src"]}
             if m["post"] is not None:
@@ -1415,7 +1446,7 @@ def cmd_build(config, out_path):
         if orig: song["originalKey"] = orig.most_common(1)[0][0]
         books = [{"book": book, "no": no} for m in group for book, no in m.get("places", [])]
         books += [{"book": m["src"], "no": m["number"]} if m["number"] else {"book": m["src"]}
-                  for m in group if m["src"] in [b["id"] for b in config["books"]]]
+                  for m in group if m["src"] in [b["id"] for b in config["books"]] or m.get("index")]
         if books: song["books"] = books
         ccli = next((m["ccli"] for m in group if m.get("ccli")), None)
         if ccli: song["ccli"] = ccli
@@ -1486,7 +1517,7 @@ def cmd_build(config, out_path):
     for blog in config["blogs"]:
         sources.append({"id": blog["id"], "kind": "blog", "name": blog["name"],
                         **({"postURL": blog["post_url"]} if blog.get("post_url") else {})})
-    for book in config["books"]:
+    for book in config["books"] + config.get("indexes", []):
         sources.append({"id": book["id"], "kind": "book", "name": book["name"], "short": book.get("short", book["name"])})
 
     for channel in channels.values():

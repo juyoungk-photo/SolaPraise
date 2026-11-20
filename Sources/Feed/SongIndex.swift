@@ -209,7 +209,7 @@ enum SongIndex {
     }
 
     /// The songs a video's title or a set list's line names, each alone:
-    /// 「소원+밀알」 and 「먼저 그 나라와 & 하나님의 공의」 are two. None for
+    /// 「새벽의 노래+바람의 기도」 and 「새벽의 노래 & 바람의 기도」 are two. None for
     /// a part of the service (「광고」「축도」「곽○○ 목사」), a caption or a
     /// question, a dated meeting.
     static func songParts(_ raw: String, channel: String?) -> [String] {
