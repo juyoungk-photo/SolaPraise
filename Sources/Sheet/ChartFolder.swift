@@ -9,7 +9,8 @@
 //
 //  OPTIONAL, AND SILENT WHEN NOT SET UP: nothing asks for it and nothing
 //  changes without it. Someone who never connects a folder sees the app
-//  exactly as before; the folder is connected once, from 작업실, and the
+//  exactly as before — no row, no button, no note. The folder is connected
+//  once, from the 「파일」 button's menu in 작업실 (press and hold), and the
 //  app keeps a security-scoped bookmark to it (no sign-in: iCloud Drive is
 //  the device's own Apple ID).
 //
@@ -51,6 +52,15 @@ final class ChartFolder: ObservableObject {
     @Published private(set) var problem: String?
 
     private let bookmarkKey = "scoreArchive.bookmark"
+    /// Which read is current: a read that finishes after a disconnect, or
+    /// after a newer read began, is dropped.
+    private var generation = 0
+
+    /// Why one chart did not come in.
+    struct BringError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
 
     init() {
         #if DEBUG
@@ -82,6 +92,7 @@ final class ChartFolder: ObservableObject {
     }
 
     func disconnect() {
+        generation += 1
         UserDefaults.standard.removeObject(forKey: bookmarkKey)
         folderName = nil
         charts = [:]
@@ -92,8 +103,11 @@ final class ChartFolder: ObservableObject {
         guard let data = UserDefaults.standard.data(forKey: bookmarkKey) else { return nil }
         var stale = false
         guard let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) else { return nil }
-        if stale, let fresh = try? url.bookmarkData() {
-            UserDefaults.standard.set(fresh, forKey: bookmarkKey)
+        if stale {
+            // A bookmark is made only while the folder may be read.
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let fresh = try? url.bookmarkData() { UserDefaults.standard.set(fresh, forKey: bookmarkKey) }
         }
         return url
     }
@@ -101,10 +115,13 @@ final class ChartFolder: ObservableObject {
     /// Reads the folder's index — again after a connect, or when 작업실
     /// is opened.
     func load() {
+        generation += 1
+        let mine = generation
         guard let url = folder() else { folderName = nil; charts = [:]; return }
         folderName = url.lastPathComponent
         Task {
             let result = await Task.detached(priority: .utility) { Self.readIndex(in: url) }.value
+            guard mine == generation, folderName != nil else { return }
             switch result {
             case .success(let songs):
                 charts = songs
@@ -162,9 +179,10 @@ final class ChartFolder: ObservableObject {
     }
 
     /// Brings one chart into 작업실 — its chords and stamp with it
-    /// (LocalScores.add(pdf:)).
-    func bringIn(_ entry: Entry) async -> LocalScores.Item? {
-        guard let folder = folder() else { return nil }
+    /// (LocalScores.add(pdf:)). One chart failing is that chart's, said
+    /// where it was asked for; the folder's own `problem` is untouched.
+    func bringIn(_ entry: Entry) async throws -> LocalScores.Item {
+        guard let folder = folder() else { throw BringError(message: "악보 폴더 연결이 끊겼습니다. 작업실에서 다시 연결하세요.") }
         let url = folder.appendingPathComponent(entry.path)
         let data: Data? = await Task.detached(priority: .userInitiated) {
             let scoped = folder.startAccessingSecurityScopedResource()
@@ -172,10 +190,12 @@ final class ChartFolder: ObservableObject {
             return Self.coordinatedRead(url)
         }.value
         guard let data else {
-            problem = "악보 파일을 읽지 못했습니다: \(url.lastPathComponent)"
-            return nil
+            throw BringError(message: "「\(url.deletingPathExtension().lastPathComponent)」 파일을 읽지 못했습니다. 폴더에서 옮겨졌거나, 아직 이 기기로 내려받지 못했을 수 있습니다.")
         }
         let title = url.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping
-        return LocalScores.shared.add(pdf: data, title: title)
+        guard let item = LocalScores.shared.add(pdf: data, title: title) else {
+            throw BringError(message: "「\(title)」을 작업실에 넣지 못했습니다.")
+        }
+        return item
     }
 }

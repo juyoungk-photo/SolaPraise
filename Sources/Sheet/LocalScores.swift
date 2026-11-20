@@ -95,8 +95,12 @@ final class LocalScores: ObservableObject {
            (items[index].file as NSString).pathExtension.lowercased() == "pdf" {
             item = items[index]
             let key = standItem(for: item).id
-            // Corrected here by hand: those corrections stay, and so does the file they are on.
-            if let kept = ScoreEditStore.load(key), kept.edited, kept.imported != true { return item }
+            // Corrected here by hand or in the room — chords or words: those
+            // corrections stay, and so does the file they are on. Writing a
+            // correction clears `imported`.
+            if let kept = ScoreEditStore.load(key), kept.imported != true, kept.edited || kept.correctedAt != nil {
+                return item
+            }
             guard (try? stored.write(to: url(for: item), options: .atomic)) != nil else { return nil }
             ScoreFileCache.remove(key)
             ScoreEditStore.remove(key)

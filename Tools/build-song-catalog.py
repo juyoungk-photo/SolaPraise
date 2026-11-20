@@ -1211,14 +1211,22 @@ def id_keys(song):
 
 
 def id_conflict(new_keys, old_keys):
-    """Another hymn number, another CCLI number: another song, whatever
-    its title."""
+    """Another hymn number, another CCLI number, another number in the same
+    songbook: another song, whatever its title."""
     for kind in ("h", "c"):
         a = {k for k in new_keys if k.startswith(kind + ":")}
         b = {k for k in old_keys if k.startswith(kind + ":")}
         if a and b and not a & b:
             return True
-    return False
+    def places(keys):
+        out = defaultdict(set)
+        for k in keys:
+            if k.startswith("b:"):
+                _, book, no = k.split(":", 2)
+                out[book].add(no)
+        return out
+    new_places, old_places = places(new_keys), places(old_keys)
+    return any(book in old_places and not nos & old_places[book] for book, nos in new_places.items())
 
 
 def seed_registry(previous):
@@ -1232,26 +1240,46 @@ def seed_registry(previous):
     return registry
 
 
+# Keys that are one song's alone, when no other id has them: what may
+# carry an id over, or make an old id another's alias. A title or a video
+# (a medley's, a service's) is evidence, never enough by itself.
+OWN_KINDS = ("h", "c", "b", "p")
+
+
 def assign_ids(songs, registry):
     """Gives each song an id from the registry, or a new one, and returns
-    the registry updated and a count of what happened. The strongest
-    matches are settled first; an id two songs claim goes to the one it
-    fits best; an old id whose song merged into another becomes that
-    song's alias."""
+    the registry updated and a count of what happened.
+
+    A key several ids share counts for each a share of its weight (a
+    medley post, a service video). A song keeps an old id only where some
+    key of theirs is that id's alone — or, for an id that was live in the
+    last build, where its title still is. A retired id comes back only by
+    a key of its own, never by a title another song happens to share. An
+    old id whose own key now sits with a song that kept another id merged
+    into it: an alias."""
     by_key = defaultdict(set)
     for sid, keys in registry["songs"].items():
         for k in keys:
             by_key[k].add(sid)
+    live_before = set(registry.get("live", registry["songs"]))
     song_keys = [id_keys(s) for s in songs]
-    pairs = []
+    pairs, own_hits = [], {}
     for index, keys in enumerate(song_keys):
-        score = Counter()
+        score, own = Counter(), defaultdict(set)
         for k in keys:
-            for sid in by_key.get(k, ()):
-                score[sid] += ID_WEIGHTS[k.split(":", 1)[0]]
+            holders = by_key.get(k, ())
+            kind = k.split(":", 1)[0]
+            for sid in holders:
+                score[sid] += ID_WEIGHTS[kind] / len(holders)
+                if len(holders) == 1:
+                    own[sid].add(kind)
         for sid, value in score.items():
-            if value >= ID_MIN_SCORE and not id_conflict(keys, set(registry["songs"][sid])):
+            if value < ID_MIN_SCORE or id_conflict(keys, set(registry["songs"][sid])):
+                continue
+            kinds = own[sid]
+            if kinds & set(OWN_KINDS) or (sid in live_before and kinds & {"t", "a"}):
                 pairs.append((value, index, sid))
+                own_hits[(index, sid)] = kinds
     pairs.sort(key=lambda x: (-x[0], x[1], x[2]))
     given, taken = {}, set()
     for value, index, sid in pairs:
@@ -1267,17 +1295,18 @@ def assign_ids(songs, registry):
             song["id"] = f"c{registry['next']:04d}"
             registry["next"] += 1
             counts["new"] += 1
-    # An old id left with no song, matched strongly by a song that kept
-    # another: the two merged.
+    # An old id left with no song whose own number or post is now another
+    # song's: the two merged.
     for value, index, sid in pairs:
-        if sid not in taken and value >= 3 and sid not in registry["aliases"]:
+        if sid not in taken and sid not in registry["aliases"] and own_hits[(index, sid)] & set(OWN_KINDS):
             registry["aliases"][sid] = songs[index]["id"]
             counts["merged"] += 1
     for index, song in enumerate(songs):
         registry["songs"][song["id"]] = sorted(song_keys[index])
         registry["aliases"].pop(song["id"], None)  # an id back in use is no alias
-    counts["retired"] = sum(1 for sid in registry["songs"] if sid not in {s["id"] for s in songs}
-                            and sid not in registry["aliases"])
+    live = {s["id"] for s in songs}
+    registry["live"] = sorted(live)
+    counts["retired"] = sum(1 for sid in registry["songs"] if sid not in live and sid not in registry["aliases"])
     return registry, counts
 
 
@@ -1346,6 +1375,45 @@ def cmd_check_ids():
     fresh = [song("차카타 노래")]
     seeded, _ = assign_ids(fresh, seeded)
     expect(fresh[0]["id"] == "c0042" and seeded["next"] == 43, "a seeded catalog's ids stay")
+    # The audit's cases (2026-11-20). Two songs of one medley post: one
+    # missing for a build is no merge, and its id is not the other's.
+    medley = [song("메들리 하나", charts=[{"src": "x", "post": 50}]), song("메들리 둘", charts=[{"src": "x", "post": 50}])]
+    reg = {"next": 1, "songs": {}, "aliases": {}}
+    reg, _ = assign_ids(medley, reg)
+    one, two = medley[0]["id"], medley[1]["id"]
+    alone = [song("메들리 하나", charts=[{"src": "x", "post": 50}])]
+    reg, counts = assign_ids(alone, reg)
+    expect(alone[0]["id"] == one and counts["merged"] == 0 and two not in reg["aliases"],
+           f"a medley partner missing is no merge: {alone[0]['id']}, aliases {reg['aliases']}")
+    # A new song sharing only a service video with a song that dropped out
+    # does not take its id.
+    reg = {"next": 1, "songs": {}, "aliases": {}}
+    left = [song("떠난 노래", sung=[{"ch": "v1", "video": "VID"}]), song("남은 노래", sung=[{"ch": "v1", "video": "VID"}])]
+    reg, _ = assign_ids(left, reg)
+    gone_id = left[0]["id"]
+    newcomer = [song("남은 노래", sung=[{"ch": "v1", "video": "VID"}]), song("새로 온 노래", sung=[{"ch": "v1", "video": "VID"}])]
+    reg, _ = assign_ids(newcomer, reg)
+    expect(newcomer[1]["id"] != gone_id, "a shared video hands no id to a newcomer")
+    # A retired id is not revived by a title another song shares.
+    reg = {"next": 1, "songs": {}, "aliases": {}}
+    once = [song("같은 제목 노래", ccli=777)]
+    reg, _ = assign_ids(once, reg)
+    old_id = once[0]["id"]
+    reg, _ = assign_ids([song("다른 곡")], reg)          # it drops out: retired
+    stranger = [song("같은 제목 노래", ccli=888)]
+    reg, _ = assign_ids(stranger, reg)
+    expect(stranger[0]["id"] != old_id, "a retired id does not come back by title")
+    titled = [song("같은 제목 노래")]
+    reg, _ = assign_ids(titled, reg)
+    expect(titled[0]["id"] != old_id, "nor by a title alone, with no number at all")
+    # Another number in the same songbook is another song.
+    reg = {"next": 1, "songs": {}, "aliases": {}}
+    a = [song("책 노래", books=[{"book": "k", "no": 3}])]
+    reg, _ = assign_ids(a, reg)
+    b_ = [song("책 노래", books=[{"book": "k", "no": 3}]), song("책 노래 ", books=[{"book": "k", "no": 4}])]
+    reg, _ = assign_ids(b_, reg)
+    expect(b_[0]["id"] == a[0]["id"] and b_[1]["id"] != a[0]["id"], "another number in one songbook is another song")
+
     # The team's 곡정보: a row saved under an id that has since merged
     # reaches the song it merged into, whatever the row's title says.
     import tempfile
@@ -1800,6 +1868,9 @@ def cmd_build(config, out_path):
     ids_path = at(config, config.get("ids", "catalog/ids.json"))
     if os.path.exists(ids_path):
         registry = json.load(open(ids_path, encoding="utf-8"))
+        if "live" not in registry and os.path.exists(out_path):
+            # A registry from before "live" was kept: the catalog last built says.
+            registry["live"] = sorted(s["id"] for s in json.load(open(out_path, encoding="utf-8")).get("songs", []))
     elif os.path.exists(out_path):
         registry = seed_registry(json.load(open(out_path, encoding="utf-8")))
         review.append(f"ids: registry seeded from {os.path.basename(out_path)}")
@@ -1851,8 +1922,10 @@ def cmd_build(config, out_path):
                "sources": sources, "songs": [{k: s[k] for k in ["id"] + [k for k in s if k != "id"]} for s in songs]}
     if aliases:
         catalog["aliases"] = aliases
-    with open(out_path, "w", encoding="utf-8") as f:
+    # Whole or not at all: the app bundles this file at its next build.
+    with open(out_path + ".part", "w", encoding="utf-8") as f:
         json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(out_path + ".part", out_path)
     with open(ids_path + ".part", "w", encoding="utf-8") as f:
         json.dump(registry, f, ensure_ascii=False, separators=(",", ":"))
     os.replace(ids_path + ".part", ids_path)

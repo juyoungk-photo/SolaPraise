@@ -14,8 +14,11 @@
 #    4. the catalog built (ids stay: catalog/ids.json);
 #    5. the archive written again where something changed
 #       (catalog/tools/make-personal-copies.py);
-#    6. the report (Tools/catalog-report.py) → catalog/reports/<date>.md;
-#    7. Tools/run-checks.sh.
+#    6. Tools/run-checks.sh;
+#    7. the report (Tools/catalog-report.py) → catalog/reports/<date-time>.md.
+#
+#  One run at a time (a lock in catalog/); every step's failure is named in
+#  the report and makes the run exit 1.
 #
 #  Nothing here commits, pushes or writes to a team sheet. Everything it
 #  writes is outside the repository but the gitignored catalog.
@@ -28,14 +31,16 @@
 #  DRAFT_LIMIT (Claude drafts a run, default 20).
 #
 
-set -u
+set -u -o pipefail
 cd "$(dirname "$0")/.."
 # python.org Python has no certificates of its own: the system's.
 export SSL_CERT_FILE="${SSL_CERT_FILE:-/etc/ssl/cert.pem}"
 DATA="${SOLAPRAISE_TESTDATA:-$HOME/Documents/Project/SolaPraise-testdata}"
 CONFIG="$DATA/catalog/sources.json"
 REPORTS="$DATA/catalog/reports"
-STAMP=$(date +%F)
+# One name for everything this run writes: a second run the same day
+# writes beside the first, never over it.
+STAMP=$(date +%F-%H%M)
 LOG="$REPORTS/agent-$STAMP.log"
 NETWORK=1
 for arg in "$@"; do
@@ -45,9 +50,23 @@ for arg in "$@"; do
     esac
 done
 mkdir -p "$REPORTS"
+# One run at a time: two would share the chart lists (song groups are what
+# sealing is by), catalog/ids.json and the archive's work folder.
+LOCK="$DATA/catalog/.agent-lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+    holder=$(cat "$LOCK/pid" 2>/dev/null)
+    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+        echo "another catalog agent is running (pid $holder)"; exit 75
+    fi
+    echo "taking over a lock left by pid ${holder:-?}, which is gone"
+    rm -rf "$LOCK"; mkdir "$LOCK" || exit 75
+fi
+echo $$ > "$LOCK/pid"
+trap 'rm -rf "$LOCK"' EXIT
 exec > >(tee -a "$LOG") 2>&1
 echo "catalog agent $(date)"
 [ -f "$CONFIG" ] || { echo "no config at $CONFIG"; exit 2; }
+export STAMP
 
 PREVIOUS="$REPORTS/.catalog-before-$STAMP.json"
 cp Resources/song-catalog.json "$PREVIOUS" 2>/dev/null || echo '{"songs":[]}' > "$PREVIOUS"
@@ -99,15 +118,17 @@ if [ -f "$DATA/catalog/tools/make-personal-copies.py" ]; then
     python3 -I "$DATA/catalog/tools/make-personal-copies.py" || failures+=("archive")
 fi
 
-# 6. The report.
+# 6. Checks, before the report so it can say how they went.
+echo "== checks"
+Tools/run-checks.sh > "$REPORTS/checks-$STAMP.log" 2>&1 || failures+=("checks")
+tail -3 "$REPORTS/checks-$STAMP.log"
+
+# 7. The report.
 ARCHIVE_INDEX="${CHART_ARCHIVE:-$HOME/Library/Mobile Documents/com~apple~CloudDocs/찬양 악보}/archive-index.json"
 python3 -I Tools/catalog-report.py "$PREVIOUS" Resources/song-catalog.json "$ARCHIVE_INDEX" \
-    "$REPORTS" "${failures[*]:-}" > "$REPORTS/$STAMP.md" || failures+=("report")
+    "$REPORTS" "${failures[*]:-}" > "$REPORTS/$STAMP.md.part" \
+    && mv "$REPORTS/$STAMP.md.part" "$REPORTS/$STAMP.md" || failures+=("report")
 rm -f "$PREVIOUS"
-
-# 7. Checks.
-echo "== checks"
-Tools/run-checks.sh | tail -3 || failures+=("checks")
 
 echo "report: $REPORTS/$STAMP.md"
 if [ ${#failures[@]} -gt 0 ]; then

@@ -80,7 +80,11 @@ struct StudioView: View {
         NavigationStack {
             List {
                 scoresSection
-                archiveSection
+                // Only for a device that connected one: everyone else sees
+                // 작업실 as it always was (ChartFolder).
+                if archive.folderName != nil {
+                    archiveSection
+                }
 
                 if showsAudioTools {
                     audioSections
@@ -188,6 +192,20 @@ struct StudioView: View {
                     Label("파일", systemImage: "doc.badge.plus")
                         .frame(maxWidth: .infinity)
                 }
+                // Out of the way on purpose: a folder of charts is for the
+                // few who keep one (ChartFolder), and nobody else should
+                // meet it.
+                .contextMenu {
+                    Button {
+                        importKind = .folder
+                        // After the menu has closed: presented while it
+                        // closes, the picker never appears.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { importing = .folder }
+                    } label: {
+                        Label(archive.folderName == nil ? "악보 폴더 연결" : "다른 악보 폴더 고르기",
+                              systemImage: "folder.badge.plus")
+                    }
+                }
                 Button { showPhotos = true } label: {
                     Label("사진", systemImage: "photo.badge.plus")
                         .frame(maxWidth: .infinity)
@@ -260,9 +278,9 @@ struct StudioView: View {
     // MARK: 악보 폴더 (optional)
 
     /// A folder of charts to bring in from a song's page — the 「찬양 악보」
-    /// archive in iCloud Drive (ChartFolder). One quiet row: nothing in
-    /// the app needs it, and someone who never connects one sees nothing
-    /// else of it.
+    /// archive in iCloud Drive (ChartFolder). Shown only once a folder is
+    /// connected (from the 「파일」 button's menu): nothing in the app needs
+    /// it, and someone who never connects one sees nothing of it.
     private var archiveSection: some View {
         Section {
             if let name = archive.folderName {
@@ -287,19 +305,12 @@ struct StudioView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-            } else {
-                Button { importKind = .folder; importing = .folder } label: {
-                    Label("악보 폴더 연결", systemImage: "folder.badge.plus")
-                        .foregroundStyle(.secondary)
-                }
             }
         } footer: {
             if let problem = archive.problem {
                 Text(problem)
-            } else if archive.folderName != nil {
-                Text("곡 화면에 이 폴더의 그 곡 악보가 「보관 악보」로 나옵니다. 누르면 작업실로 가져와 엽니다.")
             } else {
-                Text("선택 사항입니다. 곡별 악보 PDF를 모아 둔 폴더(archive-index.json이 있는)를 연결하면, 곡 화면에서 그 곡의 악보를 바로 가져옵니다.")
+                Text("곡 화면에 이 폴더의 그 곡 악보가 「보관 악보」로 나옵니다. 누르면 작업실로 가져와 엽니다.")
             }
         }
         .onAppear { if archive.folderName != nil { archive.load() } }

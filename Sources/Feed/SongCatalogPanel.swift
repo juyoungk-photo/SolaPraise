@@ -44,6 +44,8 @@ struct SongCatalogPanel: View {
     @ObservedObject private var archive = ChartFolder.shared
     /// The archive chart being brought in, for its chip's spinner.
     @State private var bringing: String?
+    /// Why the chart tapped did not come in.
+    @State private var bringFailure: String?
     /// A chart from 작업실 opened on the stand.
     @State private var stand: StandChart?
 
@@ -119,9 +121,13 @@ struct SongCatalogPanel: View {
                     Button {
                         bringing = entry.id
                         Task {
-                            let item = await archive.bringIn(entry)
+                            do {
+                                let item = try await archive.bringIn(entry)
+                                stand = StandChart(item: scores.standItem(for: item), title: song.title)
+                            } catch {
+                                bringFailure = error.localizedDescription
+                            }
                             bringing = nil
-                            if let item { stand = StandChart(item: scores.standItem(for: item), title: song.title) }
                         }
                     } label: {
                         Label(["보관 악보", entry.version].compactMap { $0 }.joined(separator: " · "),
@@ -145,6 +151,11 @@ struct SongCatalogPanel: View {
             }
             .fullScreenCover(item: $stand) { chart in
                 ScoreStandView(items: [chart.item], setTitle: chart.title)
+            }
+            .alert("보관 악보", isPresented: Binding(get: { bringFailure != nil }, set: { if !$0 { bringFailure = nil } })) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text(bringFailure ?? "")
             }
         }
     }

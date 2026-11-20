@@ -8,7 +8,7 @@ songs, so it is written outside the repository.
 Usage: python3 -I catalog-report.py <catalog before> <catalog now>
                                     <archive-index.json> <reports dir> [<failed steps>]
 """
-import glob, json, os, sys
+import json, os, sys
 from datetime import date
 
 before_path, now_path, index_path, reports = sys.argv[1:5]
@@ -57,7 +57,9 @@ def line(s):
              f"CCLI {s['ccli']}" if s.get("ccli") else ""]
     return f"- {s['title']} `{s['id']}` " + " · ".join(x for x in extra if x)
 
-stamp = date.today().isoformat()
+# The run's own name (catalog-agent.sh exports it): files of an earlier run
+# the same day are not this run's.
+stamp = os.environ.get("STAMP") or date.today().isoformat()
 ingest = load(os.path.join(reports, f"ingest-{stamp}.json"), {})
 out = [f"# 카탈로그 에이전트 보고서 — {stamp}", ""]
 if failed:
@@ -66,17 +68,26 @@ out += [f"- 카탈로그 {len(songs):,}곡 (지난번 {len(was):,}곡): 새 곡 
         f"빠진 곡 {len(gone)}",
         f"- 보관함 악보가 있는 곡 {sum(1 for s in songs.values() if has_chart(s)):,}곡"]
 for site, info in (ingest.get("sites") or {}).items():
-    if "blocked" in info:
-        out.append(f"- 악보 출처 {site}: 막힘 — {info['blocked']}")
-    else:
-        sealed = sum(1 for p in info.get("posts", []) if p.get("sealed"))
-        out.append(f"- 악보 출처 {site}: 새 글 {info.get('added', 0)}개 (파일 {info.get('files_ok', 0)}개"
-                   + (f", 실패 {info['files_failed']}" if info.get("files_failed") else "")
-                   + (f", 봉인 곡 {sealed}개는 학습 제외" if sealed else "") + ")")
-drafts = sorted(glob.glob(os.path.join(reports, f"draft-{stamp}.tsv")))
-if drafts:
-    n = sum(1 for _ in open(drafts[0], encoding="utf-8"))
-    out.append(f"- Claude 정답 초안 {n}장")
+    if "listed" not in info:
+        out.append(f"- 악보 출처 {site}: 막힘 — {info.get('blocked', '')}")
+        continue
+    sealed = sum(1 for p in info.get("posts", []) if p.get("sealed"))
+    waiting = info.get("new", 0) - info.get("added", 0)
+    out.append(f"- 악보 출처 {site}: 새 글 {info.get('added', 0)}개 (파일 {info.get('files_ok', 0)}개"
+               + (f", 실패 {info['files_failed']}" if info.get("files_failed") else "")
+               + (f", 봉인·평가 곡 {sealed}개는 학습 제외" if sealed else "") + ")"
+               + (f", 다음 실행으로 넘긴 글 {waiting}개" if waiting > 0 else "")
+               + (f" — 도중에 막힘: {info['blocked']}" if info.get("blocked") else ""))
+for error in ingest.get("errors", []):
+    out.append(f"- 글 하나를 읽지 못함: {error}")
+if os.path.exists(os.path.join(reports, f"draft-{stamp}.tsv")):
+    picked = sum(1 for _ in open(os.path.join(reports, f"draft-{stamp}.tsv"), encoding="utf-8"))
+    try:
+        made = int(open(os.path.join(reports, f"drafted-{stamp}.txt")).read().strip())
+    except (OSError, ValueError):
+        made = 0
+    if picked:
+        out.append(f"- Claude 정답 초안 {made}장" + (f" (고른 {picked}장 중; 나머지는 다음 실행에)" if made < picked else ""))
 out.append("")
 if added:
     out += ["## 새 곡", ""] + [line(s) for s in added[:60]] + ([f"- … 외 {len(added) - 60}곡"] if len(added) > 60 else []) + [""]

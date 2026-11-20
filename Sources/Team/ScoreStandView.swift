@@ -3314,6 +3314,7 @@ final class ScoreStandModel: ObservableObject {
         lyricFixes[item.id] = fixes
         if var saved = ScoreEditStore.load(item.id) {
             saved.correctedAt = Date()
+            saved.imported = nil        // corrected here: no longer only what came in
             ScoreEditStore.write(saved, for: item.id)
         }
         send(.lyrics, item, xfdf: XFDF.encode(CorrectionsBody.document([], lyrics: fixes), pdfPages: [], sizes: []),
@@ -3820,6 +3821,7 @@ final class ScoreStandModel: ObservableObject {
                 takeLyricFixes(item, fixes)
                 if var saved = ScoreEditStore.load(item.id) {
                     saved.correctedAt = message.corrected ?? Date()
+                    saved.imported = nil
                     ScoreEditStore.write(saved, for: item.id)
                 }
             }
@@ -3846,6 +3848,9 @@ final class ScoreStandModel: ObservableObject {
         saved.pages = pages
         saved.edited = true
         saved.correctedAt = corrected
+        // The room's corrections: bringing the same file in again must not
+        // undo them (LocalScores.add(pdf:)).
+        saved.imported = nil
         ScoreEditStore.write(saved, for: item.id)
         if states[item.id]?.isReady == true { adopt(item, pages: pages) }
     }
