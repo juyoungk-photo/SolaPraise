@@ -159,8 +159,9 @@ struct WorshipFeedView: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             // The leader's word on many songs at once: 빠르기 and 주제.
             // 「What else is in G?」 is the 키 lens.
+            // Not the metronome: at toolbar size it read as a warning sign.
             Button { showSettle = true } label: {
-                Image(systemName: "metronome")
+                Image(systemName: "checklist")
             }
             .accessibilityLabel("주제·빠르기 정하기")
 

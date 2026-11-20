@@ -197,39 +197,6 @@ struct BetaChip: View {
     }
 }
 
-/// The lens menu, first in the 찬양 tab's filter row.
-struct SongLensMenu: View {
-    @Binding var lens: SongIndex.Built.Lens
-
-    var body: some View {
-        Menu {
-            ForEach(SongIndex.Built.Lens.allCases) { option in
-                Button {
-                    lens = option
-                } label: {
-                    Label(option == .map ? option.rawValue + " · beta" : option.rawValue,
-                          systemImage: lens == option ? "checkmark" : option.symbol)
-                }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: lens.symbol)
-                Text(lens == .latest ? "보기" : lens.rawValue)
-                Image(systemName: "chevron.down").font(.system(size: 7, weight: .semibold))
-            }
-            .font(.dense(.caption2).weight(.medium))
-            .foregroundStyle(lens == .latest ? Color.primary : Color.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(Capsule().fill(lens == .latest ? Color(.secondarySystemBackground) : Color.accentColor))
-            .overlay(Capsule().strokeBorder(lens == .latest ? Color.primary.opacity(0.12) : .clear, lineWidth: 0.5))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("보기: \(lens.rawValue)")
-    }
-}
-
 /// 「빠른 G 감사」: what was asked, as chips to take off one by one, and the
 /// songs that answer it — above the title search, which still runs.
 struct SongFinderSection: View {

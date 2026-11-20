@@ -2,20 +2,26 @@
 //  FilterBar.swift
 //  SolaPraise
 //
-//  찬양's filters, as one row of chips.
+//  찬양's way of looking, pinned over the feed: every lens as a chip you
+//  can see and tap — 최신, 주제, 키, 빠르기, 자리, 찬송가, 팀 기억, 지도 —
+//  and, under 최신 only, what narrows the feed: its length and one
+//  channel or saved topic, each a menu.
 //
-//  WHY ONE ROW: there were two. A pinned row of channels, and under it a
-//  「전체」 menu (channel and length again) with the saved topics beside it —
-//  topics that looked like chips and did nothing when tapped. Two rows that
-//  narrow the same feed, one of them half dead, read as two features. Now
-//  every way to narrow the feed is a chip on one pinned line: length,
-//  전체, the saved topics, the channels. One topic or one channel at a
-//  time — choosing either clears the other — so what is on is always the
-//  one filled chip.
+//  WHY: the lenses were in a 「보기」 menu, one tap and a read away, and
+//  each is a way of choosing a song a leader reaches for often; the
+//  channels were a long row of chips that pushed everything else out of
+//  sight (user, 2026-11-19: 「각각을 빠르게 toggle할 수 있도록 보이게 —
+//  채널 chip들은 한쪽으로 모으거나 dropbox처럼」). Now the lenses are the
+//  row, and the channels gather into one menu beside the length, so both
+//  live on the screen together. One topic or one channel at a time —
+//  choosing either clears the other — and the menu's chip says which.
 //
 //  The genre filter stays gone. It matched keywords in titles — "피아노",
 //  "찬송가" — which worship uploads do not reliably put there. A saved topic
 //  is the user's own words, and its results were fetched for it.
+//
+//  The same on iPhone and iPad: the lens row scrolls sideways where it
+//  does not fit.
 //
 
 import SwiftUI
@@ -33,63 +39,133 @@ struct WorshipFilterRow: View {
     let addTopic: () -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                SongLensMenu(lens: $lens)
-                if draftCount > 0 {
-                    Button(action: openFlow) {
-                        Label("후보 \(draftCount)", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                            .font(.dense(.caption2).weight(.medium))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.15)))
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("콘티 후보 \(draftCount)곡 흐름 보기")
-                }
-                // The channel and length chips narrow the 최신 feed; a lens
-                // is by song, across every channel.
-                if lens == .latest { feedChips }
+        // Where the width allows — an iPad — the lenses and the feed's
+        // menus share one line; else the menus go under the lenses.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                lenses
+                Spacer(minLength: 12)
+                if lens == .latest { lengthMenu; channelMenu }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+            .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) { lenses }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                }
+                // The length and the channel narrow the 최신 feed; a lens is
+                // by song, across every channel.
+                if lens == .latest {
+                    HStack(spacing: 8) {
+                        lengthMenu
+                        channelMenu
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                }
+            }
         }
-        .frame(height: 48)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.systemBackground))
     }
 
     @ViewBuilder
-    private var feedChips: some View {
-                lengthMenu
-                FilterChip(title: "전체", isSelected: channelFilter == nil && topicFilter == nil) {
-                    channelFilter = nil
-                    topicFilter = nil
-                }
-                ForEach(topics) { topic in
-                    FilterChip(title: "# " + topic.label, isSelected: topicFilter == topic.query) {
-                        topicFilter = topicFilter == topic.query ? nil : topic.query
-                        channelFilter = nil
+    private var lenses: some View {
+        ForEach(SongIndex.Built.Lens.allCases) { option in lensChip(option) }
+        if draftCount > 0 {
+            Divider().frame(height: 18).padding(.horizontal, 2)
+            Button(action: openFlow) {
+                Label("후보 \(draftCount)", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                    .font(.dense(.caption2).weight(.medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("콘티 후보 \(draftCount)곡 흐름 보기")
+        }
+    }
+
+    private func lensChip(_ option: SongIndex.Built.Lens) -> some View {
+        let on = lens == option
+        return Button { lens = option } label: {
+            HStack(spacing: 4) {
+                Image(systemName: option.symbol)
+                Text(option.rawValue)
+                if option == .map { BetaChip() }
+            }
+            .font(.dense(.caption2).weight(.medium))
+            .foregroundStyle(on ? Color.white : Color.primary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(on ? Color.accentColor : Color(.secondarySystemBackground)))
+            .overlay(Capsule().strokeBorder(on ? .clear : Color.primary.opacity(0.12), lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// 「전체」, a saved topic or a channel — one menu whose chip names what
+    /// is on, filled when the feed is narrowed.
+    private var channelMenu: some View {
+        let channel = channels.first { $0.youtubeChannelId == channelFilter }
+        let topic = topics.first { $0.query == topicFilter }
+        let narrowed = channel != nil || topic != nil
+        return Menu {
+            Button {
+                channelFilter = nil
+                topicFilter = nil
+            } label: {
+                if narrowed { Text("전체") } else { Label("전체", systemImage: "checkmark") }
+            }
+            if !topics.isEmpty {
+                Section("주제") {
+                    ForEach(topics) { item in
+                        Button {
+                            topicFilter = item.query
+                            channelFilter = nil
+                        } label: {
+                            if topicFilter == item.query { Label("# " + item.label, systemImage: "checkmark") }
+                            else { Text("# " + item.label) }
+                        }
                     }
                 }
-                ForEach(channels) { channel in
-                    FilterChip(title: channel.shortTitle, thumbnail: channel.thumbnailURL,
-                               isSelected: channelFilter == channel.youtubeChannelId) {
-                        channelFilter = channelFilter == channel.youtubeChannelId ? nil : channel.youtubeChannelId
+            }
+            Section("채널") {
+                ForEach(channels) { item in
+                    Button {
+                        channelFilter = item.youtubeChannelId
                         topicFilter = nil
+                    } label: {
+                        if channelFilter == item.youtubeChannelId { Label(item.shortTitle, systemImage: "checkmark") }
+                        else { Text(item.shortTitle) }
                     }
                 }
-                Button(action: addTopic) {
-                    Label("주제", systemImage: "plus")
-                        .font(.dense(.caption2).weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.2),
-                                                        style: StrokeStyle(lineWidth: 0.5, dash: [3])))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
+            }
+            Button(action: addTopic) { Label("주제 추가", systemImage: "plus") }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: topic != nil ? "number" : "person.2")
+                Text(channel?.shortTitle ?? topic.map { "# " + $0.label } ?? "모든 채널")
+                    .lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 7, weight: .semibold))
+            }
+            .font(.dense(.caption2).weight(.medium))
+            .foregroundStyle(narrowed ? Color.white : Color.primary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(narrowed ? Color.accentColor : Color(.secondarySystemBackground)))
+            .overlay(Capsule().strokeBorder(narrowed ? .clear : Color.primary.opacity(0.12), lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("채널: \(channel?.shortTitle ?? topic?.label ?? "모든 채널")")
     }
 
     /// Length is not one of a kind with the others — it narrows whatever
