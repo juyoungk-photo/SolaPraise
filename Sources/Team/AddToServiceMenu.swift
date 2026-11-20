@@ -8,6 +8,11 @@
 //  to it, not later in a spreadsheet. Everything between those two moments is
 //  friction, and this removes it.
 //
+//  Only for someone signed up — signed in, on the team's roster
+//  (TeamStore.isSignedUpMember); for anyone else the button is not there
+//  (user, 2026-11-19). It opens on the coming services at once: those this
+//  person plays in to choose, the others shown and greyed.
+//
 
 import SwiftUI
 
@@ -23,23 +28,21 @@ struct AddToServiceMenu<Label: View>: View {
     @EnvironmentObject private var team: TeamStore
 
     var body: some View {
-        let upcoming = team.services.filter { !$0.isPast && !$0.isRehearsal }
-        // Only the services this person plays in (TeamStore.mayEditConti);
-        // the others are not offered at all.
-        let services = upcoming.filter(team.mayEditConti).prefix(8)
-        // There whenever the app has a team, whatever has been read so far.
-        // It used to vanish until the sheet had been read, which on a device
-        // not yet past the 예배 tab was a button that simply did not exist.
-        if TeamSheetSource.current != nil {
+        let upcoming = Array(team.services.filter { !$0.isPast && !$0.isRehearsal }.prefix(8))
+        // The services this person plays in (TeamStore.mayEditConti) to
+        // choose; the others shown greyed, so the list is the week's.
+        if TeamSheetSource.current != nil, team.isSignedUpMember {
             Menu {
-                if !services.isEmpty {
-                    ForEach(Array(services)) { service in
+                if upcoming.contains(where: team.mayEditConti) {
+                    ForEach(upcoming) { service in
+                        let mine = team.mayEditConti(service)
                         Button {
                             Task { await add(to: service) }
                         } label: {
                             Text(service.date.formatted(.dateTime.month().day().weekday())
-                                 + " " + service.title)
+                                 + " " + service.title + (mine ? "" : " · 신청 안 함"))
                         }
+                        .disabled(!mine)
                     }
                 } else if team.isLoading {
                     Text("예배 일정을 읽는 중…")
@@ -50,11 +53,6 @@ struct AddToServiceMenu<Label: View>: View {
                 } else {
                     Button("예배 일정 불러오기", systemImage: "arrow.clockwise") {
                         Task { await readServices() }
-                    }
-                    if team.isGuest || !team.canRead {
-                        Button("로그인", systemImage: "person.crop.circle") {
-                            _ = team.ensureAccount("콘티에 곡을 넣으려면")
-                        }
                     }
                 }
             } label: {

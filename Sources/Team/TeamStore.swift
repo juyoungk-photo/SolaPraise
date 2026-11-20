@@ -3035,6 +3035,15 @@ final class TeamStore: ObservableObject {
         return actingEmail(auth: mainAuth, planning: archiveAuth)
     }
 
+    /// Someone who puts songs into a 콘티 at all: signed in, as an active
+    /// account on the roster (Members tab). Before the roster is read,
+    /// signed in is enough — the write's own check decides.
+    var isSignedUpMember: Bool {
+        guard !isGuest, let email = contiActingEmail?.lowercased(), !email.isEmpty else { return false }
+        guard !members.isEmpty else { return true }
+        return members.contains { $0.email.lowercased() == email && $0.isActive }
+    }
+
     /// Why no service is offered to add to, in the words of what to do —
     /// an account off the roster was told to answer 「가능」, which it
     /// cannot do until it is on it.
