@@ -329,6 +329,28 @@ enum CheckSongIndex {
         expect(hymns.search(SongQuery.parse("찬송가")).map(\.hymn) == [288], "「찬송가」 finds hymns only")
         expect(hymns.search(SongQuery.parse("288장")).count == 1, "「288장」 finds that hymn")
 
+        // MARK: What to sing next, and why (2026-11-19)
+
+        let setA = SongIndex.Video(videoId: "sA", title: "주일 예배 실황", channel: "가팀",
+                                   description: "00:00 새벽의 노래 | G\n05:00 바람의 기도 | A\n10:00 푸른 언덕 | A", published: day("2026-05-01"), isSong: false)
+        let setB = SongIndex.Video(videoId: "sB", title: "금요 예배", channel: "나팀",
+                                   description: "00:00 새벽의 노래\n04:00 바람의 기도", published: day("2025-05-01"), isSong: false)
+        let medley = SongIndex.Video(videoId: "m1", title: "푸른 언덕 + 강가의 아침 | 다팀", channel: "다팀", published: day("2026-01-01"))
+        let heard = SongIndex.build(services: [], videos: [setA, setB, medley])
+        let dawnID = SongIndex.identity("새벽의 노래"), windID = SongIndex.identity("바람의 기도")
+        let after = heard.nextSongs(after: dawnID)
+        expect(after.elsewhere.map(\.entry.id) == [windID], "another team's set says what came next: \(after.elsewhere.map(\.entry.title))")
+        expect(after.elsewhere.first?.evidence == "가팀 외 1팀 · 2번, 최근 2026", "with who and when: \(after.elsewhere.first?.evidence ?? "-")")
+        expect(after.elsewhere.first?.move?.label == "온음 위", "in the keys that set gave: G → A")
+        expect(heard.nextSongs(after: SongIndex.identity("푸른 언덕")).elsewhere.map(\.entry.title) == ["강가의 아침"], "a medley's order counts too")
+        expect(heard.flows(around: windID).first?.songs.map(\.id) == [dawnID, windID, SongIndex.identity("푸른 언덕")],
+               "the flow round it: one before, then after")
+        let twice = SongIndex.build(services: [], videos: [setA, SongIndex.Video(videoId: "sA2", title: "주일 예배 실황 (편집본)", channel: "가팀",
+                                   description: setA.description, published: day("2026-05-02"), isSong: false)])
+        expect(twice.sets.count == 1, "one set posted twice is one set: \(twice.sets.count)")
+        expect(heard.nextSongs(after: windID).fit.isEmpty || heard.nextSongs(after: windID).fit.allSatisfy { !$0.shared.isEmpty },
+               "a key alone is no reason")
+
         if failures == 0 { print("all song index checks passed") } else { print("\(failures) failed"); exit(1) }
     }
 }

@@ -2,23 +2,36 @@
 //  SongConstellationView.swift
 //  SolaPraise
 //
-//  One song in the middle and the songs it connects to round it: sung
-//  beside it, good to sing after it, about the same thing, in the same
-//  key. Tapping one puts it in the middle — following the lines from song
-//  to song is how a 콘티 gets found, one 「다음 곡」 at a time.
+//  A song's page: what is known of it, and what to sing after it — each
+//  suggestion with its reason in words, the strongest reasons first:
+//  ① the team sang it next, ② another team did, in a set list or a
+//  medley, ③ its key leads on and the two have something in common. Then
+//  the sets it was sung in, drawn as the line they were sung in; then what
+//  the catalog knows of it; then other ways to look further — same theme,
+//  same key, same composer, album, original or passage.
 //
-//  WHY: a list says what there is; a 콘티 is made of what goes together.
-//  The team's own history (함께 불린 곡) is the strongest line and comes
-//  first; the rest are reasons a leader would give — 같은 키, 4도 위, 감사.
+//  WHY: the page was a ring of titles round a coloured card, lines like a
+//  slide diagram; 「이어 부르기 좋은 곡」 named no reason, and with little
+//  team history most of it was the key alone (user, 2026-11-19). A leader
+//  choosing the next song wants to know why — 「어노인팅이 이 곡 다음에
+//  불렀다」, 「G → A 온음 위」 — and a suggestion with no reason is not
+//  shown at all.
 //
-//  The themes the app read are suggestions until the leader saves them as
-//  the song's 태그 — from here, with one button, kept on this device.
+//  Tapping a song walks on to its page (the trail goes back). Everything
+//  it opens is pushed on its own stack — 흐름, a catalog song — so no
+//  window opens over another; only the 원키·빠르기·태그 form is a sheet.
+//
+//  iPad: two columns, what to sing next beside where it was sung and what
+//  is known of it. iPhone: one column, the same sections in that order.
 //
 
 import SwiftUI
 
 struct SongConstellationView: View {
     let start: String
+    /// Pushed onto another view's stack (곡 지도, 콘티 흐름) rather than
+    /// a sheet of its own.
+    var standalone = true
 
     @ObservedObject private var store = SongIndexStore.shared
     @ObservedObject private var draft = SongDraft.shared
@@ -27,52 +40,62 @@ struct SongConstellationView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    /// The songs walked through, the one in the middle last.
+    /// The songs walked through, the one shown last.
     @State private var trail: [String] = []
     @State private var editing: SongNote?
     @State private var showsFlow = false
-    /// A catalog song the index does not have, opened from a catalog link.
-    @State private var catalogSong: String?
+    /// A catalog song the index does not have, opened from a link.
+    @State private var catalogSong: CatalogPick?
+    /// The 「더 둘러보기」 list open, if any.
+    @State private var browsing: String?
 
-    private var centre: String { trail.last ?? start }
+    struct CatalogPick: Hashable { let id: String; let title: String }
+
+    private var current: String { trail.last ?? start }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let entry = store.built.entry(centre) {
-                    content(entry)
-                } else {
-                    ContentUnavailableView("곡을 찾지 못했습니다", systemImage: "music.note",
-                                           description: Text("예배 순서나 영상이 바뀌었을 수 있습니다."))
+        if standalone {
+            NavigationStack { page }
+        } else {
+            page
+        }
+    }
+
+    private var page: some View {
+        Group {
+            if let entry = store.built.entry(current) {
+                content(entry)
+            } else {
+                ContentUnavailableView("곡을 찾지 못했습니다", systemImage: "music.note",
+                                       description: Text("예배 순서나 영상이 바뀌었을 수 있습니다."))
+            }
+        }
+        .navigationTitle(store.built.entry(current)?.title ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                if trail.count > 1 {
+                    Button { trail.removeLast(); browsing = nil } label: { Label("이전 곡", systemImage: "chevron.backward") }
+                } else if standalone {
+                    Button("닫기") { dismiss() }
                 }
             }
-            .navigationTitle(store.built.entry(centre)?.title ?? "")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    if trail.count > 1 {
-                        Button { trail.removeLast() } label: { Label("이전 곡", systemImage: "chevron.backward") }
-                    } else {
-                        Button("닫기") { dismiss() }
-                    }
+            ToolbarItem(placement: .primaryAction) {
+                Button { showsFlow = true } label: {
+                    Label("콘티 후보 \(draft.titles.count)", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                        .labelStyle(.titleAndIcon)
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button { showsFlow = true } label: {
-                        Label("콘티 후보 \(draft.titles.count)", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                            .labelStyle(.titleAndIcon)
-                    }
-                    .disabled(draft.titles.isEmpty)
-                }
+                .disabled(draft.titles.isEmpty)
             }
-            .sheet(item: $editing) { note in
-                let entry = store.built.entry(centre)
-                SongNoteSheet(note: note, proposing: entry?.suggestedThemes ?? [], known: entry?.keys ?? [])
-            }
-            .sheet(isPresented: $showsFlow) { SongFlowView() }
-            .sheet(isPresented: Binding(get: { catalogSong != nil }, set: { if !$0 { catalogSong = nil } })) {
-                SongCatalogSheet(title: catalogSong ?? "") { video, title in
-                    host.play(queue: [store.playable(video, title: title)], startIndex: 0, purpose: .worship)
-                }
+        }
+        .sheet(item: $editing) { note in
+            let entry = store.built.entry(current)
+            SongNoteSheet(note: note, proposing: entry?.suggestedThemes ?? [], known: entry?.keys ?? [])
+        }
+        .navigationDestination(isPresented: $showsFlow) { SongFlowView(standalone: false) }
+        .navigationDestination(item: $catalogSong) { pick in
+            SongCatalogSheet(title: pick.title, songID: pick.id, standalone: false) { video, title in
+                host.play(queue: [store.playable(video, title: title)], startIndex: 0, purpose: .worship)
             }
         }
         .onAppear {
@@ -85,75 +108,76 @@ struct SongConstellationView: View {
         }
     }
 
-    // MARK: - Content
+    private func open(_ id: String) {
+        trail.append(id)
+        browsing = nil
+    }
 
+    // MARK: - Layout
+
+    @ViewBuilder
     private func content(_ entry: SongIndex.Entry) -> some View {
-        let groups = SongIndex.Built.Relation.allCases.map { relation in
-            (relation, store.built.neighbours(of: entry.id, by: relation, limit: 12))
-        }
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                SongStarMap(centre: entry, rings: groups.map { ($0.0, Array($0.1.prefix(3))) }) { picked in
-                    trail.append(picked)
-                }
-                .frame(height: sizeClass == .regular ? 400 : 300)
-                .padding(.horizontal, 8)
-
-                facts(entry)
-                actions(entry)
-                // A song the team knows under another title opens here, in
-                // its 별자리; one it does not, on a sheet of the catalog's.
-                SongCatalogPanel(title: entry.title, songID: entry.catalogID, onOpen: { song in
-                    if let other = store.built.entry(catalog: song.id) ?? store.built.entry(titled: song.title) {
-                        trail.append(other.id)
-                    } else {
-                        catalogSong = song.title
+        let next = store.built.nextSongs(after: entry.id)
+        ScrollView {
+            if sizeClass == .regular {
+                HStack(alignment: .top, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 20) {
+                        header(entry)
+                        nextSection(entry, next)
                     }
-                }, onPlay: { video, title in
-                    host.play(queue: [store.playable(video, title: title)], startIndex: 0, purpose: .worship)
-                })
-
-                ForEach(groups, id: \.0) { relation, list in
-                    if !list.isEmpty { section(relation, list) }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: 20) {
+                        flowSection(entry)
+                        catalogSection(entry)
+                        browseSection(entry)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                if groups.allSatisfy({ $0.1.isEmpty }) {
-                    Text("아직 이 곡과 이어진 곡이 없습니다. 「원키·빠르기·태그」를 정하거나 예배 순서에 넣으면 연결이 생깁니다.")
-                        .font(.dense(.footnote))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 16)
+                .padding(.vertical, 16)
+            } else {
+                VStack(alignment: .leading, spacing: 20) {
+                    header(entry)
+                    nextSection(entry, next)
+                    flowSection(entry)
+                    catalogSection(entry)
+                    browseSection(entry)
                 }
+                .padding(.vertical, 16)
             }
-            .padding(.vertical, 12)
         }
     }
 
-    private func facts(_ entry: SongIndex.Entry) -> some View {
+    private func sectionTitle(_ text: String, _ note: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(text).font(.dense(.headline))
+            if let note {
+                Text(note).font(.dense(.caption)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    // MARK: - The song
+
+    private func header(_ entry: SongIndex.Entry) -> some View {
         let now = Date()
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 10) {
             ChipFlow(spacing: 6) {
-                // Every key said of it, with who said it: the first is the
-                // one it is chosen by.
+                // Every key said of it and where from, the one chosen by first.
                 ForEach(Array(entry.keys.enumerated()), id: \.offset) { i, said in
-                    SongTag(text: "\(said.source.label) \(said.key.name)", tint: i == 0 ? .accentColor : .secondary)
+                    SongTag(text: "\(said.key.name) 키 · \(said.source.phrase)", tint: i == 0 ? .accentColor : .secondary)
                 }
+                if let hymn = entry.hymn { SongTag(text: "찬송가 \(hymn)장") }
                 if let pace = entry.tempo { SongTag(text: pace.rawValue, tint: pace.tint) }
                 ForEach(entry.slots.sorted { $0.rawValue < $1.rawValue }) { SongTag(text: $0.rawValue) }
-            }
-            if !entry.themes.isEmpty || !entry.otherTags.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(entry.confirmedThemes, id: \.self) { SongTag(text: $0, tint: .primary) }
-                    ForEach(entry.otherTags, id: \.self) { SongTag(text: $0, tint: .primary) }
-                    ForEach(entry.suggestedThemes, id: \.self) { SongTag(text: $0, suggested: true, tint: .primary) }
-                    if !entry.suggestedThemes.isEmpty {
-                        Text("점선은 제안")
-                            .font(.dense(.caption2))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
+                ForEach(entry.confirmedThemes, id: \.self) { SongTag(text: $0, tint: .primary) }
+                ForEach(entry.otherTags, id: \.self) { SongTag(text: $0, tint: .primary) }
+                ForEach(entry.suggestedThemes, id: \.self) { SongTag(text: $0, suggested: true, tint: .primary) }
             }
             Text(history(entry, now: now))
                 .font(.dense(.caption))
                 .foregroundStyle(.secondary)
+            actions(entry)
         }
         .padding(.horizontal, 16)
     }
@@ -162,12 +186,13 @@ struct SongConstellationView: View {
         var parts: [String] = []
         let times = entry.timesSung(before: now)
         if times > 0, let last = entry.lastSung(before: now) {
-            parts.append("\(times)번 부름 · 마지막 \(SongWhen.since(last, now: now))")
+            parts.append("팀이 \(times)번 부름 · 마지막 \(SongWhen.since(last, now: now))")
         } else {
-            parts.append("아직 안 부름")
+            parts.append("팀은 아직 안 부름")
         }
         if entry.isComing(after: now) { parts.append("곧 부를 예정") }
-        parts.append("영상 \(entry.videos.count)개")
+        if !entry.videos.isEmpty { parts.append("영상 \(entry.videos.count)개") }
+        if !entry.suggestedThemes.isEmpty { parts.append("점선은 제안") }
         return parts.joined(separator: " · ")
     }
 
@@ -189,169 +214,257 @@ struct SongConstellationView: View {
                     Label("예배에 넣기", systemImage: "calendar.badge.plus")
                 }
                 .buttonStyle(.bordered)
-                noteButton(entry)
+                // The leader's word: 원키 · 빠르기 · 태그, kept on this device,
+                // the suggested themes already in the tag field.
+                Button { editing = notes.note(for: entry.title) ?? SongNote(title: entry.title) } label: {
+                    Label(entry.suggestedThemes.isEmpty ? "원키·빠르기·태그" : "주제 확정", systemImage: "checkmark.seal")
+                }
+                .buttonStyle(.bordered)
             }
             .font(.dense(.subheadline))
-            .padding(.horizontal, 16)
         }
     }
 
-    /// The leader's word: 원키 · 빠르기 · 태그, kept on this device, the
-    /// suggested themes already in the tag field to keep or delete.
-    private func noteButton(_ entry: SongIndex.Entry) -> some View {
-        Button { editing = notes.note(for: entry.title) ?? SongNote(title: entry.title) } label: {
-            Label(entry.suggestedThemes.isEmpty ? "원키·빠르기·태그" : "주제 확정", systemImage: "checkmark.seal")
+    // MARK: - What to sing next
+
+    private typealias NextGroups = (team: [SongIndex.Built.Next], elsewhere: [SongIndex.Built.Next], fit: [SongIndex.Built.Next])
+
+    private func nextSection(_ entry: SongIndex.Entry, _ next: NextGroups) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("이 곡 다음에", "근거가 강한 것부터")
+            nextGroup("우리 팀이 이어 부른 곡", "person.3", next.team,
+                      empty: "우리 팀 예배 순서에 이 곡 다음 곡이 아직 없습니다. 순서가 쌓이면 맨 위에 나옵니다.")
+            nextGroup("다른 찬양팀이 이어 부른 곡", "music.mic", next.elsewhere,
+                      empty: "영상 세트리스트나 메들리에서 이 곡 다음 곡을 아직 찾지 못했습니다.")
+            nextGroup("키와 흐름이 맞는 곡", "music.note", next.fit,
+                      empty: entry.key == nil ? "이 곡의 키를 몰라 이어지는 곡을 고를 수 없습니다. 「원키·빠르기·태그」에서 정하면 나옵니다."
+                                              : "키가 이어지면서 주제나 빠르기가 같은 곡이 아직 없습니다.")
         }
-        .buttonStyle(.bordered)
     }
 
-    private func section(_ relation: SongIndex.Built.Relation, _ list: [SongIndex.Built.Neighbour]) -> some View {
+    private func nextGroup(_ title: String, _ symbol: String, _ list: [SongIndex.Built.Next], empty: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Circle().fill(relation.tint).frame(width: 8, height: 8)
-                Text(relation.rawValue).font(.dense(.headline))
-            }
-            .padding(.horizontal, 16)
-            ForEach(list) { neighbour in
-                HStack(spacing: 10) {
-                    Button { trail.append(neighbour.entry.id) } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(neighbour.entry.title)
-                                .font(.dense(.subheadline))
-                                .foregroundStyle(Color.primary)
-                                .lineLimit(1)
-                            HStack(spacing: 4) {
-                                if let key = neighbour.entry.key { SongTag(text: key.name) }
-                                if let pace = neighbour.entry.tempo { SongTag(text: pace.rawValue, tint: pace.tint) }
-                                Text(neighbour.reasons.joined(separator: " · "))
-                                    .font(.dense(.caption2))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    Button { draft.toggle(neighbour.entry.title) } label: {
-                        Image(systemName: draft.contains(neighbour.entry.title) ? "checkmark.circle.fill" : "plus.circle")
-                            .font(.title3)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.tint)
-                    .accessibilityLabel(draft.contains(neighbour.entry.title) ? "후보에서 빼기" : "콘티 후보에 담기")
+            Label(title, systemImage: symbol)
+                .font(.dense(.subheadline).weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+            if list.isEmpty {
+                Text(empty)
+                    .font(.dense(.caption))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 16)
+            } else {
+                VStack(spacing: 6) {
+                    ForEach(list) { nextRow($0) }
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 4)
             }
         }
     }
-}
 
-extension SongIndex.Built.Relation {
-    var tint: Color {
-        switch self {
-        case .together: return .accentColor
-        case .next:     return .green
-        case .theme:    return .purple
-        case .key:      return .teal
-        }
-    }
-}
-
-/// The song in the middle, its closest neighbours round it, a line to each
-/// in the colour of what connects them.
-struct SongStarMap: View {
-    let centre: SongIndex.Entry
-    let rings: [(SongIndex.Built.Relation, [SongIndex.Built.Neighbour])]
-    let onPick: (String) -> Void
-
-    private struct Node: Identifiable {
-        let entry: SongIndex.Entry
-        let relation: SongIndex.Built.Relation
-        let angle: Double
-        var id: String { entry.id + relation.rawValue }
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            let size = geo.size
-            let mid = CGPoint(x: size.width / 2, y: size.height / 2)
-            // An ellipse that fills the frame: a node's label is wider than
-            // tall, so the ring is too.
-            let radius = CGSize(width: size.width / 2 - 60, height: size.height / 2 - 26)
-            let nodes = layout()
-            ZStack {
-                ForEach(nodes) { node in
-                    let point = position(node, mid: mid, radius: radius)
-                    Path { path in path.move(to: mid); path.addLine(to: point) }
-                        .stroke(node.relation.tint.opacity(0.45), lineWidth: 1.5)
-                }
-                ForEach(nodes) { node in
-                    let point = position(node, mid: mid, radius: radius)
-                    Button { onPick(node.entry.id) } label: {
-                        Text(node.entry.title)
-                            .font(.dense(.caption))
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
+    private func nextRow(_ next: SongIndex.Built.Next) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Button { open(next.entry.id) } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(next.entry.title)
+                            .font(.dense(.subheadline).weight(.medium))
                             .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .frame(maxWidth: 110)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(Color(.secondarySystemBackground)))
-                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(node.relation.tint, lineWidth: 1.2))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let key = next.to ?? next.entry.key {
+                            Text(key.name).font(.dense(.caption)).foregroundStyle(.secondary)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .position(point)
+                    if !next.evidence.isEmpty {
+                        Text(next.evidence)
+                            .font(.dense(.caption))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    ChipFlow(spacing: 5) {
+                        if let move = next.move, let from = next.from, let to = next.to {
+                            SongTag(text: "\(from.name) → \(to.name) \(Self.saying(move))",
+                                    tint: move.ease == 0 ? .orange : .green)
+                        }
+                        ForEach(next.shared, id: \.self) { SongTag(text: $0) }
+                    }
                 }
-                VStack(spacing: 3) {
-                    Text(centre.title)
-                        .font(.dense(.subheadline).weight(.semibold))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                    if let key = centre.key { Text(key.name).font(.dense(.caption2)).foregroundStyle(.secondary) }
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .frame(maxWidth: 130)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color.accentColor))
-                .position(mid)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .overlay(alignment: .bottomLeading) { legend }
+            .buttonStyle(.plain)
+            Button { draft.toggle(next.entry.title) } label: {
+                Image(systemName: draft.contains(next.entry.title) ? "checkmark.circle.fill" : "plus.circle")
+                    .font(.title3)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.tint)
+            .accessibilityLabel(draft.contains(next.entry.title) ? "후보에서 빼기" : "콘티 후보에 담기")
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+    }
+
+    /// 「온음 위, 전조 쉬움」 — the step and what it asks of the band.
+    static func saying(_ move: KeyMove) -> String {
+        switch move.ease {
+        case 2: return move.label
+        case 1: return "\(move.label), 전조 쉬움"
+        default: return "\(move.label), 간주로 이어야"
         }
     }
 
-    private var legend: some View {
-        HStack(spacing: 10) {
-            ForEach(SongIndex.Built.Relation.allCases) { relation in
-                HStack(spacing: 3) {
-                    Circle().fill(relation.tint).frame(width: 6, height: 6)
-                    Text(relation.rawValue).font(.dense(.caption2)).foregroundStyle(.secondary)
+    // MARK: - Where it was sung
+
+    @ViewBuilder
+    private func flowSection(_ entry: SongIndex.Entry) -> some View {
+        let flows = store.built.flows(around: entry.id)
+        if !flows.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionTitle("이 곡이 들어간 흐름", "다른 찬양팀이 실제로 부른 순서")
+                ForEach(Array(flows.enumerated()), id: \.offset) { _, flow in
+                    VStack(alignment: .leading, spacing: 5) {
+                        ChipFlow(spacing: 4) {
+                            // The arrow travels with the song it leads to, so a
+                            // wrapped line never ends on an arrow.
+                            ForEach(Array(flow.songs.enumerated()), id: \.offset) { i, sung in
+                                HStack(spacing: 4) {
+                                    if i > 0 {
+                                        Image(systemName: "arrow.right")
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    flowStop(sung, isHere: sung.id == entry.id)
+                                }
+                            }
+                        }
+                        Text(SongIndex.Built.said(flow.set))
+                            .font(.dense(.caption))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 16)
                 }
             }
         }
-        .padding(6)
     }
 
-    /// Each relation its own arc of the ring, a song appearing once — on
-    /// the arc of its strongest connection.
-    private func layout() -> [Node] {
-        var seen = Set<String>()
-        var picked: [(SongIndex.Entry, SongIndex.Built.Relation)] = []
-        for (relation, list) in rings {
-            for neighbour in list where seen.insert(neighbour.entry.id).inserted {
-                picked.append((neighbour.entry, relation))
+    private func flowStop(_ sung: (id: String, key: SongKey?), isHere: Bool) -> some View {
+        let title = store.built.entry(sung.id)?.title ?? sung.id
+        let label = sung.key.map { "\(title) · \($0.name)" } ?? title
+        return Button { if !isHere { open(sung.id) } } label: {
+            Text(label)
+                .font(.dense(.caption))
+                .lineLimit(1)
+                .foregroundStyle(isHere ? Color.accentColor : Color.primary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6)
+                    .fill(isHere ? Color.accentColor.opacity(0.14) : Color(.secondarySystemBackground)))
+        }
+        .buttonStyle(.plain)
+        .disabled(isHere)
+    }
+
+    // MARK: - What the catalog knows
+
+    private func catalogSection(_ entry: SongIndex.Entry) -> some View {
+        SongCatalogPanel(title: entry.title, songID: entry.catalogID, onPlay: { video, title in
+            host.play(queue: [store.playable(video, title: title)], startIndex: 0, purpose: .worship)
+        }, showsLinks: false, heading: "곡 정보")
+    }
+
+    // MARK: - Looking further
+
+    private struct Shelf {
+        let name: String
+        let rows: [(title: String, note: String, open: () -> Void)]
+    }
+
+    /// Same theme, same key, and the catalog's ways — one composer, one
+    /// album, one original, one passage, one medley — each a chip that
+    /// opens its list.
+    private func shelves(_ entry: SongIndex.Entry) -> [Shelf] {
+        var out: [Shelf] = []
+        let built = store.built
+        for (relation, name) in [(SongIndex.Built.Relation.theme, "같은 주제"), (.key, "같은 키")] {
+            let list = built.neighbours(of: entry.id, by: relation, limit: 12)
+            if !list.isEmpty {
+                out.append(Shelf(name: name, rows: list.map { n in
+                    (n.entry.title, n.reasons.joined(separator: " · "), { open(n.entry.id) })
+                }))
             }
         }
-        guard !picked.isEmpty else { return [] }
-        return picked.enumerated().map { index, item in
-            Node(entry: item.0, relation: item.1,
-                 angle: -Double.pi / 2 + Double(index) / Double(picked.count) * 2 * Double.pi)
+        if let catalog = SongCatalog.bundled,
+           let song = entry.catalogID.flatMap(catalog.song) ?? catalog.match(entry.title)?.song {
+            let related = catalog.related(to: song, limit: 30)
+            for link in SongCatalog.Link.allCases {
+                let list = related.filter { $0.link == link }
+                guard !list.isEmpty else { continue }
+                out.append(Shelf(name: link.rawValue, rows: list.map { item in
+                    (item.song.title, item.reason, {
+                        if let other = built.entry(catalog: item.song.id) ?? built.entry(titled: item.song.title) {
+                            open(other.id)
+                        } else {
+                            catalogSong = CatalogPick(id: item.song.id, title: item.song.title)
+                        }
+                    })
+                }))
+            }
         }
+        return out
     }
 
-    private func position(_ node: Node, mid: CGPoint, radius: CGSize) -> CGPoint {
-        CGPoint(x: mid.x + cos(node.angle) * radius.width, y: mid.y + sin(node.angle) * radius.height)
+    @ViewBuilder
+    private func browseSection(_ entry: SongIndex.Entry) -> some View {
+        let all = shelves(entry)
+        if !all.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionTitle("더 둘러보기")
+                ChipFlow(spacing: 6) {
+                    ForEach(all, id: \.name) { shelf in
+                        let on = browsing == shelf.name
+                        Button { browsing = on ? nil : shelf.name } label: {
+                            Text("\(shelf.name) \(shelf.rows.count)")
+                                .font(.dense(.caption).weight(.medium))
+                                .foregroundStyle(on ? Color.white : Color.primary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(on ? Color.accentColor : Color(.secondarySystemBackground)))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 16)
+                if let shelf = all.first(where: { $0.name == browsing }) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(shelf.rows.enumerated()), id: \.offset) { _, row in
+                            Button(action: row.open) {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(row.title)
+                                        .font(.dense(.subheadline))
+                                        .foregroundStyle(Color.primary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text(row.note)
+                                        .font(.dense(.caption))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .padding(.vertical, 7)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Divider()
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+        }
     }
 }

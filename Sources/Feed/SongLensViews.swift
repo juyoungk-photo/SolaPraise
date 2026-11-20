@@ -183,6 +183,20 @@ struct SongShelvesView: View {
     }
 }
 
+/// 「beta」 in a dashed capsule: a feature kept only if it proves useful —
+/// said beside its name rather than as words in a title (user, 2026-11-19).
+struct BetaChip: View {
+    var body: some View {
+        Text("beta")
+            .font(.dense(.caption2).weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.7), style: StrokeStyle(lineWidth: 0.8, dash: [3, 2])))
+            .accessibilityLabel("베타")
+    }
+}
+
 /// The lens menu, first in the 찬양 tab's filter row.
 struct SongLensMenu: View {
     @Binding var lens: SongIndex.Built.Lens
@@ -193,7 +207,7 @@ struct SongLensMenu: View {
                 Button {
                     lens = option
                 } label: {
-                    Label(option == .map ? option.rawValue + " (실험)" : option.rawValue,
+                    Label(option == .map ? option.rawValue + " · beta" : option.rawValue,
                           systemImage: lens == option ? "checkmark" : option.symbol)
                 }
             }

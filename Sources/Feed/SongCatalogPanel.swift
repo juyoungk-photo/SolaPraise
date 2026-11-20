@@ -33,6 +33,10 @@ struct SongCatalogPanel: View {
     /// Play a video of the song: its id and the song's title.
     var onPlay: ((String, String) -> Void)? = nil
     var catalog: SongCatalog? = SongCatalog.bundled
+    /// The songs the catalog connects it to, as a list here. A song's own
+    /// page shows them among its other ways to look further instead.
+    var showsLinks = true
+    var heading = "찬양 카탈로그"
 
     var body: some View {
         if let catalog, let song = songID.flatMap(catalog.song) ?? catalog.match(title)?.song {
@@ -45,7 +49,7 @@ struct SongCatalogPanel: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "books.vertical").foregroundStyle(.secondary)
-                Text("찬양 카탈로그").font(.dense(.headline))
+                Text(heading).font(.dense(.headline))
                 Spacer()
                 if let onPlay, let video = catalog.video(song) {
                     Button { onPlay(video, song.title) } label: {
@@ -57,7 +61,7 @@ struct SongCatalogPanel: View {
             }
             facts(catalog, song)
             keys(song)
-            if !related.isEmpty { links(related) }
+            if showsLinks, !related.isEmpty { links(related) }
             let pages = catalog.refs(song)
             if !pages.isEmpty {
                 ChipFlow(spacing: 6) {
@@ -277,6 +281,9 @@ struct SongCatalogSheet: View {
     let title: String
     /// The catalog's song, when known — a hymn picked by number.
     var songID: String? = nil
+    /// Pushed onto a song page's own stack, not a sheet of its own: no
+    /// second window over the first.
+    var standalone = true
     var onPlay: ((String, String) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
@@ -287,7 +294,14 @@ struct SongCatalogSheet: View {
     private var current: String { trail.last?.title ?? title }
 
     var body: some View {
-        NavigationStack {
+        if standalone {
+            NavigationStack { page }
+        } else {
+            page
+        }
+    }
+
+    private var page: some View {
             ScrollView {
                 SongCatalogPanel(title: current, songID: trail.last?.id ?? songID, onOpen: { trail.append($0) }, onPlay: onPlay)
                     .padding(.vertical, 12)
@@ -296,13 +310,12 @@ struct SongCatalogSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if trail.isEmpty {
-                        Button("닫기") { dismiss() }
-                    } else {
+                    if !trail.isEmpty {
                         Button { trail.removeLast() } label: { Label("이전 곡", systemImage: "chevron.backward") }
+                    } else if standalone {
+                        Button("닫기") { dismiss() }
                     }
                 }
             }
-        }
     }
 }

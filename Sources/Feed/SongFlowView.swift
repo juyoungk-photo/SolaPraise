@@ -27,13 +27,24 @@ struct SongFlowView: View {
         var id: String { rawValue }
     }
     @State private var source: Source = .draft
-    @State private var opened: SongIndex.Entry?
+    /// A song opened from here: pushed on this stack, not a sheet over it.
+    @State private var opened: String?
+    /// Pushed onto a song page's own stack rather than a sheet of its own.
+    var standalone = true
     /// The seam whose bridges are shown: −1 before the first song, n−1
     /// after the last.
     @State private var gap: Int?
 
     var body: some View {
-        NavigationStack {
+        if standalone {
+            NavigationStack { page }
+        } else {
+            page
+        }
+    }
+
+    private var page: some View {
+        Group {
             List {
                 Section {
                     Picker("보기", selection: $source) {
@@ -75,7 +86,7 @@ struct SongFlowView: View {
             .navigationTitle("콘티 흐름")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { if standalone { Button("닫기") { dismiss() } } }
                 ToolbarItemGroup(placement: .primaryAction) {
                     if !songs.isEmpty {
                         Button {
@@ -97,7 +108,7 @@ struct SongFlowView: View {
                 }
             }
             .onChange(of: source) { _, _ in gap = nil }
-            .sheet(item: $opened) { SongConstellationView(start: $0.id) }
+            .navigationDestination(item: $opened) { SongConstellationView(start: $0, standalone: false) }
         }
     }
 
@@ -121,7 +132,7 @@ struct SongFlowView: View {
     private func row(_ entry: SongIndex.Entry, index: Int, set: [SongIndex.Entry]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if index == 0 { gapButton(-1, label: "앞에 넣을 곡") }
-            Button { opened = entry } label: {
+            Button { opened = entry.id } label: {
                 HStack(spacing: 10) {
                     Text("\(index + 1)")
                         .font(.dense(.caption).monospacedDigit().weight(.bold))
@@ -195,7 +206,7 @@ struct SongFlowView: View {
             }
             ForEach(offers) { offer in
                 HStack {
-                    Button { opened = offer.entry } label: {
+                    Button { opened = offer.entry.id } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(offer.entry.title).font(.dense(.subheadline)).foregroundStyle(Color.primary)
                             Text(offer.reasons.joined(separator: " · "))

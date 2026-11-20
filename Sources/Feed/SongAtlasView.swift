@@ -27,10 +27,21 @@ struct SongAtlasView: View {
     @State private var settledScale: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var settledOffset: CGSize = .zero
-    @State private var opened: SongIndex.Entry?
+    /// A song opened from here: pushed on this stack, not a sheet over it.
+    @State private var opened: String?
+    /// Pushed onto a song page's own stack rather than a sheet of its own.
+    var standalone = true
 
     var body: some View {
-        NavigationStack {
+        if standalone {
+            NavigationStack { page }
+        } else {
+            page
+        }
+    }
+
+    private var page: some View {
+        Group {
             let map = store.built.map()
             GeometryReader { geo in
                 let side = min(geo.size.width, geo.size.height) * 0.92
@@ -55,14 +66,20 @@ struct SongAtlasView: View {
                     withAnimation(.snappy) { scale = 1; settledScale = 1; offset = .zero; settledOffset = .zero }
                 }
                 .onTapGesture { location in
-                    if let hit = nearest(map.songs, to: location, mid: mid, side: side) { opened = hit }
+                    if let hit = nearest(map.songs, to: location, mid: mid, side: side) { opened = hit.id }
                 }
                 .overlay(alignment: .bottom) { legend.padding(.bottom, 12) }
             }
-            .navigationTitle("곡 지도 · 실험")
+            .navigationTitle("곡 지도")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } }
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 6) {
+                        Text("곡 지도").font(.headline)
+                        BetaChip()
+                    }
+                }
+                ToolbarItem(placement: .cancellationAction) { if standalone { Button("닫기") { dismiss() } } }
                 ToolbarItem(placement: .primaryAction) {
                     Picker("색", selection: $colouring) {
                         ForEach(Colouring.allCases) { Text($0.rawValue).tag($0) }
@@ -71,7 +88,7 @@ struct SongAtlasView: View {
                     .frame(width: 140)
                 }
             }
-            .sheet(item: $opened) { SongConstellationView(start: $0.id) }
+            .navigationDestination(item: $opened) { SongConstellationView(start: $0, standalone: false) }
         }
     }
 

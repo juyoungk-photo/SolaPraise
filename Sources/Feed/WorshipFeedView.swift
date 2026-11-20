@@ -136,7 +136,9 @@ struct WorshipFeedView: View {
                 // 별자리 once the index is built; -uiTestNote opens its note.
                 .onChange(of: songIndex.isBuilding) { _, building in
                     guard !building, openedSong == nil, DebugHarness.args.contains("-uiTestOpenSong") else { return }
-                    openedSong = songIndex.built.entries.first { !$0.videos.isEmpty }
+                    // The song the most other teams' sets have: its page shows the most.
+                    let built = songIndex.built
+                    openedSong = built.entries.max { (built.setsWith[$0.id]?.count ?? 0) < (built.setsWith[$1.id]?.count ?? 0) }
                 }
                 #endif
                 #if DEBUG
@@ -661,9 +663,12 @@ struct WorshipFeedView: View {
         case .map:
             Button { showsMap = true } label: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("곡 지도 열기", systemImage: SongIndex.Built.Lens.map.symbol)
-                        .font(.dense(.headline))
-                    Text("주제마다 한 자리, 곡은 그 주제들 사이에 — 위는 선포·축제, 아래는 고백·묵상. 실험 기능입니다.")
+                    HStack(spacing: 6) {
+                        Label("곡 지도 열기", systemImage: SongIndex.Built.Lens.map.symbol)
+                            .font(.dense(.headline))
+                        BetaChip()
+                    }
+                    Text("주제마다 한 자리, 곡은 그 주제들 사이에 — 위는 선포·축제, 아래는 고백·묵상.")
                         .font(.dense(.footnote))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading)
