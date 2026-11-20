@@ -1517,6 +1517,34 @@ def cmd_build(config, out_path):
             known_artists.add(norm(record["channel"]))
         for record in records:
             mentions += album_mentions(record, channels[record["channelId"]], known_artists)
+    # --- The channels' uploads (collect-album-tracks --uploads): each video
+    # read as a one-track playlist of no album. A collection's song, so the
+    # rule below keeps it only where it joins a song known otherwise or
+    # more than one channel sang it — a video title misread stays out.
+    uploads_file = at(config, config["albums"].get("uploads", "catalog/uploads.jsonl")) \
+        if config.get("albums") else None
+    if uploads_file and os.path.exists(uploads_file):
+        seen_videos = {m.get("video") for m in mentions if m.get("video")}
+        with open(uploads_file, encoding="utf-8") as f:
+            uploads = [json.loads(line) for line in f if line.strip()]
+        for upload in uploads:
+            if not upload.get("songs") or upload.get("videoId") in seen_videos:
+                continue
+            # A Short — a hashtag for a title, a minute or two — is a clip of
+            # a song, not a song sung: albums take 60 s, uploads two minutes.
+            if upload["title"].lstrip().startswith("#") or (upload.get("seconds") or 0) < 120:
+                continue
+            seen_videos.add(upload["videoId"])
+            if upload["channelId"] not in channels:
+                channels[upload["channelId"]] = {"id": f"{config['albums'].get('prefix', 'v')}{len(channels) + 1}",
+                                                 "name": upload["channel"]}
+            known_artists.add(norm(upload["channel"]))
+            record = {"kind": "uploads", "title": "", "channel": upload["channel"],
+                      "playlistId": "uploads-" + upload["channelId"], "published": upload.get("published"),
+                      "items": [{"title": upload["title"], "song": " + ".join(upload["songs"]),
+                                 "seconds": upload.get("seconds"), "videoId": upload["videoId"],
+                                 "published": upload.get("published"), "pos": None}]}
+            mentions += album_mentions(record, channels[upload["channelId"]], known_artists)
 
     # Second titles that are teams: what a list put after 「_」, a config
     # name, or a team's word (워십, 교회, ver).
