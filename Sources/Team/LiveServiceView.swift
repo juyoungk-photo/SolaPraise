@@ -20,6 +20,7 @@ struct LiveServiceView: View {
 
     @EnvironmentObject private var team: TeamStore
     @EnvironmentObject private var auth: GoogleAuthManager
+    @EnvironmentObject private var planning: PlanningAuth
     @Environment(\.dismiss) private var dismiss
 
     @State private var lastHeard: Date?
@@ -218,10 +219,18 @@ struct LiveServiceView: View {
             await team.setLive(
                 order: items[target].order,
                 service: service,
-                by: auth.displayName ?? auth.email ?? "",
+                by: liveBy,
                 sheetId: sheetId
             )
         }
+    }
+
+    /// Who moved it, as the team knows them: the acting account (church
+    /// when connected) by its roster name — not the YouTube sign-in, which
+    /// is another identity to the sheet (CLAUDE.md; audit 2026-11-20).
+    private var liveBy: String {
+        guard let email = team.actingEmail(auth: auth, planning: planning) else { return "" }
+        return team.rosterName(for: email) ?? email
     }
 
     static let clock: DateFormatter = {

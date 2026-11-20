@@ -120,7 +120,13 @@ enum SheetAudit {
         if let signups = input.signups { out += signupsTab(signups, roster: roster) }
         if let members = input.members { out += membersTab(members, grid: input.grid != nil) }
         if let grid = input.grid { out += gridTab(grid, schedule: input.schedule, members: input.members, today: input.today) }
-        if let plan = input.plan, plan.count > 1 { out += undatedRows(plan, tab: "Plan", id: "plan.undated") }
+        if let plan = input.plan, plan.count > 1 {
+            out += undatedRows(plan, tab: "Plan", id: "plan.undated")
+            out += planSameSongTwice(plan)
+        }
+        if let contis = input.contis {
+            out += contiDrift(contis, songs: input.songs, plan: input.plan, today: input.today)
+        }
         if let plan = input.plan, let songs = input.songs { out += songsHiddenByPlan(songs: songs, plan: plan, today: input.today) }
         if let contis = input.contis { out += contiChecks(contis, today: input.today) }
         return out.sorted { $0.severity != $1.severity ? $0.severity > $1.severity : $0.id < $1.id }
@@ -284,6 +290,24 @@ enum SheetAudit {
                              title: "같은 곡이 두 번 이상 들어간 줄 \(duplicates.rows.count)개",
                              detail: "\(list(duplicates.rows))번 줄.",
                              fix: .repairDuplicates))
+        }
+        // The same song again under another video — not a copy the
+        // tidy-up may delete, as a second version can be meant; said so
+        // the leader looks (audit 2026-11-20).
+        if let header = rows.first, let titleColumn = TeamSheet.column(header, ["title", "곡", "곡명", "찬양"]) {
+            let dateColumn = TeamSheet.column(header, ["date", "날짜"]) ?? 0
+            let copies = Set(duplicates.rows)
+            let lines = rows.enumerated().compactMap { offset, cells -> (row: Int, day: Date, title: String)? in
+                guard offset > 0, !copies.contains(offset + 1), let day = TeamSheet.day(cell(cells, dateColumn)) else { return nil }
+                let title = cell(cells, titleColumn)
+                return title.isEmpty ? nil : (offset + 1, day, title)
+            }
+            let twice = sameSongTwice(lines)
+            if !twice.isEmpty {
+                out.append(.init(id: "songs.sameSongTwice", severity: .warning, area: area,
+                                 title: "한 예배에 같은 곡이 두 번 \(twice.count)곳",
+                                 detail: twice.prefix(4).joined(separator: ", ") + " — 다른 영상으로 두 번 들어갔습니다. 하나를 지우거나, 일부러 두 번 부르면 그대로 두세요."))
+            }
         }
 
         out += undatedRows(rows, tab: "Songs", id: "songs.undated", ignoringShifted: shifted.map(\.row))
@@ -602,6 +626,101 @@ enum SheetAudit {
         return [.init(id: "plan.hidesSongs", severity: .warning, area: "Plan 탭",
                       title: "순서에 보이지 않는 곡 \(hidden.count)개",
                       detail: "Plan 탭에 순서가 있는 날이라 Songs 탭의 \(hidden.prefix(4).joined(separator: ", "))이 앱의 순서에 나오지 않습니다. Plan 탭에 옮겨 적어 주세요.")]
+    }
+
+    // MARK: - The same song twice
+
+    /// 「11/23 「주의 이름」 (12·15번 줄)」 for each day a song is on twice.
+    private static func sameSongTwice(_ lines: [(row: Int, day: Date, title: String)]) -> [String] {
+        var out: [String] = []
+        for (day, group) in Dictionary(grouping: lines, by: \.day).sorted(by: { $0.key < $1.key }) {
+            var used = Set<Int>()
+            for (i, line) in group.enumerated() where !used.contains(i) {
+                let same = group.indices.filter { $0 > i && !used.contains($0) && PlanSongTitle.sameSong(group[$0].title, line.title) }
+                guard !same.isEmpty else { continue }
+                same.forEach { used.insert($0) }
+                let rows = ([line.row] + same.map { group[$0].row }).map(String.init).joined(separator: "·")
+                out.append("\(day.formatted(.dateTime.month(.defaultDigits).day())) 「\(PlanSongTitle.split(line.title).title)」 (\(rows)번 줄)")
+            }
+        }
+        return out
+    }
+
+    private static func planSongLines(_ plan: [[String]]) -> [(row: Int, day: Date, title: String)] {
+        guard let header = plan.first,
+              let typeColumn = TeamSheet.column(header, ["type", "구분", "순서종류"]),
+              let titleColumn = TeamSheet.column(header, ["title", "내용", "순서"]) else { return [] }
+        let dateColumn = TeamSheet.column(header, ["date", "날짜"]) ?? 0
+        let song: Set<String> = ["song", "찬양", "곡"]
+        return plan.enumerated().compactMap { offset, cells in
+            guard offset > 0, song.contains(cell(cells, typeColumn).lowercased()),
+                  let day = TeamSheet.day(cell(cells, dateColumn)) else { return nil }
+            let title = cell(cells, titleColumn)
+            return title.isEmpty ? nil : (offset + 1, day, title)
+        }
+    }
+
+    private static func planSameSongTwice(_ plan: [[String]]) -> [Finding] {
+        let twice = sameSongTwice(planSongLines(plan))
+        guard !twice.isEmpty else { return [] }
+        return [.init(id: "plan.sameSongTwice", severity: .warning, area: "Plan 탭",
+                      title: "한 예배에 같은 곡이 두 번 \(twice.count)곳",
+                      detail: twice.prefix(4).joined(separator: ", ") + " — 하나를 지우거나, 일부러 두 번 부르면 그대로 두세요.")]
+    }
+
+    // MARK: - 콘티 put up against the 순서 now
+
+    /// A 콘티 put up for a coming service whose 순서 has since gained or
+    /// lost songs: members' stands show the version put up, without them,
+    /// and nothing told them (audit 2026-11-20). Songs only — a key on the
+    /// 순서 can differ from the key the leader's stand put up on purpose.
+    /// A warning within three days of the service, a note before that,
+    /// while the 순서 is still being made.
+    private static func contiDrift(_ c: Contis, songs: [[String]]?, plan: [[String]]?, today: Date) -> [Finding] {
+        let start = Calendar.current.startOfDay(for: today)
+        var planned: [Date: [String]] = [:]
+        if let plan { for line in planSongLines(plan) { planned[line.day, default: []].append(line.title) } }
+        var listed: [Date: [String]] = [:]
+        if let songs, let header = songs.first, let titleColumn = TeamSheet.column(header, ["title", "곡", "곡명", "찬양"]) {
+            let dateColumn = TeamSheet.column(header, ["date", "날짜"]) ?? 0
+            for cells in songs.dropFirst() {
+                guard let day = TeamSheet.day(cell(cells, dateColumn)) else { continue }
+                let title = cell(cells, titleColumn)
+                if !title.isEmpty { listed[day, default: []].append(title) }
+            }
+        }
+        let scopes = Set(c.records.manifests.keys.compactMap { ContiManifest.parseFileKey($0)?.scope })
+        let byDay = Dictionary(grouping: scopes, by: { String($0.prefix { $0 != "|" }) })
+        var soon: [String] = [], later: [String] = []
+        for (dayText, dayScopes) in byDay {
+            // One service that day: the Songs and Plan tabs are by day.
+            guard dayScopes.count == 1, let scope = dayScopes.first,
+                  let day = TeamSheet.day(dayText), day >= start,
+                  let version = c.records.versions(scope: scope).first,
+                  let manifest = c.manifests[ContiManifest.fileKey(scope: scope, version: version)] else { continue }
+            let now = planned[day].flatMap { $0.isEmpty ? nil : $0 } ?? listed[day] ?? []
+            let put = manifest.songs.map(\.title)
+            let added = now.filter { title in !put.contains { PlanSongTitle.sameSong($0, title) } }
+            let dropped = put.filter { title in !now.contains { PlanSongTitle.sameSong($0, title) } }
+            guard !added.isEmpty || !dropped.isEmpty else { continue }
+            var what: [String] = []
+            if !added.isEmpty { what.append("더해진 곡 " + added.map { "「\(PlanSongTitle.split($0).title)」" }.joined(separator: " ")) }
+            if !dropped.isEmpty { what.append("빠진 곡 " + dropped.map { "「\(PlanSongTitle.split($0).title)」" }.joined(separator: " ")) }
+            let line = "\(day.formatted(.dateTime.month(.defaultDigits).day())) v\(version) 뒤 " + what.joined(separator: ", ")
+            let days = Calendar.current.dateComponents([.day], from: start, to: day).day ?? 0
+            if days <= 3 { soon.append(line) } else { later.append(line) }
+        }
+        var out: [Finding] = []
+        let detail = " — 멤버 앱은 올린 콘티를 보므로 바뀐 곡이 보이지 않습니다. 순서를 다 정했으면 콘티를 새 버전으로 다시 올려 주세요."
+        if !soon.isEmpty {
+            out.append(.init(id: "conti.drift", severity: .warning, area: "콘티",
+                             title: "올린 콘티와 지금 순서가 다릅니다", detail: soon.sorted().joined(separator: "; ") + detail))
+        }
+        if !later.isEmpty {
+            out.append(.init(id: "conti.driftLater", severity: .note, area: "콘티",
+                             title: "올린 콘티 뒤에 순서가 바뀐 예배 \(later.count)개", detail: later.sorted().joined(separator: "; ") + detail))
+        }
+        return out
     }
 
     // MARK: - 콘티 put up

@@ -1210,7 +1210,8 @@ struct ServicePrepView: View {
         return SongInfoSheet(
             item: item,
             churchPrayer: team.churchNote(for: service)?.offeringPrayer,
-            canEdit: canEditSongs,
+            // Changed only by those playing in it, as the store checks.
+            canEdit: canEditSongs && team.mayEditConti(service),
             onSignIn: team.isGuest && !canEditSongs ? { after { AccountPrompter.shared.ask("곡을 고치려면") } } : nil,
             onOpenChart: hasCharts
                 ? { after { openStand(service, startSong: item.title) } }
@@ -1231,7 +1232,7 @@ struct ServicePrepView: View {
     /// 진행 is read. Only for whoever can change the song.
     private func standSongInfo(_ service: TeamService) -> (String, @escaping () -> Void) -> AnyView? {
         { song, dismiss in
-            guard canEditSongs,
+            guard canEditSongs, team.mayEditConti(service),
                   let item = team.plan(for: service).first(where: { $0.kind == .song && PlanSongTitle.sameSong($0.title, song) })
             else { return nil }
             return AnyView(SongInfoSheet(
@@ -1944,7 +1945,10 @@ struct ServicePrepView: View {
                     Button {
                         publishing = service
                     } label: {
-                        Label("새 콘티 v\(next) 만들기", systemImage: "doc.badge.plus")
+                        // Disabled, it says why rather than just greying.
+                        Label(isPreparer(service) ? "새 콘티 v\(next) 만들기"
+                              : "새 콘티 v\(next) — 준비한 사람·리더만",
+                              systemImage: "doc.badge.plus")
                     }
                     .disabled(standItems(service).isEmpty || publishBusy || !canPublish || !isPreparer(service))
                 } else if let latestWithoutFile {
@@ -2451,10 +2455,16 @@ struct ServicePrepView: View {
     /// them. Before anything is put up, everyone is — it is all in the
     /// making.
     private func isPreparer(_ service: TeamService) -> Bool {
+        // Only someone playing in it prepares it at all — before v1 it was
+        // anyone with the sheet (audit 2026-11-20).
+        guard team.mayEditConti(service) else { return false }
         guard let manifest = team.latestManifest(for: service) else { return true }
         let me = team.actingEmail(auth: auth, planning: planning)
         let name = me.flatMap { team.rosterName(for: $0) } ?? me ?? ""
+        // A leader on the Members tab too: with no Leader column on the
+        // Schedule tab, only v1's author could make v2.
         return (!name.isEmpty && manifest.by == name) || (team.hasLeaderColumn && canAssign)
+            || me.map(team.isLeader(email:)) == true
     }
 
     /// The 콘티's songs as they now stand: each one's chart as chosen, and

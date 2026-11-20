@@ -273,8 +273,11 @@ struct CheckSheetAudit {
 
         // 콘티 PUT UP — and PDFs made of it.
         let scope = "2026-10-11|주일 2부"
+        // Every song of the day, as a 콘티 put up from the 순서 would have.
         let v1 = ContiManifest(version: 1, scope: scope, by: "주영", at: today, songs: [
-            .init(title: "Song A", videoId: nil, key: "G", fileId: "chartA", pages: nil, chart: nil, correctedAt: nil)])
+            .init(title: "Song A", videoId: nil, key: "G", fileId: "chartA", pages: nil, chart: nil, correctedAt: nil),
+            .init(title: "Song B", videoId: nil, key: "D", fileId: nil, pages: nil, chart: nil, correctedAt: nil),
+            .init(title: "Song C", videoId: nil, key: nil, fileId: nil, pages: nil, chart: nil, correctedAt: nil)])
         func contis(_ rows: [[String]], manifests: [String: ContiManifest], files: [SheetAudit.Contis.File]) -> SheetAudit.Contis {
             let columns = (0..<4).map { column in (["파일", "부분", "버전", "고친 때"].map { [$0] }[column]) + rows.map { $0[column] } }
             return .init(records: ContiManifest.records(files: columns[0], parts: columns[1], revisions: columns[2], stamps: columns[3]),
@@ -309,6 +312,44 @@ struct CheckSheetAudit {
         k.contis = contis([[v1Key, "conti-manifest", "1", "s1"]], manifests: [v1Key: v1],
                           files: cleanFiles.filter { $0.id != "chartA" })
         check("a chart the 콘티 names, taken off, is reported", ids(k).contains("conti.missingChart"), "got \(ids(k))")
+
+        // The 순서 changed after the 콘티 was put up: members' stands show
+        // the version put up, without the change (audit 2026-11-20).
+        k = healthy
+        k.contis = contis([[v1Key, "conti-manifest", "1", "s1"], ["pdf1", "built", "1", ""]],
+                          manifests: [v1Key: v1], files: cleanFiles)
+        k.songs?.append(["2026-10-11", "주일 2부", "4", "Song D", url("DDDDDDDDDDD"), "E"])
+        check("a song added after the 콘티 was put up is reported, days before the service",
+              ids(k).contains("conti.drift"), "got \(ids(k))")
+        k.songs = k.songs.map { rows in rows.filter { !($0.count > 3 && ($0[3] == "Song D" || $0[3] == "Song B")) } }
+        let dropped = SheetAudit.run(k).first { $0.id == "conti.drift" }
+        check("…and a song taken off, by name", dropped?.detail.contains("빠진 곡 「Song B」") == true,
+              "got \(String(describing: dropped))")
+        var far = healthy
+        far.today = TeamSheet.day("2026-10-01")!
+        far.contis = k.contis
+        far.songs = k.songs
+        let early = SheetAudit.run(far)
+        check("a week before the service it is a note, not a warning",
+              early.contains { $0.id == "conti.driftLater" } && !early.contains { $0.id == "conti.drift" },
+              "got \(early.map(\.id))")
+
+        // The same song twice on a service, under two videos: said, never
+        // offered to the duplicate tidy-up, which deletes rows.
+        s = healthy
+        s.songs?.append(["2026-10-11", "주일 2부", "4", "Song A", url("ZZZZZZZZZZZ"), "A"])
+        check("the same song under another video is reported", ids(s).contains("songs.sameSongTwice"), "got \(ids(s))")
+        check("…and not as a copy to delete", !ids(s).contains("songs.duplicates"))
+        check("a healthy setup has no song twice", !SheetAudit.run(healthy).contains { $0.id.hasSuffix("sameSongTwice") })
+        p = healthy
+        p.plan = [["Date", "구분", "내용", "Key"],
+                  ["2026-10-11", "찬양", "Song A", "G"],
+                  ["2026-10-11", "찬양", "Song B", "D"],
+                  ["2026-10-11", "찬양", "Song C", ""],
+                  ["2026-10-11", "기도", "Song A", ""]]
+        check("a prayer named like a song is not the song twice", !ids(p).contains("plan.sameSongTwice"), "got \(ids(p))")
+        p.plan?.append(["2026-10-11", "찬양", "Song A", "A"])
+        check("the same song twice on the Plan tab is reported", ids(p).contains("plan.sameSongTwice"), "got \(ids(p))")
 
         // From outside the app there is no sign-in to judge.
         var live = healthy

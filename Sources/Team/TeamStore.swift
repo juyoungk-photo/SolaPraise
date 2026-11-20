@@ -693,6 +693,10 @@ final class TeamStore: ObservableObject {
     func editPlanSong(_ item: PlanItem, in service: TeamService, title: String, key: String?,
                       role: SongRole? = nil, form: SongForm?? = nil, sheetId: String) async -> String? {
         guard ensureAccount("곡을 고치려면") else { return Self.accountMessage }
+        // The same rule as adding and removing: a key or a title in the
+        // 콘티 is changed only by those playing in it (audit 2026-11-20 —
+        // any editor of the sheet could change Sunday's keys).
+        guard mayEditConti(service) else { return Self.contiClosedMessage }
         let title = title.trimmingCharacters(in: .whitespaces)
         let key = key?.trimmingCharacters(in: .whitespaces)
         guard !title.isEmpty else { return "제목이 비어 있습니다." }
@@ -1570,6 +1574,7 @@ final class TeamStore: ObservableObject {
     /// the newest 콘티 and the sheet links to it. A message for the person.
     func uploadConti(_ data: Data, name: String, service: TeamService, sheetId: String, by who: String) async -> String {
         guard ensureAccount("콘티 PDF를 올리려면") else { return Self.accountMessage }
+        guard mayEditConti(service) else { return Self.contiClosedMessage }
         // The same version made again — pressed twice, or on the leader's
         // other device — replaces the file rather than standing beside it:
         // its bytes differ every time, so no fingerprint would catch it.
@@ -2792,6 +2797,9 @@ final class TeamStore: ObservableObject {
 
     func publishConti(songs: [ContiManifest.Song], service: TeamService, by who: String) async -> Result<ContiManifest, PublishError> {
         guard ensureAccount("콘티를 올리려면") else { return .failure(.failed(Self.accountMessage)) }
+        // Put up only by those playing in it — before v1 everyone counted
+        // as its preparer (audit 2026-11-20).
+        guard mayEditConti(service) else { return .failure(.failed(Self.contiClosedMessage)) }
         let scope = ContiChoice.scope(service)
         let name = who.isEmpty ? "" : (rosterName(for: who) ?? who)
         #if DEBUG
@@ -2879,6 +2887,7 @@ final class TeamStore: ObservableObject {
     /// 2026-11-14: a v1 to be made again, with nothing changed to allow it).
     func takeDownConti(version: Int, files: [Attachment], service: TeamService, sheetId: String) async -> String? {
         guard ensureAccount("콘티를 내리려면") else { return Self.accountMessage }
+        guard mayEditConti(service) else { return Self.contiClosedMessage }
         let scope = ContiChoice.scope(service)
         let key = ContiManifest.fileKey(scope: scope, version: version)
         #if DEBUG
@@ -3124,6 +3133,9 @@ final class TeamStore: ObservableObject {
     }
 
     static let notListedMessage = "이 계정은 아직 팀 명단(Members 탭)에 없습니다. 예배 준비에서 「명단에 올리기」를 먼저 하세요."
+    /// Songs being added to a service right now, by day and song.
+    private var appendsInFlight: Set<String> = []
+
     static let contiClosedMessage = "이 예배에 「가능」으로 답했거나 배정된 멤버, 리더만 콘티를 바꿀 수 있습니다."
 
     /// A leader on the Members tab — whoever this device is signed in as.
@@ -3887,6 +3899,12 @@ final class TeamStore: ObservableObject {
     ) async -> AppendResult {
         guard ensureAccount("콘티에 곡을 넣으려면") else { return .failed(Self.accountMessage) }
         guard mayEditConti(service) else { return .failed(Self.contiClosedMessage) }
+        // One add of a song to a service at a time: two quick taps both
+        // read the sheet before either wrote (audit 2026-11-20).
+        let flight = "\(Calendar.current.startOfDay(for: service.date).timeIntervalSince1970)|"
+            + SongSearchSuggestions.normalised(PlanSongTitle.split(title).title)
+        guard appendsInFlight.insert(flight).inserted else { return .alreadyThere }
+        defer { appendsInFlight.remove(flight) }
         // The key the team last played it in, when nothing else gives one.
         let key = key ?? lastKey(videoId: videoId, title: title, before: service.date)
         // A hymn's number, kept: the title given may be the searched one.
@@ -3896,7 +3914,9 @@ final class TeamStore: ObservableObject {
         // driven in a simulator without a sheet.
         if isSample {
             let day = Calendar.current.startOfDay(for: service.date)
-            if let videoId, (plans[day] ?? []).contains(where: { $0.videoId == videoId }) { return .alreadyThere }
+            if (plans[day] ?? []).contains(where: { item in
+                (videoId != nil && item.videoId == videoId) || (item.kind == .song && PlanSongTitle.sameSong(item.title, title))
+            }) { return .alreadyThere }
             let order = ((plans[day] ?? []).map(\.order).max() ?? 0) + 1
             plans[day, default: []].append(PlanItem(
                 order: order, kind: .song, title: title, minutes: nil, person: nil,
@@ -3909,10 +3929,11 @@ final class TeamStore: ObservableObject {
         // to Songs for it would be on the sheet and nowhere in the app — and
         // was said to be added all the same (SheetAudit plan.hidesSongs).
         if let planned = plans[Calendar.current.startOfDay(for: service.date)], !planned.isEmpty {
-            // By the video, or by name for a song that has none.
+            // By the video, or by the song — another version of a song
+            // already there is the same song twice (audit 2026-11-20).
             if planned.contains(where: { item in
-                if let videoId { return item.videoId == videoId }
-                return item.kind == .song && PlanSongTitle.sameSong(item.title, title)
+                (videoId != nil && item.videoId == videoId)
+                    || (item.kind == .song && PlanSongTitle.sameSong(item.title, title))
             }) { return .alreadyThere }
             // Tidied as on Songs: the song's title, not the video's.
             let written = await appendPlanItem(title: PlanSongTitle.forSheet(title, channel: channel).title,
@@ -3940,10 +3961,14 @@ final class TeamStore: ObservableObject {
                     && row.contains { TeamSheet.videoKey($0) == videoId }
             }
             if already { return .alreadyThere }
-            // A song with no video, by name: a typed 헌금
-            // 찬양 got a new row on every tap, each said to be added.
-            if videoId == nil,
-               (Self.parseSongs(existing)[day] ?? []).contains(where: { PlanSongTitle.sameSong($0.title, title) }) {
+            // By name too: a typed 헌금 찬양 got a new row on every tap, and
+            // the song page and the player pass different videos of one
+            // song, so a second version went in beside the first (audit
+            // 2026-11-20).
+            let tidied = PlanSongTitle.forSheet(title, channel: channel).title
+            if (Self.parseSongs(existing)[day] ?? []).contains(where: {
+                PlanSongTitle.sameSong($0.title, title) || PlanSongTitle.sameSong($0.title, tidied)
+            }) {
                 return .alreadyThere
             }
 
