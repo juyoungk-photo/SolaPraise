@@ -3,17 +3,18 @@
 //  SolaPraise
 //
 //  A song with what was sung before it on the left and after it on the
-//  right, joined by lines that run through it — each as thick as the
-//  times it was sung so, a dash moving along it left to right, so the
-//  page reads as worship going on rather than a diagram of links.
+//  right, joined by thin lines that run through it, so the page reads as
+//  worship going on rather than a diagram of links.
 //
 //  WHY: the first try was a ring of titles round a coloured card, lines
 //  like a slide (user, 2026-11-19: 「흘러가는 것을 상상할 수 있도록」).
 //  Left to right is how a set is sung; the song itself is only its title,
-//  not a box.
+//  not a box. The lines are one plain colour and still: a moving dash and
+//  a dark band under each line were asked away (user, 2026-11-19), and
+//  redrawing them thirty times a second made the page stall on a device.
 //
-//  The dash stands still with Reduce Motion on. iPhone and iPad alike: the
-//  two sides share the width, titles wrap to two lines.
+//  iPhone and iPad alike: the two sides share the width, titles wrap to
+//  two lines.
 //
 
 import SwiftUI
@@ -32,8 +33,6 @@ struct SongFlowLanes: View {
     let after: [Lane]
     /// A song on either side was tapped; true when it came before.
     let onPick: (Lane, Bool) -> Void
-
-    @Environment(\.accessibilityReduceMotion) private var still
 
     private struct Frames: PreferenceKey {
         static let defaultValue: [String: Anchor<CGRect>] = [:]
@@ -66,12 +65,7 @@ struct SongFlowLanes: View {
         }
         .padding(.vertical, 6)
         .backgroundPreferenceValue(Frames.self) { anchors in
-            GeometryReader { geo in
-                TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { context in
-                    let phase = still ? 0 : -context.date.timeIntervalSinceReferenceDate * 14
-                    lines(anchors, in: geo, phase: phase)
-                }
-            }
+            GeometryReader { geo in lines(anchors, in: geo) }
         }
     }
 
@@ -91,37 +85,27 @@ struct SongFlowLanes: View {
         .accessibilityLabel(before ? "앞에 부른 곡 \(lane.title)" : "뒤에 이어 부른 곡 \(lane.title)")
     }
 
-    private func lines(_ anchors: [String: Anchor<CGRect>], in geo: GeometryProxy, phase: Double) -> some View {
-        let most = max((before + after).map(\.weight).max() ?? 1, 1)
-        return ZStack {
-            if let centre = anchors["·"].map({ geo[$0] }) {
-                ForEach(before) { lane in
-                    if let rect = anchors["<" + lane.id].map({ geo[$0] }) {
-                        flow(from: CGPoint(x: rect.maxX, y: rect.midY), to: CGPoint(x: centre.minX - 4, y: centre.midY),
-                             width: 1 + 4 * lane.weight / most, phase: phase)
-                    }
+    /// Every line in one path, one stroke: a soft S from each song to the
+    /// one in the middle, and on from it.
+    private func lines(_ anchors: [String: Anchor<CGRect>], in geo: GeometryProxy) -> some View {
+        Path { path in
+            guard let centre = anchors["·"].map({ geo[$0] }) else { return }
+            func curve(_ a: CGPoint, _ b: CGPoint) {
+                let bend = (b.x - a.x) * 0.55
+                path.move(to: a)
+                path.addCurve(to: b, control1: CGPoint(x: a.x + bend, y: a.y), control2: CGPoint(x: b.x - bend, y: b.y))
+            }
+            for lane in before {
+                if let rect = anchors["<" + lane.id].map({ geo[$0] }) {
+                    curve(CGPoint(x: rect.maxX + 2, y: rect.midY), CGPoint(x: centre.minX - 6, y: centre.midY))
                 }
-                ForEach(after) { lane in
-                    if let rect = anchors[">" + lane.id].map({ geo[$0] }) {
-                        flow(from: CGPoint(x: centre.maxX + 4, y: centre.midY), to: CGPoint(x: rect.minX, y: rect.midY),
-                             width: 1 + 4 * lane.weight / most, phase: phase)
-                    }
+            }
+            for lane in after {
+                if let rect = anchors[">" + lane.id].map({ geo[$0] }) {
+                    curve(CGPoint(x: centre.maxX + 6, y: centre.midY), CGPoint(x: rect.minX - 2, y: rect.midY))
                 }
             }
         }
-    }
-
-    /// A soft S from one point to the other: the line a hand would draw.
-    private func flow(from a: CGPoint, to b: CGPoint, width: Double, phase: Double) -> some View {
-        let bend = (b.x - a.x) * 0.55
-        let path = Path { p in
-            p.move(to: a)
-            p.addCurve(to: b, control1: CGPoint(x: a.x + bend, y: a.y), control2: CGPoint(x: b.x - bend, y: b.y))
-        }
-        return ZStack {
-            path.stroke(Color.accentColor.opacity(0.22), style: StrokeStyle(lineWidth: width, lineCap: .round))
-            path.stroke(Color.accentColor.opacity(0.55),
-                        style: StrokeStyle(lineWidth: max(1, width * 0.6), lineCap: .round, dash: [3, 9], dashPhase: phase))
-        }
+        .stroke(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1, lineCap: .round))
     }
 }

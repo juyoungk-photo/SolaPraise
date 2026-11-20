@@ -156,20 +156,15 @@ enum CheckSongIndex {
         expect(memory.contains { $0.title == "곧 부를 곡" }, "coming songs shelf")
         expect(memory.first { $0.title == "한동안 안 부른 곡" }?.entries.contains { $0.id == quiet!.id } == true,
                "a song last sung in March is resting by November")
-        let (anchors, placed) = built.map()
-        expect(!anchors.isEmpty && placed.allSatisfy { abs($0.x) <= 1.1 && abs($0.y) <= 1.1 }, "the map stays in its square")
-        expect(placed.contains { $0.entry.id == dawn!.id }, "a song with a theme is on the map")
-        let joy = anchors.first { $0.name == "기쁨" }, hand = anchors.first { $0.name == "헌신" }
-        expect((joy?.y ?? 0) > (hand?.y ?? 0), "lively above, quiet below")
-        // Every theme at once: none on another's place.
-        let all = SongIndex.build( services: [], videos: SongThemes.all.enumerated().map { i, theme in
-            // No digits: a title with one is never read as a song.
-            SongIndex.Video(videoId: "t\(i)", title: "\(theme.words[0]) 노래 \(String(UnicodeScalar(0xAC00 + i * 28)!))")
-        }).map().anchors
-        expect(all.count == SongThemes.all.count, "every theme has a place: \(all.count)")
-        var clash = false
-        for a in all { for b in all where a.name < b.name && hypot(a.x - b.x, a.y - b.y) < 0.2 { clash = true; print("  \(a.name) on \(b.name)") } }
-        expect(!clash, "no two themes on one place")
+        // Song Map: a theme split by key, every song in a column.
+        let choices = built.mapChoices(.theme)
+        expect(choices.contains { $0.name == "감사" }, "감사 is a choice: \(choices.map(\.name))")
+        let byKey = built.mapColumns(.theme, "감사", by: .key)
+        expect(byKey.flatMap(\.entries).contains { $0.id == dawn!.id }, "a 감사 song is in a key column")
+        expect(built.mapColumns(.key, "G", by: .theme).allSatisfy { !$0.entries.isEmpty }, "no empty column")
+        expect(built.mapChoices(.tempo).map(\.name).filter { $0 != "모름" } == built.mapChoices(.tempo).map(\.name).filter { $0 != "모름" }
+            .sorted { (Tempo.allCases.map(\.rawValue).firstIndex(of: $0) ?? 9) < (Tempo.allCases.map(\.rawValue).firstIndex(of: $1) ?? 9) },
+               "빠르기 in its own order")
 
         // MARK: Queries
 

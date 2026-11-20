@@ -45,6 +45,9 @@ struct SongPageView: View {
     @State private var catalogSong: CatalogPick?
     /// The ways shown in full rather than their first few.
     @State private var opened: Set<String> = []
+    /// 「노래 연결」 open: shut, the page shows the song alone and works out
+    /// no connection. Kept across songs and visits — a walk stays open.
+    @AppStorage("songPage.connections") private var connecting = false
 
     struct CatalogPick: Hashable { let id: String; let title: String }
 
@@ -127,11 +130,10 @@ struct SongPageView: View {
             VStack(alignment: .leading, spacing: 20) {
                 if trail.count > 1 { walkBar }
                 header(entry)
-                lanes(entry)
-                ways(entry)
                 SongCatalogPanel(title: entry.title, songID: entry.catalogID, onPlay: { video, title in
                     host.play(queue: [store.playable(video, title: title)], startIndex: 0, purpose: .worship)
                 }, showsLinks: false, heading: "곡 정보")
+                connections(entry)
             }
             .padding(.vertical, 16)
         }
@@ -255,6 +257,43 @@ struct SongPageView: View {
         }
     }
 
+    // MARK: - 노래 연결: opened on asking
+
+    /// The song first; how it connects to others is one step further —
+    /// a section opened on a tap (user, 2026-11-19).
+    @ViewBuilder
+    private func connections(_ entry: SongIndex.Entry) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { connecting.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("노래 연결").font(.dense(.headline))
+                        Text("앞뒤로 이어 부른 곡, 같은 예배·고백·손·소리로 이어지는 곡")
+                            .font(.dense(.caption))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.down")
+                        .rotationEffect(.degrees(connecting ? 180 : 0))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+            .accessibilityHint(connecting ? "접기" : "펼치기")
+            if connecting {
+                lanes(entry)
+                ways(entry)
+            }
+        }
+    }
+
     // MARK: - In the flow
 
     @ViewBuilder
@@ -311,9 +350,6 @@ struct SongPageView: View {
             ? [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)]
             : [GridItem(.flexible(), alignment: .top)]
         return VStack(alignment: .leading, spacing: 10) {
-            Text("여기서 갈 수 있는 길")
-                .font(.dense(.headline))
-                .padding(.horizontal, 16)
             LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
                 ForEach(SongIndex.Built.Direction.allCases) { direction in
                     wayCard(direction, ways(direction, of: entry), entry: entry)

@@ -45,7 +45,8 @@ struct SongCatalogPanel: View {
     }
 
     private func content(_ catalog: SongCatalog, _ song: SongCatalog.Song) -> some View {
-        let related = catalog.related(to: song, limit: 14)
+        // Worked out only where it is shown.
+        let related = showsLinks ? catalog.related(to: song, limit: 14) : []
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "books.vertical").foregroundStyle(.secondary)

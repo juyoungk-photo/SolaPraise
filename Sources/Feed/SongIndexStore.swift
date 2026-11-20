@@ -251,6 +251,7 @@ extension SongIndex.Built {
         for i in entries.indices {
             guard let song = catalog.match(entries[i].title)?.song else { continue }
             entries[i].catalogID = song.id
+            if catalogPositions[song.id] == nil { catalogPositions[song.id] = i }
             if let number = catalog.hymnalNumber(song) { entries[i].hymn = number }
             if entries[i].otherKeys[.catalog] == nil, let key = catalog.lentKey(song).flatMap(SongKey.init) {
                 entries[i].otherKeys[.catalog] = key
@@ -262,7 +263,8 @@ extension SongIndex.Built {
     /// matched, under whichever title the team knows it by — 「새벽 별
     /// 노래」 for the catalog's 「별빛 아래 서서」.
     func entry(catalog id: String) -> SongIndex.Entry? {
-        entries.first { $0.catalogID == id }
+        if let at = catalogPositions[id], entries.indices.contains(at) { return entries[at] }
+        return nil
     }
 }
 

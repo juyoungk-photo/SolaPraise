@@ -122,7 +122,9 @@ struct WorshipFeedView: View {
                 .sheet(item: $addTarget) { AddToPlaylistSheet(video: $0) }
                 .sheet(item: $openedSong) { SongPageView(start: $0.id) }
                 .sheet(isPresented: $showsFlow) { SongFlowView() }
-                .sheet(isPresented: $showsMap) { SongAtlasView() }
+                // Song Map's columns want the width: a page on iPad, not a
+                // form-sized window.
+                .sheet(isPresented: $showsMap) { SongAtlasView().pageSizedOnIPad() }
                 .sheet(item: $catalogHymn) { song in
                     SongCatalogSheet(title: song.title, songID: song.id) { video, title in
                         host.play(queue: [songIndex.playable(video, title: title)], startIndex: 0, purpose: .worship)
@@ -147,6 +149,8 @@ struct WorshipFeedView: View {
                     // -uiTestLens 찬송가: that lens.
                     if let i = DebugHarness.args.firstIndex(of: "-uiTestLens"), i + 1 < DebugHarness.args.count,
                        let chosen = SongIndex.Built.Lens(rawValue: DebugHarness.args[i + 1]) { lens = chosen }
+                    // -uiTestSongMap: Song Map open.
+                    if DebugHarness.args.contains("-uiTestSongMap") { showsMap = true }
                     // -uiTestSettle: 「주제·빠르기 정하기」 open.
                     if DebugHarness.args.contains("-uiTestSettle") { showSettle = true }
                 }
@@ -665,11 +669,11 @@ struct WorshipFeedView: View {
             Button { showsMap = true } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
-                        Label("곡 지도 열기", systemImage: SongIndex.Built.Lens.map.symbol)
+                        Label("Song Map 열기", systemImage: SongIndex.Built.Lens.map.symbol)
                             .font(.dense(.headline))
                         BetaChip()
                     }
-                    Text("주제마다 한 자리, 곡은 그 주제들 사이에 — 위는 선포·축제, 아래는 고백·묵상.")
+                    Text("주제를 고르면 그 곡들이 키별로 갈라져 보입니다 — 키나 빠르기로 먼저 고를 수도 있습니다. 곡을 누르면 앞뒤로 이어 부른 곡이 켜집니다.")
                         .font(.dense(.footnote))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading)

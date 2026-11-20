@@ -2,14 +2,19 @@
 //  SongAtlasView.swift
 //  SolaPraise
 //
-//  실험: every song with a theme on one plane, each theme a place on a
-//  ring — 선포·축제 at the top, 고백·묵상 at the bottom — and each song among
-//  its themes. Pinch in and the theme names give way to song titles; tap a
-//  song to open its 별자리.
+//  Song Map (beta): a way to find one song. Pick a theme and its songs
+//  split into columns by key — or a key, split by theme; or by 빠르기 —
+//  every title in sight. Tap a title and the songs sung before or after it
+//  light up where they stand in the map; tap it again to open its page.
 //
-//  On both devices, as one zoomable plane: the iPad shows more of it at
-//  once, the iPhone the same map smaller. An experiment (user, 2026-11-18):
-//  kept if it earns a place in preparing a 콘티.
+//  WHY: the first map put every song among its themes on a ring. It showed
+//  how many songs each theme had, which meant little, and a dot opened
+//  what felt like a random song (user, 2026-11-19: 「결국 한 노래를
+//  찾아내는 데 유용한 시각화, 그리고 연결성」). A leader looks for a song
+//  as 「감사, G로」; the map now asks it that way.
+//
+//  iPhone and iPad alike: the choices a row of chips, the columns side by
+//  side, scrolling sideways where they do not fit.
 //
 
 import SwiftUI
@@ -17,16 +22,15 @@ import SwiftUI
 struct SongAtlasView: View {
     @ObservedObject private var store = SongIndexStore.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
-    enum Colouring: String, CaseIterable, Identifiable {
-        case tempo = "빠르기", team = "팀 곡"
-        var id: String { rawValue }
-    }
-    @State private var colouring: Colouring = .tempo
-    @State private var scale: CGFloat = 1
-    @State private var settledScale: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var settledOffset: CGSize = .zero
+    typealias Axis = SongIndex.Built.MapAxis
+
+    @AppStorage("songMap.first") private var first: Axis = .theme
+    @AppStorage("songMap.split") private var split: Axis = .key
+    @State private var choice: String?
+    /// The title tapped once: its neighbours light up; a second tap opens it.
+    @State private var selected: String?
     /// A song opened from here: pushed on this stack, not a sheet over it.
     @State private var opened: String?
     /// Pushed onto a song page's own stack rather than a sheet of its own.
@@ -41,132 +45,197 @@ struct SongAtlasView: View {
     }
 
     private var page: some View {
-        Group {
-            let map = store.built.map()
-            GeometryReader { geo in
-                let side = min(geo.size.width, geo.size.height) * 0.92
-                let mid = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-                ZStack {
-                    Color(.systemBackground)
-                    Canvas { context, _ in
-                        draw(map, in: &context, mid: mid, side: side)
+        let built = store.built
+        let choices = built.mapChoices(first)
+        let current = choice.flatMap { c in choices.contains { $0.name == c } ? c : nil } ?? choices.first?.name
+        let columns = current.map { built.mapColumns(first, $0, by: split) } ?? []
+        let lit = litIDs(built)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                axes
+                choiceRow(choices, current: current)
+                if columns.isEmpty {
+                    Text(store.isBuilding ? "곡을 모으는 중…" : "이 갈래에 곡이 아직 없습니다.")
+                        .font(.dense(.footnote))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 16)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 16) {
+                            ForEach(columns, id: \.name) { column in
+                                columnView(column.name, column.entries, lit: lit)
+                            }
+                        }
+                        .padding(.horizontal, 16)
                     }
                 }
-                .contentShape(Rectangle())
-                .gesture(SimultaneousGesture(
-                    MagnifyGesture()
-                        .onChanged { scale = min(max(settledScale * $0.magnification, 0.6), 6) }
-                        .onEnded { _ in settledScale = scale },
-                    DragGesture(minimumDistance: 4)
-                        .onChanged { offset = CGSize(width: settledOffset.width + $0.translation.width,
-                                                     height: settledOffset.height + $0.translation.height) }
-                        .onEnded { _ in settledOffset = offset }
-                ))
-                .onTapGesture(count: 2) {
-                    withAnimation(.snappy) { scale = 1; settledScale = 1; offset = .zero; settledOffset = .zero }
-                }
-                .onTapGesture { location in
-                    if let hit = nearest(map.songs, to: location, mid: mid, side: side) { opened = hit.id }
-                }
-                .overlay(alignment: .bottom) { legend.padding(.bottom, 12) }
             }
-            .navigationTitle("곡 지도")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    HStack(spacing: 6) {
-                        Text("곡 지도").font(.headline)
-                        BetaChip()
+            .padding(.vertical, 12)
+        }
+        .safeAreaInset(edge: .bottom) { selectionBar(built, shown: Set(columns.flatMap { $0.entries.map(\.id) })) }
+        .navigationTitle("Song Map")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 6) {
+                    Text("Song Map").font(.headline)
+                    BetaChip()
+                }
+            }
+            ToolbarItem(placement: .cancellationAction) { if standalone { Button("닫기") { dismiss() } } }
+        }
+        .navigationDestination(item: $opened) { SongPageView(start: $0, standalone: false) }
+        .onChange(of: first) { _, now in
+            choice = nil
+            selected = nil
+            if split == now { split = Axis.allCases.first { $0 != now } ?? .key }
+        }
+        .onChange(of: split) { _, _ in selected = nil }
+    }
+
+    // MARK: - What to look by
+
+    private var axes: some View {
+        HStack(spacing: 8) {
+            Picker("먼저", selection: $first) {
+                ForEach(Axis.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 220)
+            Image(systemName: "arrow.right").font(.caption).foregroundStyle(.secondary)
+            Picker("갈라서", selection: $split) {
+                ForEach(Axis.allCases.filter { $0 != first }) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 150)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private func choiceRow(_ choices: [(name: String, count: Int)], current: String?) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(choices, id: \.name) { item in
+                    let on = item.name == current
+                    Button {
+                        choice = item.name
+                        selected = nil
+                    } label: {
+                        Text("\(item.name) \(item.count)")
+                            .font(.dense(.caption).weight(.medium))
+                            .foregroundStyle(on ? Color.white : Color.primary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(on ? Color.accentColor : Color(.secondarySystemBackground)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    // MARK: - The columns
+
+    private func columnView(_ name: String, _ entries: [SongIndex.Entry], lit: Set<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(name).font(.dense(.headline))
+                Text("\(entries.count)").font(.dense(.caption)).foregroundStyle(.tertiary)
+            }
+            .padding(.bottom, 2)
+            ForEach(entries) { entry in
+                let isSelected = entry.id == selected
+                let isLit = lit.contains(entry.id)
+                Button {
+                    if isSelected { opened = entry.id } else { selected = entry.id }
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        // The team's own songs marked: the ones it knows.
+                        Circle().fill(entry.isTeamSong ? Color.accentColor : .clear).frame(width: 4, height: 4)
+                        Text(entry.title)
+                            .font(.dense(.subheadline))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6)
+                        .fill(isSelected ? Color.accentColor.opacity(0.14) : isLit ? Color.green.opacity(0.16) : .clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(isSelected ? "곡 화면 열기" : "이어 부른 곡 표시")
+            }
+        }
+        .frame(width: sizeClass == .regular ? 190 : 150, alignment: .topLeading)
+    }
+
+    /// The songs sung just before or after the one tapped.
+    private func litIDs(_ built: SongIndex.Built) -> Set<String> {
+        guard let selected else { return [] }
+        return Set((built.steps(.after, from: selected) + built.steps(.before, from: selected)).map(\.entry.id))
+    }
+
+    /// The song tapped, and its neighbours by name — those outside the
+    /// columns too, which a light in the map cannot show.
+    @ViewBuilder
+    private func selectionBar(_ built: SongIndex.Built, shown: Set<String>) -> some View {
+        if let selected, let entry = built.entry(selected) {
+            let around = (built.steps(.after, from: selected) + built.steps(.before, from: selected)).map(\.entry)
+            let inView = around.filter { shown.contains($0.id) }.count
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.title).font(.dense(.subheadline).weight(.semibold)).lineLimit(1)
+                        Text(around.isEmpty ? "앞뒤로 이어 부른 곡을 아직 모릅니다"
+                             : inView > 0 ? "초록: 앞뒤로 이어 부른 곡 · 이 표 밖 \(around.count - inView)곡"
+                                          : "앞뒤로 이어 부른 곡은 모두 이 표 밖에 있습니다")
+                            .font(.dense(.caption))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Button("곡 화면") { opened = selected }
+                        .buttonStyle(.borderedProminent)
+                        .font(.dense(.subheadline))
+                }
+                let outside = around.filter { !shown.contains($0.id) }
+                if !outside.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(outside) { other in
+                                Button { opened = other.id } label: {
+                                    Text(other.title)
+                                        .font(.dense(.caption))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Capsule().fill(Color.green.opacity(0.16)))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
                 }
-                ToolbarItem(placement: .cancellationAction) { if standalone { Button("닫기") { dismiss() } } }
-                ToolbarItem(placement: .primaryAction) {
-                    Picker("색", selection: $colouring) {
-                        ForEach(Colouring.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 140)
-                }
             }
-            .navigationDestination(item: $opened) { SongPageView(start: $0, standalone: false) }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.regularMaterial)
         }
     }
+}
 
-    private func screen(_ x: Double, _ y: Double, mid: CGPoint, side: CGFloat) -> CGPoint {
-        // y up is 선포: the screen's y runs down.
-        CGPoint(x: mid.x + offset.width + CGFloat(x) * side / 2 * scale,
-                y: mid.y + offset.height - CGFloat(y) * side / 2 * scale)
-    }
-
-    private func draw(_ map: (anchors: [SongIndex.Built.Anchor], songs: [SongIndex.Built.Placed]),
-                      in context: inout GraphicsContext, mid: CGPoint, side: CGFloat) {
-        let showTitles = scale >= 1.8
-        for anchor in map.anchors {
-            let at = screen(anchor.x, anchor.y, mid: mid, side: side)
-            let r = CGFloat(18 + min(anchor.count, 40)) * min(scale, 2)
-            context.fill(Path(ellipseIn: CGRect(x: at.x - r, y: at.y - r, width: r * 2, height: r * 2)),
-                         with: .color(Color.purple.opacity(0.07)))
-            let label = Text(anchor.name).font(.system(size: showTitles ? 15 : 13, weight: .semibold))
-                .foregroundColor(Color.purple.opacity(0.8))
-            context.draw(label, at: CGPoint(x: at.x, y: at.y - r - 8))
+extension View {
+    /// The larger page presentation where the system has it (iOS 18); the
+    /// iPhone's sheet is full width either way.
+    @ViewBuilder
+    func pageSizedOnIPad() -> some View {
+        if #available(iOS 18.0, *) {
+            presentationSizing(.page)
+        } else {
+            self
         }
-        for song in map.songs {
-            let at = screen(song.x, song.y, mid: mid, side: side)
-            let r: CGFloat = song.entry.isTeamSong ? 6 : 4
-            context.fill(Path(ellipseIn: CGRect(x: at.x - r, y: at.y - r, width: r * 2, height: r * 2)),
-                         with: .color(colour(song.entry)))
-            if showTitles {
-                let title = Text(song.entry.title).font(.system(size: 11))
-                    .foregroundColor(.primary)
-                context.draw(title, at: CGPoint(x: at.x, y: at.y + r + 8))
-            }
-        }
-        if map.songs.isEmpty {
-            context.draw(Text("주제가 있는 곡이 아직 없습니다").font(.footnote).foregroundColor(.secondary), at: mid)
-        }
-    }
-
-    private func colour(_ entry: SongIndex.Entry) -> Color {
-        switch colouring {
-        case .tempo: return entry.tempo?.tint ?? Color.gray.opacity(0.6)
-        case .team: return entry.isTeamSong ? .accentColor : entry.isNoted ? .teal : Color.gray.opacity(0.5)
-        }
-    }
-
-    private var legend: some View {
-        HStack(spacing: 12) {
-            switch colouring {
-            case .tempo:
-                ForEach(Tempo.allCases) { pace in dot(pace.tint, pace.rawValue) }
-                dot(Color.gray.opacity(0.6), "모름")
-            case .team:
-                dot(.accentColor, "팀이 부른 곡")
-                dot(.teal, "정해 둔 곡")
-                dot(Color.gray.opacity(0.5), "영상만")
-            }
-            Text("벌려서 곡 이름 · 두 번 탭해 처음으로")
-                .font(.dense(.caption2))
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Capsule().fill(.regularMaterial))
-    }
-
-    private func dot(_ colour: Color, _ label: String) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(colour).frame(width: 8, height: 8)
-            Text(label).font(.dense(.caption2)).foregroundStyle(.secondary)
-        }
-    }
-
-    private func nearest(_ songs: [SongIndex.Built.Placed], to point: CGPoint, mid: CGPoint, side: CGFloat) -> SongIndex.Entry? {
-        var best: (SongIndex.Entry, CGFloat)?
-        for song in songs {
-            let at = screen(song.x, song.y, mid: mid, side: side)
-            let d = hypot(at.x - point.x, at.y - point.y)
-            if d < 24, d < (best?.1 ?? .infinity) { best = (song.entry, d) }
-        }
-        return best?.0
     }
 }

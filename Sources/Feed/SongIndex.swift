@@ -209,10 +209,17 @@ enum SongIndex {
         /// id → the sets it is in, by index into `sets`.
         var setsWith: [String: [Int]] = [:]
 
+        /// id → place in `entries`, set once the entries are all made:
+        /// a song is looked up hundreds of times a page.
+        var positions: [String: Int] = [:]
+        /// A catalog song's id → place in `entries` (SongIndexStore.lend).
+        var catalogPositions: [String: Int] = [:]
+
         static let empty = Built(entries: [], together: [:], followed: [:])
 
         func entry(_ id: String) -> Entry? {
-            entries.first { $0.id == id }
+            if let at = positions[id], entries.indices.contains(at), entries[at].id == id { return entries[at] }
+            return entries.first { $0.id == id }
         }
 
         /// The entry a title names, if the index has it.
@@ -488,6 +495,7 @@ enum SongIndex {
         }
 
         var built = Built(entries: entries, together: together, followed: followed)
+        built.positions = Dictionary(entries.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         // One set posted twice — a live stream and its edit, a set list
         // copied to the next week's video — is one set.
         var shapes: Set<String> = []
@@ -791,7 +799,7 @@ extension SongIndex.Built {
         /// chosen by what is in the hymnal, not by what the feed has.
         case hymns = "찬송가"
         case memory = "팀 기억"
-        case map = "지도"
+        case map = "Song Map"
         var id: String { rawValue }
 
         var symbol: String {
@@ -889,72 +897,63 @@ extension SongIndex.Built {
     }
 }
 
-// MARK: - The map
+// MARK: - Song Map
 
 extension SongIndex.Built {
 
-    struct Anchor: Identifiable {
-        let name: String
-        let x: Double, y: Double
-        let count: Int
-        var id: String { name }
+    /// What a song can be looked for by, on Song Map: pick one, split by
+    /// another — 감사 split by key, or G split by theme.
+    enum MapAxis: String, CaseIterable, Identifiable {
+        case theme = "주제", key = "키", tempo = "빠르기"
+        var id: String { rawValue }
     }
 
-    struct Placed: Identifiable {
-        let entry: SongIndex.Entry
-        let x: Double, y: Double
-        var id: String { entry.id }
+    /// What `entry` is on an axis: its themes, its key, its 빠르기 —
+    /// 「모름」 where nothing is known, so no song falls out of a split.
+    static func values(_ entry: SongIndex.Entry, on axis: MapAxis) -> [String] {
+        switch axis {
+        case .theme: return entry.themes.isEmpty ? [] : entry.themes
+        case .key: return [entry.key?.name ?? unknown]
+        case .tempo: return [entry.tempo?.rawValue ?? unknown]
+        }
     }
 
-    /// Every song with a theme placed among its themes: each theme a point
-    /// on a ring — 선포 at the top, 고백 at the bottom — and each song the
-    /// weighted middle of its themes, nudged apart so none sits on another.
-    /// Songs with no theme yet gather at the centre. Unit space, −1…1.
-    func map() -> (anchors: [Anchor], songs: [Placed]) {
+    static let unknown = "모름"
+
+    /// The choices on an axis, with how many songs each has: themes and
+    /// keys the most first, 빠르기 in its own order; 「모름」 last.
+    func mapChoices(_ axis: MapAxis) -> [(name: String, count: Int)] {
         var counts: [String: Int] = [:]
-        for entry in entries { for name in entry.themes { counts[name, default: 0] += 1 } }
-        // Ordered round the ring by mood, so neighbours on it are alike:
-        // the lively ones over the top, the quiet ones underneath.
-        let names = SongThemes.all.filter { counts[$0.name] != nil }
-            .sorted { $0.mood != $1.mood ? $0.mood > $1.mood : $0.name < $1.name }
-        var anchors: [Anchor] = []
-        var where_: [String: (Double, Double)] = [:]
-        let n = names.count
-        for (i, theme) in names.enumerated() {
-            // Even places round the ring, filled from the top and down both
-            // sides at once — 선포 up, 고백 down whichever side a theme
-            // lands on, and no two on one place.
-            let place = i == 0 ? 0 : i % 2 == 1 ? (i + 1) / 2 : n - i / 2
-            let angle = Double.pi / 2 - 2 * Double.pi * Double(place) / Double(max(n, 1))
-            let point = (cos(angle) * 0.85, sin(angle) * 0.85)
-            where_[theme.name] = point
-            anchors.append(Anchor(name: theme.name, x: point.0, y: point.1, count: counts[theme.name] ?? 0))
-        }
-        var placed: [Placed] = []
-        for entry in entries {
-            var x = 0.0, y = 0.0, w = 0.0
-            for (i, name) in entry.themes.enumerated() {
-                guard let point = where_[name] else { continue }
-                let weight = (entry.confirmedThemes.contains(name) ? 1.0 : 0.7) / Double(i + 1)
-                x += point.0 * weight; y += point.1 * weight; w += weight
+        for entry in entries { for value in Self.values(entry, on: axis) { counts[value, default: 0] += 1 } }
+        let order: (String, String) -> Bool = { a, b in
+            if a == Self.unknown || b == Self.unknown { return b == Self.unknown && a != Self.unknown }
+            if axis == .tempo {
+                let steps = Tempo.allCases.map(\.rawValue)
+                return (steps.firstIndex(of: a) ?? 9) < (steps.firstIndex(of: b) ?? 9)
             }
-            let jitter = Self.jitter(entry.id)
-            if w > 0 {
-                placed.append(Placed(entry: entry, x: x / w * 0.85 + jitter.0 * 0.12, y: y / w * 0.85 + jitter.1 * 0.12))
-            } else if entry.isTeamSong || entry.isNoted {
-                placed.append(Placed(entry: entry, x: jitter.0 * 0.22, y: jitter.1 * 0.22))
-            }
+            return counts[a]! != counts[b]! ? counts[a]! > counts[b]! : a < b
         }
-        return (anchors, placed)
+        return counts.keys.sorted(by: order).map { ($0, counts[$0]!) }
     }
 
-    /// The same small offset for the same song, every time.
-    private static func jitter(_ id: String) -> (Double, Double) {
-        var hash: UInt64 = 1469598103934665603
-        for byte in id.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
-        let a = Double(hash & 0xffff) / 65535 * 2 * Double.pi
-        let r = sqrt(Double((hash >> 16) & 0xffff) / 65535)
-        return (cos(a) * r, sin(a) * r)
+    /// The songs with `value` on `axis`, in columns by `split` — each
+    /// column's songs the team's most sung first, then those with a video.
+    func mapColumns(_ axis: MapAxis, _ value: String, by split: MapAxis,
+                    now: Date = Date()) -> [(name: String, entries: [SongIndex.Entry])] {
+        var columns: [String: [SongIndex.Entry]] = [:]
+        for entry in entries where Self.values(entry, on: axis).contains(value) {
+            for name in Self.values(entry, on: split) { columns[name, default: []].append(entry) }
+        }
+        let order = mapChoices(split).map(\.name)
+        return order.compactMap { name in
+            guard let list = columns[name] else { return nil }
+            return (name, list.sorted { a, b in
+                let x = a.timesSung(before: now), y = b.timesSung(before: now)
+                if x != y { return x > y }
+                if a.videos.isEmpty != b.videos.isEmpty { return !a.videos.isEmpty }
+                return a.title.localizedStandardCompare(b.title) == .orderedAscending
+            })
+        }
     }
 }
 
