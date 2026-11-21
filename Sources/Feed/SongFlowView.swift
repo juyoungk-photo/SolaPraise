@@ -101,7 +101,9 @@ struct SongFlowView: View {
                     }
                 }
             }
-            .navigationTitle("콘티 흐름")
+            // 「담아 둔 곡」: one's own list, played from the 최신 bar too
+            // (user, 2026-11-20); the week's 콘티 as the other source.
+            .navigationTitle(source == .draft ? "담아 둔 곡" : "이번 주 콘티")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { if standalone { Button("닫기") { dismiss() } } }

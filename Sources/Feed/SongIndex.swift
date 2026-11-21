@@ -208,6 +208,9 @@ enum SongIndex {
         var sets: [SungSet] = []
         /// id → the sets it is in, by index into `sets`.
         var setsWith: [String: [Int]] = [:]
+        /// The team's own services, each its songs' ids in the order sung,
+        /// oldest first — what the 흐름 지도 places songs by (SongFlowMap).
+        var teamSets: [[String]] = []
 
         /// id → place in `entries`, set once the entries are all made:
         /// a song is looked up hundreds of times a page.
@@ -388,6 +391,7 @@ enum SongIndex {
         var sets: [SungSet] = []
         var together: [String: [String: Int]] = [:]
         var followed: [String: [String: Int]] = [:]
+        var teamSets: [[String]] = []
         for service in services.sorted(by: { $0.date < $1.date }) {
             var ids: [String] = []
             let songs = service.songs.flatMap { sung -> [Sung] in
@@ -410,6 +414,7 @@ enum SongIndex {
                 for b in ids where b != a { together[a, default: [:]][b, default: 0] += 1 }
                 if i + 1 < ids.count, ids[i + 1] != a { followed[a, default: [:]][ids[i + 1], default: 0] += 1 }
             }
+            if ids.count > 1 { teamSets.append(ids) }
         }
 
         // The videos, newest first, and what their lyrics say.
@@ -507,6 +512,7 @@ enum SongIndex {
         }
 
         var built = Built(entries: entries, together: together, followed: followed)
+        built.teamSets = teamSets
         built.positions = Dictionary(entries.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         // One set posted twice — a live stream and its edit, a set list
         // copied to the next week's video — is one set.

@@ -17,6 +17,7 @@
 //          Sources/Feed/SongSearchSuggestions.swift Sources/Feed/PlanSongTitle.swift \
 //          Sources/Feed/SongKey.swift Sources/Feed/SongNote.swift \
 //          Sources/Feed/SongThemes.swift Sources/Feed/SongIndex.swift Sources/Feed/SongQuery.swift \
+//          Sources/Feed/SongFlowMap.swift \
 //          Sources/Chords/WorshipSetParser.swift Tools/check-song-index.swift
 //      /tmp/songindex
 //
@@ -369,6 +370,37 @@ expect(!SongIndex.sameSong("새벽의 노래", nil, "바람의 기도", nil), "d
         expect(saved.first?.note == SongNote(title: "새벽의 노래", key: "A", tempo: "빠름", tags: ["감사", "기쁨"]),
                "the latest save of a song is what it is")
         expect(saved.first?.catalogID == "c1" && saved.last?.catalogID == nil, "the catalog's id kept where there is one")
+
+        // MARK: 흐름 지도 (2026-11-20)
+
+        let flow = SongFlowMap(built: built, perColumn: 10)
+        func id(_ title: String) -> String { built.entry(titled: title)?.id ?? title }
+        expect(built.teamSets.count == 3, "each service with two songs or more is a set: \(built.teamSets.count)")
+        expect(flow.nodes[id("새벽의 노래")]?.place == .opening, "sung first both times: an opening song")
+        expect(flow.nodes[id("강가의 아침")]?.place == .closing, "sung last both times: a closing song")
+        expect(flow.nodes[id("고요한 들판")] == nil, "sung in one set only: not placed")
+        expect(flow.edge(id("새벽의 노래"), id("푸른 언덕"))?.count == 2, "sung in that order twice")
+        expect(flow.edge(id("푸른 언덕"), id("강가의 아침"))?.count == 2, "a medley's songs follow each other too")
+        expect(flow.edge(id("푸른 언덕"), id("새벽의 노래")) == nil, "a join has a direction")
+        expect(flow.edge(id("새벽의 노래"), id("푸른 언덕"))?.ease == 2, "A to A: no seam")
+        expect(flow.way(from: id("새벽의 노래")) == [id("새벽의 노래"), id("푸른 언덕"), id("강가의 아침")],
+               "the way on follows what came next: \(flow.way(from: id("새벽의 노래")))")
+        expect(flow.way(from: id("강가의 아침")) == [id("강가의 아침")], "nothing followed the last song: the way stops")
+        let fork = SongIndex.build(services: [
+            SongIndex.Service(date: day("2026-01-04"), songs: [.init(title: "새벽의 노래"), .init(title: "푸른 언덕")]),
+            SongIndex.Service(date: day("2026-01-11"), songs: [.init(title: "새벽의 노래"), .init(title: "푸른 언덕")]),
+            SongIndex.Service(date: day("2026-01-18"), songs: [.init(title: "새벽의 노래"), .init(title: "바람의 기도")]),
+            SongIndex.Service(date: day("2026-01-25"), songs: [.init(title: "별빛 아래서"), .init(title: "바람의 기도")]),
+            SongIndex.Service(date: day("2026-02-01"), songs: [.init(title: "별빛 아래서"), .init(title: "푸른 언덕")]),
+        ], videos: [])
+        let forkMap = SongFlowMap(built: fork, perColumn: 10)
+        func fid(_ title: String) -> String { fork.entry(titled: title)?.id ?? title }
+        expect(forkMap.way(from: fid("새벽의 노래"), length: 2) == [fid("새벽의 노래"), fid("푸른 언덕")],
+               "the most sung next comes first")
+        expect(forkMap.way(from: fid("새벽의 노래"), length: 2, playable: { $0 != fid("푸른 언덕") })
+               == [fid("새벽의 노래"), fid("바람의 기도")], "but a song that can be played comes before one that cannot")
+        expect(flow.columns[.opening]?.first?.title == "새벽의 노래", "the opening column shows it")
+        expect(SongFlowMap(built: .empty, perColumn: 10).isEmpty, "no sets, an empty map")
 
         if failures == 0 { print("all song index checks passed") } else { print("\(failures) failed"); exit(1) }
     }

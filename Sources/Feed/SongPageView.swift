@@ -513,3 +513,36 @@ struct SongPageView: View {
         }
     }
 }
+
+extension EnvironmentValues {
+    /// Closes the sheet a song page sits in — its own, or the
+    /// 담아 둔 곡 list it was pushed onto — so what it starts playing is seen:
+    /// the player is under the sheet.
+    @Entry var closeSongSheet: DismissAction?
+}
+
+extension View {
+    /// The iPad's form sheet, sized to a width and height of its own — the
+    /// system keeps it inside the screen; the iPhone's sheet is full width
+    /// either way.
+    @ViewBuilder
+    func widerFormOnIPad(width: CGFloat = 640, height: CGFloat? = nil) -> some View {
+        if #available(iOS 18.0, *) {
+            frame(idealWidth: width, idealHeight: height)
+                .presentationSizing(.form.fitted(horizontal: true, vertical: height != nil))
+        } else {
+            self
+        }
+    }
+
+    /// The larger page presentation where the system has it (iOS 18); the
+    /// iPhone's sheet is full width either way.
+    @ViewBuilder
+    func pageSizedOnIPad() -> some View {
+        if #available(iOS 18.0, *) {
+            presentationSizing(.page)
+        } else {
+            self
+        }
+    }
+}

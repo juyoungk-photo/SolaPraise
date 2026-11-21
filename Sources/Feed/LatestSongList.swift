@@ -90,6 +90,48 @@ struct LatestPlayBar: View {
     }
 }
 
+/// 「▶ 담아 둔 곡 이어 듣기」 and its 「목록」: one's own list, played in the
+/// versions picked when kept; the list opens to reorder, take out, or put
+/// into a 콘티.
+struct DraftPlayBar: View {
+    let count: Int
+    let play: () -> Void
+    let open: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: play) {
+                HStack(spacing: 10) {
+                    Image(systemName: "tray.full.fill")
+                        .font(.dense(.subheadline))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(Color.accentColor.opacity(0.75)))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("담아 둔 곡 이어 듣기")
+                            .font(.dense(.subheadline).weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text("\(count)곡 · 담을 때 고른 영상으로")
+                            .font(.dense(.caption))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button("목록", action: open)
+                .font(.dense(.subheadline))
+                .buttonStyle(.bordered)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .background(Color(.secondarySystemBackground),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
 /// One song: a small picture, the title first, then whose and when.
 struct LatestSongRow: View {
     let song: LatestSong

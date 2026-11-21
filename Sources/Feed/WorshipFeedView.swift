@@ -38,7 +38,6 @@ struct WorshipFeedView: View {
     @ObservedObject private var draft = SongDraft.shared
     @State private var openedSong: SongIndex.Entry?
     @State private var showsFlow = false
-    @State private var showsMap = false
     /// A hymn the index does not have, picked in the 찬송가 lens.
     @State private var catalogHymn: SongCatalog.Song?
 
@@ -131,9 +130,6 @@ struct WorshipFeedView: View {
                     SongPageView(start: $0.id).widerFormOnIPad(width: 760, height: 960)
                 }
                 .sheet(isPresented: $showsFlow) { SongFlowView() }
-                // Song Map's columns want the width: a page on iPad, not a
-                // form-sized window.
-                .sheet(isPresented: $showsMap) { SongAtlasView().pageSizedOnIPad() }
                 .sheet(item: $catalogHymn) { song in
                     SongCatalogSheet(title: song.title, songID: song.id) { video, title in
                         // Closed first: the player is under the sheet.
@@ -166,8 +162,8 @@ struct WorshipFeedView: View {
                     // -uiTestLens 찬송가: that lens.
                     if let i = DebugHarness.args.firstIndex(of: "-uiTestLens"), i + 1 < DebugHarness.args.count,
                        let chosen = SongIndex.Built.Lens(rawValue: DebugHarness.args[i + 1]) { lens = chosen }
-                    // -uiTestSongMap: Song Map open.
-                    if DebugHarness.args.contains("-uiTestSongMap") { showsMap = true }
+                    // -uiTestSongMap: the Song Map lens.
+                    if DebugHarness.args.contains("-uiTestSongMap") { lens = .map }
                     // -uiTestSettle: 「주제·빠르기 정하기」 open.
                     if DebugHarness.args.contains("-uiTestSettle") { showSettle = true }
                 }
@@ -500,8 +496,18 @@ struct WorshipFeedView: View {
                     if lens == .theme || lens == .key {
                         let shelves = songIndex.built.shelves(lens)
                         if !shelves.isEmpty {
-                            ShelfPicker(shelves: shelves, pick: shelfPickBinding)
-                                .padding(.bottom, -14)
+                            VStack(alignment: .leading, spacing: 8) {
+                                ShelfPicker(shelves: shelves, pick: shelfPickBinding)
+                                if let pick = shelfPicks[lens.rawValue],
+                                   let shelf = shelves.first(where: { $0.title == pick }) {
+                                    let subs = subShelves(of: shelf)
+                                    if subs.count > 1 {
+                                        ShelfPicker(shelves: subs, pick: subPickBinding,
+                                                    allTitle: lens == .theme ? "모든 키" : "모든 주제")
+                                    }
+                                }
+                            }
+                            .padding(.bottom, -14)
                         }
                     }
                     if lens != .latest {
@@ -517,6 +523,14 @@ struct WorshipFeedView: View {
                                     LatestPlayBar(count: latest.songs.count)
                                 }
                                 .buttonStyle(.plain)
+                            }
+                            // One's own list beside it (user, 2026-11-20):
+                            // played as kept, opened from 「목록」.
+                            let kept = draft.entries(in: songIndex.built)
+                            if !kept.isEmpty {
+                                DraftPlayBar(count: kept.count,
+                                             play: { playDraft(kept) },
+                                             open: { showsFlow = true })
                             }
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 28, alignment: .top),
                                                      count: sizeClass == .regular ? 2 : 1),
@@ -736,27 +750,31 @@ struct WorshipFeedView: View {
                     .padding(.horizontal, 16)
             }
         case .map:
-            Button { showsMap = true } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Label("Song Map 열기", systemImage: SongIndex.Built.Lens.map.symbol)
-                            .font(.dense(.headline))
-                        BetaChip()
-                    }
-                    Text("주제를 고르면 그 곡들이 키별로 갈라져 보입니다 — 키나 빠르기로 먼저 고를 수도 있습니다. 곡을 누르면 앞뒤로 이어 부른 곡이 켜집니다.")
-                        .font(.dense(.footnote))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 16)
+            // In place, like every lens — no window of its own (user,
+            // 2026-11-20). Theme × key, which the old map was, is the
+            // 주제·키 chips' second row now.
+            SongFlowMapView(built: songIndex.built,
+                            onOpen: { openedSong = $0 },
+                            onPlay: { entries in
+                                // Each song's first version: the feed's, else
+                                // a team's in the catalog — but not a medley
+                                // the song before is in too, which would sing
+                                // that one again.
+                                var previous: Set<String> = []
+                                let queue = entries.compactMap { entry -> PlayableVideo? in
+                                    let versions = songIndex.versions(entry)
+                                    let pick = versions.first { !previous.contains($0.id) } ?? versions.first
+                                    previous = Set(versions.map(\.id))
+                                    return pick.map { songIndex.playable($0.id, title: entry.title) }
+                                }
+                                guard !queue.isEmpty else { return }
+                                host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
+                            },
+                            canPlay: { !songIndex.versions($0).isEmpty })
         default:
             let shelves = songIndex.built.shelves(lens)
             let picked = shelfPicks[lens.rawValue].flatMap { pick in shelves.first { $0.title == pick } }
+                .map(narrowed)
             SongShelvesView(shelves: picked.map { [$0] } ?? shelves,
                             empty: songIndex.isBuilding ? "곡을 모으는 중…" : emptyLens,
                             onOpen: { openedSong = $0 },
@@ -770,10 +788,42 @@ struct WorshipFeedView: View {
         }
     }
 
-    /// The theme or key picked in this lens's chips; nil for all.
+    /// The theme or key picked in this lens's chips; nil for all. Picking
+    /// another clears the second row's pick.
     private var shelfPickBinding: Binding<String?> {
         let key = lens.rawValue
+        return Binding(get: { shelfPicks[key] }, set: {
+            shelfPicks[key] = $0
+            shelfPicks[key + ".sub"] = nil
+        })
+    }
+
+    /// The second row's pick: a key within a theme, a theme within a key.
+    private var subPickBinding: Binding<String?> {
+        let key = lens.rawValue + ".sub"
         return Binding(get: { shelfPicks[key] }, set: { shelfPicks[key] = $0 })
+    }
+
+    /// Under a picked theme, its songs' keys; under a picked key, its
+    /// songs' themes — each a shelf to narrow by (ShelfPicker's second
+    /// row). 「주제 × 키」 lives here, not in a map of its own (user,
+    /// 2026-11-20).
+    private func subShelves(of shelf: SongIndex.Built.Shelf) -> [SongIndex.Built.Shelf] {
+        var groups: [String: [SongIndex.Entry]] = [:]
+        for entry in shelf.entries {
+            let names = lens == .theme ? [entry.key?.name].compactMap { $0 } : entry.themes + entry.otherTags
+            for name in names { groups[name, default: []].append(entry) }
+        }
+        return groups.sorted { $0.value.count != $1.value.count ? $0.value.count > $1.value.count : $0.key < $1.key }
+            .map { SongIndex.Built.Shelf(title: $0.key, entries: $0.value) }
+    }
+
+    /// A picked shelf narrowed by the second row's pick, if any.
+    private func narrowed(_ shelf: SongIndex.Built.Shelf) -> SongIndex.Built.Shelf {
+        guard let sub = shelfPicks[lens.rawValue + ".sub"],
+              let part = subShelves(of: shelf).first(where: { $0.title == sub }) else { return shelf }
+        return SongIndex.Built.Shelf(title: shelf.title + " · " + sub, subtitle: "\(part.entries.count)곡",
+                                     entries: part.entries)
     }
 
     /// A song card tapped: every version of the song as one queue, as the
@@ -947,6 +997,15 @@ struct WorshipFeedView: View {
 
     private func playable(_ video: CachedVideo) -> PlayableVideo {
         PlayableVideo(cached: video)
+    }
+
+    /// 담아 둔 곡, each in the version picked when it was kept.
+    private func playDraft(_ entries: [SongIndex.Entry]) {
+        let queue = entries.compactMap { entry in
+            (draft.video(for: entry.title) ?? entry.videos.first).map { songIndex.playable($0, title: entry.title) }
+        }
+        guard !queue.isEmpty else { showsFlow = true; return }
+        host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
     }
 
     /// The new songs from one on, one after another (LatestSongList).

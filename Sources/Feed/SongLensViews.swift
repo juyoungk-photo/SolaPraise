@@ -214,11 +214,12 @@ struct SongShelvesView: View {
 struct ShelfPicker: View {
     let shelves: [SongIndex.Built.Shelf]
     @Binding var pick: String?
+    var allTitle = "전체"
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                chip("전체", count: nil, on: pick == nil) { pick = nil }
+                chip(allTitle, count: nil, on: pick == nil) { pick = nil }
                 ForEach(shelves) { shelf in
                     chip(shelf.title, count: shelf.entries.count, on: pick == shelf.title) {
                         pick = pick == shelf.title ? nil : shelf.title
