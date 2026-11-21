@@ -3,7 +3,7 @@
 //  SolaPraise
 //
 //  찬양's way of looking, pinned over the feed: every lens as a chip you
-//  can see and tap — 최신, 주제, 키, 빠르기, 자리, 찬송가, 우리 팀, 지도.
+//  can see and tap — 최신, 주제, 키, 빠르기, 자리, 찬송가, 부른 곡, 지도.
 //  What narrows the 최신 feed — its length and one channel or saved
 //  topic, each a menu — is a row of its own, under the pinned sets, just
 //  over the feed it narrows (WorshipFeedFilters).

@@ -2,9 +2,10 @@
 //  LatestSongList.swift
 //  SolaPraise
 //
-//  최신 as songs, not thumbnails — a trial (user, 2026-11-20: 「지금 그리드
+//  최신 as songs, not thumbnails (user, 2026-11-20: 「지금 그리드
 //  배치는 어떤 카드를 봐야할지 굉장히 헷갈려. 썸네일을 훑어보는게 최신
-//  찬양을 훑어보는 것이 되는 것 같아」).
+//  찬양을 훑어보는 것이 되는 것 같아」; tried on a branch, then kept:
+//  「새로 바뀐 화면이 훨씬 좋다」).
 //
 //  Two things, both meant to put more 찬양 in front of people with less
 //  choosing:

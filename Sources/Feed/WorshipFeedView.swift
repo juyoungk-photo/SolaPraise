@@ -507,8 +507,8 @@ struct WorshipFeedView: View {
                     if lens != .latest {
                         lensContent
                     } else if !feedVideos.isEmpty {
-                        // Trial (try/latest-flow): songs, not thumbnails,
-                        // and one bar that plays them all — LatestSongList.
+                        // Songs, not thumbnails, and one bar that plays
+                        // them all — LatestSongList.
                         let latest = LatestSong.from(feedVideos, index: songIndex.built,
                                                      ready: !songIndex.isBuilding)
                         VStack(alignment: .leading, spacing: 14) {
