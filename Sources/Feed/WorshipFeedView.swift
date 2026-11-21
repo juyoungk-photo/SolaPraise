@@ -790,7 +790,8 @@ struct WorshipFeedView: View {
         case .key:
             return "키는 예배 순서, 정해 둔 원키, 악보, 찬양 카탈로그, 영상 제목·설명·세트리스트에서 옵니다. 아직 키를 아는 곡이 없습니다."
         case .tempo:
-            return "빠르기는 리더가 정합니다. 위의 메트로놈 버튼 「주제·빠르기 정하기」에서 여러 곡을 한 번에 정할 수 있습니다."
+            // Not 「리더가 정합니다」: no one role sets it (user, 2026-11-20).
+            return "아직 빠르기를 아는 곡이 없습니다."
         case .slot, .memory:
             return "예배 순서가 쌓이면 팀이 어디에 어떤 곡을 불렀는지 여기 모입니다."
         default:

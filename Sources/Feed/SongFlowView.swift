@@ -108,7 +108,14 @@ struct SongFlowView: View {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if !songs.isEmpty {
                         Button {
-                            host.play(queue: store.queue(songs), startIndex: 0, purpose: .worship, curated: true)
+                            // The version picked when it was kept (player,
+                            // song page), else the newest.
+                            let queue = songs.compactMap { entry -> PlayableVideo? in
+                                let id = source == .draft ? draft.video(for: entry.title) ?? entry.videos.first
+                                                          : entry.videos.first
+                                return id.map { store.playable($0, title: entry.title) }
+                            }
+                            host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
                         } label: { Label("이어 듣기", systemImage: "play.fill") }
                     }
                     if source == .week, !weekSongs.isEmpty {

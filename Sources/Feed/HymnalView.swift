@@ -14,8 +14,10 @@
 //  어떤 찬송가가 있는지」). Other sources stay attributes of a song, not
 //  lists of their own.
 //
-//  The same on iPhone and iPad: rows as wide as the column, the topics a
-//  row of chips above them that scrolls sideways.
+//  Rows as wide as the column. The topics: on iPhone a row of chips that
+//  scrolls sideways; on iPad they wrap, folded to a couple of lines with
+//  the rest behind 「더 보기」 (user, 2026-11-20: 「주제 칩이 매우 많으므로
+//  아이패드에서는 folding해서 여러줄로」).
 //
 
 import SwiftUI
@@ -30,6 +32,12 @@ struct HymnalView: View {
 
     @State private var topic: String?
     @State private var text = ""
+    /// iPad: every topic shown, not the first lines of them.
+    @State private var allTopics = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    /// The topics a folded iPad shows — about two lines of them.
+    private static let foldedTopics = 20
 
     var body: some View {
         let hymns = shown
@@ -51,25 +59,37 @@ struct HymnalView: View {
             .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
             .padding(.horizontal, 16)
 
-            // One row that scrolls sideways: the hymnal has some sixty
-            // topics, and wrapped they pushed every hymn off the screen.
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                ForEach(topics, id: \.name) { item in
-                    let on = topic == item.name
-                    Button { topic = on ? nil : item.name } label: {
-                        Text(item.name)
-                            .font(.dense(.caption).weight(.medium))
-                            .foregroundStyle(on ? Color.white : Color.primary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(on ? Color.accentColor : Color(.secondarySystemBackground)))
+            // The hymnal has some sixty topics, and wrapped in full they
+            // pushed every hymn off the screen: on iPhone one row that
+            // scrolls sideways, on iPad two lines and 「더 보기」.
+            if sizeClass == .regular {
+                let all = topics
+                let folded = !allTopics && all.count > Self.foldedTopics + 2
+                let shownTopics = folded
+                    ? Array(all.prefix(Self.foldedTopics)) + all.dropFirst(Self.foldedTopics).filter { $0.name == topic }
+                    : all
+                ChipFlow(spacing: 6, lineSpacing: 6) {
+                    ForEach(shownTopics, id: \.name) { item in topicChip(item.name) }
+                    if all.count > Self.foldedTopics + 2 {
+                        Button { allTopics.toggle() } label: {
+                            Label(folded ? "\(all.count - Self.foldedTopics)개 더 보기" : "접기",
+                                  systemImage: folded ? "chevron.down" : "chevron.up")
+                                .font(.dense(.caption).weight(.medium))
+                                .foregroundStyle(.tint)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                }
                 }
                 .padding(.horizontal, 16)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(topics, id: \.name) { item in topicChip(item.name) }
+                    }
+                    .padding(.horizontal, 16)
+                }
             }
 
             Text(hymns.isEmpty ? "맞는 찬송가가 없습니다." : "새찬송가 \(hymns.count)장")
@@ -84,6 +104,20 @@ struct HymnalView: View {
                 }
             }
         }
+    }
+
+    private func topicChip(_ name: String) -> some View {
+        let on = topic == name
+        return Button { topic = on ? nil : name } label: {
+            Text(name)
+                .font(.dense(.caption).weight(.medium))
+                .foregroundStyle(on ? Color.white : Color.primary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(on ? Color.accentColor : Color(.secondarySystemBackground)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// The hymnal's topics that hold a few hymns — 「탄생」, 「부활」 — in

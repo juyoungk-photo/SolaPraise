@@ -833,26 +833,9 @@ struct WatchScreen: View {
 
     private var actionButtons: some View {
         HStack(spacing: 10) {
-            // Deciding a song belongs on Sunday happens while listening
-            // to it, so the action lives next to the player — and first: as
-            // the sixth button it sat past the edge of an iPhone, in a row
-            // that shows no sign of scrolling, and read as missing.
-            if showsChordButton, let current {
-                AddToServiceMenu(
-                    title: searchTitle(current),
-                    videoId: current.id,
-                    // The key the team put up, not one a listening run
-                    // detected: that beat the team's last key (lastKey).
-                    key: existingSheet(forVideo: current.id)?.publishedKey,
-                    channel: current.channelTitle
-                ) {
-                    Label("콘티에 추가", systemImage: "calendar.badge.plus")
-                }
-                .buttonStyle(.bordered)
-            }
-
-            // 담아 두기: kept as a 콘티 후보 on this device, this video as
-            // the version — the same list the song page fills (SongDraft).
+            // 담아 두기 first (user, 2026-11-20): one's own list, kept on
+            // this device, this video as the version — the same list the
+            // song page fills (SongDraft), played from 「담아 둔 곡」.
             // For everyone: nothing is written anywhere.
             if showsChordButton, let current {
                 let song = draftTitle(current)
@@ -864,6 +847,25 @@ struct WatchScreen: View {
                 } label: {
                     Label(kept ? "담아 둠" : "담아 두기",
                           systemImage: kept ? "checkmark.circle.fill" : "tray.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
+            }
+
+            // Deciding a song belongs on Sunday happens while listening
+            // to it, so the action lives next to the player, near the
+            // front: as the sixth button it sat past the edge of an
+            // iPhone, in a row that shows no sign of scrolling, and read as
+            // missing.
+            if showsChordButton, let current {
+                AddToServiceMenu(
+                    title: searchTitle(current),
+                    videoId: current.id,
+                    // The key the team put up, not one a listening run
+                    // detected: that beat the team's last key (lastKey).
+                    key: existingSheet(forVideo: current.id)?.publishedKey,
+                    channel: current.channelTitle
+                ) {
+                    Label("콘티에 추가", systemImage: "calendar.badge.plus")
                 }
                 .buttonStyle(.bordered)
             }
