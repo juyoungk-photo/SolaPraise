@@ -9,7 +9,8 @@
 //  Between any two, the songs that would bridge them.
 //
 //  Two sets to look at: 콘티 후보, gathered on this device while looking,
-//  which can be reordered and added to; and 이번 주 콘티, the team's next
+//  which can be reordered, added to and — some or all — put into a
+//  service's 콘티; and 이번 주 콘티, the team's next
 //  service as the sheet has it, read only — copied to 후보 to try changes.
 //
 
@@ -34,6 +35,7 @@ struct SongFlowView: View {
     /// The seam whose bridges are shown: −1 before the first song, n−1
     /// after the last.
     @State private var gap: Int?
+    @State private var addingToService = false
 
     var body: some View {
         if standalone {
@@ -54,6 +56,21 @@ struct SongFlowView: View {
                     .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                }
+                // 담아 둔 곡 → a service, several at once: as 콘티에 추가 in
+                // the player, for the signed up only. At the top, not under
+                // the list, where a long draft pushed it out of sight.
+                if source == .draft, !draft.titles.isEmpty, TeamSheetSource.current != nil, team.isSignedUpMember {
+                    Section {
+                        Button { addingToService = true } label: {
+                            Label("골라서 예배 콘티에 넣기", systemImage: "calendar.badge.plus")
+                                .font(.dense(.subheadline).weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                    }
                 }
                 let set = songs
                 if set.isEmpty {
@@ -110,6 +127,9 @@ struct SongFlowView: View {
             }
             .onChange(of: source) { _, _ in gap = nil }
             .navigationDestination(item: $opened) { SongPageView(start: $0, standalone: false) }
+            .sheet(isPresented: $addingToService) {
+                AddSongsToServiceSheet(entries: draft.entries(in: store.built))
+            }
         }
     }
 

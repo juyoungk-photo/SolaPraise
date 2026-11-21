@@ -300,6 +300,11 @@ extension SongIndex.Built {
         if let at = catalogPositions[id], entries.indices.contains(at) { return entries[at] }
         return nil
     }
+
+    /// The song a video is a version of, if the index has it.
+    func entry(video id: String) -> SongIndex.Entry? {
+        entries.first { $0.videos.contains(id) }
+    }
 }
 
 /// 콘티 후보: songs picked while looking, to see as a flow. By title, so a
@@ -309,19 +314,34 @@ final class SongDraft: ObservableObject {
     static let shared = SongDraft()
     private static let key = "songs.draft"
 
+    private static let videosKey = "songs.draft.videos"
+
     @Published private(set) var titles: [String] = UserDefaults.standard.stringArray(forKey: SongDraft.key) ?? []
+    /// The version a song was picked as, by song — 담아 두기 in the player
+    /// keeps the video being listened to, so that one is what goes into a
+    /// 콘티 from here, not whichever the index has first.
+    @Published private(set) var videos: [String: String] =
+        UserDefaults.standard.dictionary(forKey: SongDraft.videosKey) as? [String: String] ?? [:]
 
     func contains(_ title: String) -> Bool {
         titles.contains { PlanSongTitle.sameSong($0, title) }
     }
 
-    func toggle(_ title: String) {
+    /// - video: the version picked, when the person picked one.
+    func toggle(_ title: String, video: String? = nil) {
         if let index = titles.firstIndex(where: { PlanSongTitle.sameSong($0, title) }) {
+            videos[SongIndex.identity(titles[index])] = nil
             titles.remove(at: index)
         } else {
             titles.append(title)
+            if let video { videos[SongIndex.identity(title)] = video }
         }
         save()
+    }
+
+    /// The version this song was picked as, if one was.
+    func video(for title: String) -> String? {
+        videos[SongIndex.identity(title)]
     }
 
     func insert(_ title: String, at index: Int) {
@@ -336,17 +356,20 @@ final class SongDraft: ObservableObject {
     }
 
     func remove(at offsets: IndexSet) {
+        for index in offsets where titles.indices.contains(index) { videos[SongIndex.identity(titles[index])] = nil }
         titles.remove(atOffsets: offsets)
         save()
     }
 
     func clear() {
         titles = []
+        videos = [:]
         save()
     }
 
     private func save() {
         UserDefaults.standard.set(titles, forKey: Self.key)
+        UserDefaults.standard.set(videos, forKey: Self.videosKey)
     }
 
     /// The draft as entries; a title the index no longer has stands alone.

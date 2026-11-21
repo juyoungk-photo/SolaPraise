@@ -3095,6 +3095,11 @@ final class TeamStore: ObservableObject {
     /// account on the roster (Members tab). Before the roster is read,
     /// signed in is enough — the write's own check decides.
     var isSignedUpMember: Bool {
+        #if DEBUG
+        // The sample team signs in as one of its members, on a simulator
+        // that has no account and so reads as a guest.
+        let isGuest = isGuest && sampleActingEmail == nil
+        #endif
         guard !isGuest, let email = contiActingEmail?.lowercased(), !email.isEmpty else { return false }
         guard !members.isEmpty else { return true }
         return members.contains { $0.email.lowercased() == email && $0.isActive }

@@ -103,6 +103,7 @@ struct WatchScreen: View {
     /// 책갈피 in what is playing (SongBookmarks).
     @State private var bookmarks: [SongBookmarks.Mark] = []
     @EnvironmentObject private var team: TeamStore
+    @ObservedObject private var draft = SongDraft.shared
     /// A chart already up for a song, on the stand.
     @State private var standChart: ScoreStandItem?
     @AppStorage("word.series.direction") private var seriesDirection = DailySeries.Direction.off.rawValue
@@ -620,6 +621,15 @@ struct WatchScreen: View {
         SongTitleChoices.title(for: video.id) ?? team.songTitle(forVideo: video.id)
     }
 
+    /// The song this video goes into 담아 둔 곡 as: the index's song for
+    /// it, else the named song, else the video's title tidied as the sheet
+    /// would have it — a song, not 「… | LIVE | 팀」.
+    private func draftTitle(_ video: PlayableVideo) -> String {
+        SongIndexStore.shared.built.entry(video: video.id)?.title
+            ?? namedSong(video)
+            ?? PlanSongTitle.forSheet(video.title, channel: video.channelTitle).title
+    }
+
     /// The title things are searched by: the named song, else the video's.
     private func searchTitle(_ video: PlayableVideo) -> String {
         namedSong(video) ?? video.title
@@ -837,6 +847,23 @@ struct WatchScreen: View {
                     channel: current.channelTitle
                 ) {
                     Label("콘티에 추가", systemImage: "calendar.badge.plus")
+                }
+                .buttonStyle(.bordered)
+            }
+
+            // 담아 두기: kept as a 콘티 후보 on this device, this video as
+            // the version — the same list the song page fills (SongDraft).
+            // For everyone: nothing is written anywhere.
+            if showsChordButton, let current {
+                let song = draftTitle(current)
+                let kept = draft.contains(song)
+                Button {
+                    draft.toggle(song, video: current.id)
+                    Toast.shared.show(kept ? "담아 둔 곡에서 뺐습니다" : "「\(song)」 담아 두었습니다",
+                                      symbol: kept ? "tray" : "tray.and.arrow.down.fill")
+                } label: {
+                    Label(kept ? "담아 둠" : "담아 두기",
+                          systemImage: kept ? "checkmark.circle.fill" : "tray.and.arrow.down")
                 }
                 .buttonStyle(.bordered)
             }
