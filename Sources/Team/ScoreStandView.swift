@@ -315,9 +315,12 @@ struct ScoreStandView: View {
          setMode: SetMode? = nil,
          refreshVersions: (() -> [String: [ScoreStandItem]])? = nil,
          isProposal: ((ScoreStandItem) -> Bool)? = nil,
-         readsAhead: Bool = false) {
+         readsAhead: Bool = false,
+         startsPerforming: Bool = false) {
         self.setMode = setMode
         self.readsAhead = readsAhead
+        // 연주 모드 from the start: the page alone, as one tap would give it.
+        _fullPage = State(initialValue: startsPerforming)
         self.refreshVersions = refreshVersions
         self.isProposal = isProposal
         _items = State(initialValue: items)

@@ -78,6 +78,8 @@ found by the user rather than by me:
   its stand is open (`ScoreStandModel.readAhead`). Anywhere else a chart
   not yet read shows as printed; reading chords or a 코드표 waits until
   asked.
+- **전체 악보 opens in 연주 모드** (the button and the 콘티 menu's 「전체
+  악보로 열기」): it is to play from; one tap brings the bars back.
 - **Keys.** Opened from the 예배 tab (전체 악보, a song's 악보), a chart is
   in the latest 콘티 put up's key — every time, whatever was stepped on
   the device to practise. Starting 세션 리더 brings the leader's stand back

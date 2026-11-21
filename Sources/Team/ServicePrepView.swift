@@ -211,6 +211,9 @@ struct ServicePrepView: View {
         /// first, and every stand opened later made and put up another
         /// PDF, of the 콘티 being prepared too (audit, 2026-11-14).
         var exportOnOpen = false
+        /// Straight into 연주 모드: 전체 악보 is to play from (user,
+        /// 2026-11-20). Not on making a PDF or switching sets.
+        var performing = false
         let id = UUID()
     }
     /// One song's chart on the stand — its 악보 button.
@@ -1921,7 +1924,7 @@ struct ServicePrepView: View {
                 preparingStand = true
                 await placeContiPages(service, waitingAtMost: 4)
                 preparingStand = false
-                openStand(service)
+                openStand(service, performing: true)
             }
         } label: {
             ChartBadge(text: "전체 악보", systemImage: "music.note.list", large: true)
@@ -2041,7 +2044,7 @@ struct ServicePrepView: View {
         let by = version.manifest.map { $0.by.isEmpty ? "" : " " + $0.by } ?? ""
         Menu {
             if version.manifest != nil {
-                Button { openStand(service, published: true, version: version.version) } label: {
+                Button { openStand(service, published: true, version: version.version, performing: true) } label: {
                     Label("전체 악보로 열기", systemImage: "music.note.list")
                 }
             }
@@ -2408,7 +2411,7 @@ struct ServicePrepView: View {
     /// preparing the next one goes to it with the stand's 「준비 중」 chip
     /// (user, 2026-11-20: 예배 opens the last 콘티 made, in its keys).
     private func openStand(_ service: TeamService, startSong: String? = nil, published: Bool? = nil,
-                           version: Int? = nil, exportOnOpen: Bool = false) {
+                           version: Int? = nil, exportOnOpen: Bool = false, performing: Bool = false) {
         let manifest = shownManifest(service, version: version)
         let usePublished = manifest != nil && (published ?? true)
         if usePublished, let manifest {
@@ -2429,7 +2432,8 @@ struct ServicePrepView: View {
         }
         markChartsSeen(service)
         standOpen = StandOpen(service: service, startSong: startSong, published: usePublished,
-                              version: usePublished ? version : nil, exportOnOpen: exportOnOpen && usePublished)
+                              version: usePublished ? version : nil, exportOnOpen: exportOnOpen && usePublished,
+                              performing: performing && !exportOnOpen)
     }
 
     /// A version put up, by its number; nil, the latest.
@@ -2609,7 +2613,8 @@ struct ServicePrepView: View {
                            return manifest.map { publishedSet(service, $0).versions } ?? now
                        },
                        isProposal: isProposal,
-                       readsAhead: true)
+                       readsAhead: true,
+                       startsPerforming: open.performing)
         // Its own stand for each opening: switched between the 콘티 put up
         // and the one being prepared, the cover stays up and would keep
         // the other set's songs and versions.
