@@ -38,7 +38,7 @@ enum CheckSongIndex {
     static func main() {
         // MARK: Themes
 
-        expect(SongThemes.inTitle("감사해요 나의 주님") == ["감사"], "감사 in a title")
+        expect(SongThemes.inTitle("감사의 노래") == ["감사"], "감사 in a title")
         expect(SongThemes.inTitle("Making Waves").isEmpty, "「king」 is not read inside 「making」")
         expect(SongThemes.inTitle("King of Kings").contains("영광"), "「king of kings」 is 영광")
         expect(SongThemes.inTitle("피아노 연주").isEmpty, "피아노 is not 피")
