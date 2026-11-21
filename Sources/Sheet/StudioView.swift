@@ -109,7 +109,7 @@ struct StudioView: View {
                 if let at = DebugHarness.args.firstIndex(of: "-uiTestImportScore"), at + 1 < DebugHarness.args.count {
                     let url = URL(fileURLWithPath: DebugHarness.args[at + 1])
                     let title = url.deletingPathExtension().lastPathComponent
-                    if !scores.items.contains(where: { $0.title == title }) { scores.add(fileAt: url) }
+                    if !scores.items.contains(where: { $0.title == title }) { await scores.add(fileAt: url) }
                 }
                 #endif
             }
@@ -163,8 +163,12 @@ struct StudioView: View {
             if kind == .folder, let url = urls.first {
                 archive.connect(url)
             } else if kind == .score {
-                let added = urls.compactMap { scores.add(fileAt: $0) }
-                if added.count < urls.count { importNote = "\(urls.count - added.count)개는 PDF나 이미지로 읽지 못했습니다." }
+                // In order, each read off the main thread (LocalScores.add(fileAt:)).
+                Task {
+                    var added = 0
+                    for url in urls where await scores.add(fileAt: url) != nil { added += 1 }
+                    if added < urls.count { importNote = "\(urls.count - added)개는 PDF나 이미지로 읽지 못했습니다." }
+                }
             } else if let url = urls.first {
                 analyze(url)
             }
@@ -176,7 +180,7 @@ struct StudioView: View {
                 let stamp = Date().formatted(.dateTime.month().day().hour().minute())
                 for (n, item) in picked.enumerated() {
                     guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
-                    scores.add(photo: data, title: picked.count > 1 ? "사진 악보 \(stamp) (\(n + 1))" : "사진 악보 \(stamp)")
+                    await scores.add(photo: data, title: picked.count > 1 ? "사진 악보 \(stamp) (\(n + 1))" : "사진 악보 \(stamp)")
                 }
                 photoItems = []
             }

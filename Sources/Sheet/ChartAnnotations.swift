@@ -139,6 +139,32 @@ enum ChartAnnotations {
         }
     }
 
+    // MARK: - A chart brought in
+
+    /// A PDF as 작업실 keeps it: the pages as printed (this app's chords
+    /// taken off — the stand draws its own over them), and what those
+    /// chords and the stamp said.
+    struct Brought: Sendable {
+        var data: Data
+        var stamp: Stamp?
+        var pages: [[Chord]]?
+    }
+
+    /// Nil when the data is not a PDF. Touches nothing shared, so it runs
+    /// off the main thread: a chart of many pages takes a while to parse
+    /// and to write back without its marks, and the screen must not stop
+    /// for it (LocalScores.add(pdf:)).
+    static func brought(_ data: Data) -> Brought? {
+        guard let document = PDFDocument(data: data) else { return nil }
+        let pages = chords(in: document)
+        var kept = data
+        if pages != nil {
+            for index in 0..<document.pageCount { document.page(at: index).map(clear) }
+            kept = document.dataRepresentation() ?? data
+        }
+        return Brought(data: kept, stamp: stamp(of: document), pages: pages)
+    }
+
     // MARK: - Where a chart came from
 
     /// Which chart this is, across copies: the file's own id, and each

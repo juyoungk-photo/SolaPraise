@@ -18,7 +18,6 @@
 
 import Foundation
 import UIKit
-import PDFKit
 
 @MainActor
 final class LocalScores: ObservableObject {
@@ -62,17 +61,21 @@ final class LocalScores: ObservableObject {
 
     // MARK: - Bringing charts in
 
-    /// A file picked in Files: a PDF as it is, a photo as a JPEG.
+    /// A file picked in Files: a PDF as it is, a photo as a JPEG. Read and
+    /// made ready off the main thread (`ready`): a chart of many pages, or a
+    /// photo, takes a moment, and the screen must not stop for it.
     @discardableResult
-    func add(fileAt source: URL) -> Item? {
-        let scoped = source.startAccessingSecurityScopedResource()
-        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: source) else { return nil }
+    func add(fileAt source: URL) async -> Item? {
         // A Mac writes file names decomposed (ㅇ+ㅝ+ㄴ); kept composed, as typed.
         let title = source.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping
-        if source.pathExtension.lowercased() == "pdf" { return add(pdf: data, title: title) }
-        guard let jpeg = Self.chartJPEG(data) else { return nil }
-        return add(data: jpeg, extension: "jpg", title: title)
+        let isPDF = source.pathExtension.lowercased() == "pdf"
+        let ready: Ready? = await Task.detached(priority: .userInitiated) {
+            let scoped = source.startAccessingSecurityScopedResource()
+            defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: source) else { return nil }
+            return isPDF ? Self.ready(pdf: data) : Self.chartJPEG(data).map(Ready.jpeg)
+        }.value
+        return ready.flatMap { keep($0, title: title) }
     }
 
     /// A PDF, with what it carries of this app's (ChartAnnotations): its
@@ -80,16 +83,43 @@ final class LocalScores: ObservableObject {
     /// start the stand off instead of a reading, and a chart brought in
     /// again replaces its first copy, unless that one was corrected here.
     @discardableResult
-    func add(pdf data: Data, title: String) -> Item? {
-        guard let document = PDFDocument(data: data) else { return add(data: data, extension: "pdf", title: title) }
-        let stamp = ChartAnnotations.stamp(of: document)
-        let pages = ChartAnnotations.chords(in: document)
-        // Kept as printed: the stand draws its own chords over the page.
-        var stored = data
-        if pages != nil {
-            for index in 0..<document.pageCount { document.page(at: index).map(ChartAnnotations.clear) }
-            stored = document.dataRepresentation() ?? data
+    func add(pdf data: Data, title: String) async -> Item? {
+        let ready = await Task.detached(priority: .userInitiated) { Self.ready(pdf: data) }.value
+        return keep(ready, title: title)
+    }
+
+    /// A photo: stored as a JPEG, whatever the camera wrote.
+    @discardableResult
+    func add(photo data: Data, title: String) async -> Item? {
+        guard let jpeg = await Task.detached(priority: .userInitiated, operation: { Self.chartJPEG(data) }).value
+        else { return nil }
+        return add(data: jpeg, extension: "jpg", title: title)
+    }
+
+    /// A chart made ready to keep, off the main thread.
+    private enum Ready: Sendable {
+        case pdf(ChartAnnotations.Brought)
+        /// PDFKit could not open it: kept as it came.
+        case unreadPDF(Data)
+        case jpeg(Data)
+    }
+
+    nonisolated private static func ready(pdf data: Data) -> Ready {
+        ChartAnnotations.brought(data).map(Ready.pdf) ?? .unreadPDF(data)
+    }
+
+    /// What is left on the main thread: the list, and one write of a file
+    /// already made.
+    private func keep(_ ready: Ready, title: String) -> Item? {
+        switch ready {
+        case .jpeg(let data): return add(data: data, extension: "jpg", title: title)
+        case .unreadPDF(let data): return add(data: data, extension: "pdf", title: title)
+        case .pdf(let brought): return keep(brought, title: title)
         }
+    }
+
+    private func keep(_ brought: ChartAnnotations.Brought, title: String) -> Item? {
+        let stamp = brought.stamp
         var item: Item
         if let stamp, let index = items.firstIndex(where: { $0.stamp?.id == stamp.id }),
            (items[index].file as NSString).pathExtension.lowercased() == "pdf" {
@@ -101,13 +131,13 @@ final class LocalScores: ObservableObject {
             if let kept = ScoreEditStore.load(key), kept.imported != true, kept.edited || kept.correctedAt != nil {
                 return item
             }
-            guard (try? stored.write(to: url(for: item), options: .atomic)) != nil else { return nil }
+            guard (try? brought.data.write(to: url(for: item), options: .atomic)) != nil else { return nil }
             ScoreFileCache.remove(key)
             ScoreEditStore.remove(key)
             items[index].stamp = stamp
             save()
         } else {
-            guard let added = add(data: stored, extension: "pdf", title: title) else { return nil }
+            guard let added = add(data: brought.data, extension: "pdf", title: title) else { return nil }
             item = added
             if let stamp, let index = items.firstIndex(where: { $0.id == added.id }) {
                 items[index].stamp = stamp
@@ -115,7 +145,7 @@ final class LocalScores: ObservableObject {
                 save()
             }
         }
-        if let pages { seed(pages, for: item) }
+        if let pages = brought.pages { seed(pages, for: item) }
         return item
     }
 
@@ -130,13 +160,6 @@ final class LocalScores: ObservableObject {
         ScoreEditStore.write(.init(pages: chords, edited: corrected, version: ScoreRecognition.version,
                                    marksCorrections: true, correctedAt: corrected ? Date() : nil, imported: true),
                              for: standItem(for: item).id)
-    }
-
-    /// A photo: stored as a JPEG, whatever the camera wrote.
-    @discardableResult
-    func add(photo data: Data, title: String) -> Item? {
-        guard let jpeg = Self.chartJPEG(data) else { return nil }
-        return add(data: jpeg, extension: "jpg", title: title)
     }
 
     @discardableResult
@@ -231,7 +254,8 @@ final class LocalScores: ObservableObject {
 
     /// A chart, not a print: at most 3000 px on the long side, as JPEG —
     /// the same as a chart attached in 예배 준비. Touches nothing of the
-    /// store's, so it runs off the main thread — a photo takes a second.
+    /// store's, so it runs off the main thread (add(photo:), add(fileAt:)) —
+    /// a photo takes a second.
     nonisolated static func chartJPEG(_ data: Data) -> Data? {
         guard let image = UIImage(data: data) else { return nil }
         let long = max(image.size.width * image.scale, image.size.height * image.scale)

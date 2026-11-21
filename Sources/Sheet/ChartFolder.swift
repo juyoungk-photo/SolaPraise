@@ -19,6 +19,11 @@
 //  written by the Mac that keeps the archive. Ids stay across catalog
 //  builds, and an older one still finds its song (SongCatalog.song).
 //
+//  OFFLINE: a file iCloud has not brought down yet is waited for without
+//  holding a thread (CloudFileRead), asked for once however often
+//  작업실 is opened or a chart tapped, and said to be not here yet
+//  instead of showing nothing.
+//
 
 import Foundation
 
@@ -52,9 +57,16 @@ final class ChartFolder: ObservableObject {
     @Published private(set) var problem: String?
 
     private let bookmarkKey = "scoreArchive.bookmark"
-    /// Which read is current: a read that finishes after a disconnect, or
-    /// after a newer read began, is dropped.
-    private var generation = 0
+    /// Which connection is current: a read that finishes after a
+    /// disconnect, or after another folder was picked, is dropped.
+    private var connection = 0
+    /// Reads still out — the index, by connection, and charts by path —
+    /// with when they were asked for. One still waiting is not asked for
+    /// again: offline, every open of 작업실 would add another wait.
+    private var outstanding: [String: Date] = [:]
+    /// A read out longer than this may be asked for again, in case the
+    /// first one never answers.
+    private let askAgainAfter: TimeInterval = 60
 
     /// Why one chart did not come in.
     struct BringError: LocalizedError {
@@ -88,11 +100,12 @@ final class ChartFolder: ObservableObject {
             return
         }
         UserDefaults.standard.set(bookmark, forKey: bookmarkKey)
+        connection += 1
         load()
     }
 
     func disconnect() {
-        generation += 1
+        connection += 1
         UserDefaults.standard.removeObject(forKey: bookmarkKey)
         folderName = nil
         charts = [:]
@@ -113,52 +126,71 @@ final class ChartFolder: ObservableObject {
     }
 
     /// Reads the folder's index — again after a connect, or when 작업실
-    /// is opened.
+    /// is opened. While a read of it is still out, that one's answer will
+    /// do.
     func load() {
-        generation += 1
-        let mine = generation
         guard let url = folder() else { folderName = nil; charts = [:]; return }
         folderName = url.lastPathComponent
+        let mine = connection
+        let key = "index#\(mine)"
+        guard ask(key) else { return }
+        CloudFileRead.read(url.appendingPathComponent("archive-index.json"), scope: url) { [weak self] outcome in
+            let result = Self.index(from: outcome)     // decoded off the main thread
+            Task { @MainActor in self?.finish(result, key: key, of: mine) }
+        }
+        // Offline the index may be waited for a long while: say so rather
+        // than show an empty folder. A read still out applies when it ends.
         Task {
-            let result = await Task.detached(priority: .utility) { Self.readIndex(in: url) }.value
-            guard mine == generation, folderName != nil else { return }
-            switch result {
-            case .success(let songs):
-                charts = songs
-                problem = nil
-            case .failure(let message):
-                charts = [:]
-                problem = message
-            }
+            try? await Task.sleep(for: .seconds(12))
+            guard outstanding[key] != nil, mine == connection, folderName != nil, charts.isEmpty else { return }
+            problem = Self.notDownloadedIndex
         }
     }
+
+    private func finish(_ result: ReadResult, key: String, of mine: Int) {
+        outstanding[key] = nil
+        guard mine == connection, folderName != nil else { return }
+        switch result {
+        case .success(let songs):
+            charts = songs
+            problem = nil
+        case .notDownloaded:
+            // The list it had stays: the folder is as it was, only not here.
+            if charts.isEmpty { problem = Self.notDownloadedIndex }
+        case .failure(let message):
+            charts = [:]
+            problem = message
+        }
+    }
+
+    /// Whether to ask for `key` now: not while a read of it is still out.
+    private func ask(_ key: String) -> Bool {
+        if let asked = outstanding[key], Date().timeIntervalSince(asked) < askAgainAfter { return false }
+        outstanding[key] = Date()
+        return true
+    }
+
+    private static let notDownloadedIndex =
+        "악보 목록(archive-index.json)을 아직 이 기기로 내려받지 못했습니다. 인터넷에 연결된 뒤 작업실을 다시 열면 나타납니다."
 
     private enum ReadResult: Sendable {
         case success([String: [Entry]])
+        case notDownloaded
         case failure(String)
     }
 
-    nonisolated private static func readIndex(in folder: URL) -> ReadResult {
-        let scoped = folder.startAccessingSecurityScopedResource()
-        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
-        guard let data = coordinatedRead(folder.appendingPathComponent("archive-index.json")) else {
+    nonisolated private static func index(from outcome: CloudFileRead.Outcome) -> ReadResult {
+        switch outcome {
+        case .notDownloaded:
+            return .notDownloaded
+        case .missing:
             return .failure("폴더에 archive-index.json이 없습니다. 「찬양 악보」 폴더를 골랐는지 확인하세요.")
+        case .data(let data):
+            guard let index = try? JSONDecoder().decode(Index.self, from: data) else {
+                return .failure("archive-index.json을 읽지 못했습니다.")
+            }
+            return .success(index.songs)
         }
-        guard let index = try? JSONDecoder().decode(Index.self, from: data) else {
-            return .failure("archive-index.json을 읽지 못했습니다.")
-        }
-        return .success(index.songs)
-    }
-
-    /// A file in iCloud Drive may not be on the device yet: a coordinated
-    /// read downloads it first.
-    nonisolated private static func coordinatedRead(_ url: URL) -> Data? {
-        var data: Data?
-        var error: NSError?
-        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { readable in
-            data = try? Data(contentsOf: readable)
-        }
-        return data
     }
 
     // MARK: - A song's charts
@@ -184,18 +216,26 @@ final class ChartFolder: ObservableObject {
     func bringIn(_ entry: Entry) async throws -> LocalScores.Item {
         guard let folder = folder() else { throw BringError(message: "악보 폴더 연결이 끊겼습니다. 작업실에서 다시 연결하세요.") }
         let url = folder.appendingPathComponent(entry.path)
-        let data: Data? = await Task.detached(priority: .userInitiated) {
-            let scoped = folder.startAccessingSecurityScopedResource()
-            defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
-            return Self.coordinatedRead(url)
-        }.value
-        guard let data else {
-            throw BringError(message: "「\(url.deletingPathExtension().lastPathComponent)」 파일을 읽지 못했습니다. 폴더에서 옮겨졌거나, 아직 이 기기로 내려받지 못했을 수 있습니다.")
+        let name = url.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping
+        let key = "chart#" + entry.path
+        guard ask(key) else {
+            throw BringError(message: "「\(name)」 파일을 아직 내려받는 중입니다. 잠시 뒤 다시 누르세요.")
         }
-        let title = url.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping
-        guard let item = LocalScores.shared.add(pdf: data, title: title) else {
-            throw BringError(message: "「\(title)」을 작업실에 넣지 못했습니다.")
+        // Long enough for a chart on a slow connection; past it the
+        // download goes on, and the next tap finds the file here.
+        let outcome = await CloudFileRead.read(url, scope: folder, waitingAtMost: 30) { [weak self] in
+            Task { @MainActor in self?.outstanding[key] = nil }
         }
-        return item
+        switch outcome {
+        case .data(let data):
+            guard let item = await LocalScores.shared.add(pdf: data, title: name) else {
+                throw BringError(message: "「\(name)」 악보를 작업실에 넣지 못했습니다.")
+            }
+            return item
+        case .missing:
+            throw BringError(message: "「\(name)」 파일이 폴더에 없습니다. 옮겨졌거나 지워졌을 수 있습니다.")
+        case .notDownloaded, nil:
+            throw BringError(message: "「\(name)」 파일을 아직 이 기기로 내려받지 못했습니다. 인터넷 연결을 확인하고 잠시 뒤 다시 누르세요.")
+        }
     }
 }

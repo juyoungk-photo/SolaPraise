@@ -125,6 +125,31 @@ enum CheckChartAnnotations {
         expect(ChartAnnotations.chords(in: PDFDocument(data: plain.dataRepresentation()!)!) == nil,
                "a plain chart has no chords of ours")
 
+        // Brought into 작업실, off the main thread as LocalScores does it:
+        // the chords and stamp kept, the file as printed.
+        var brought: ChartAnnotations.Brought?
+        let worker = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            brought = ChartAnnotations.brought(data)
+            worker.signal()
+        }
+        worker.wait()
+        if let brought, let kept = PDFDocument(data: brought.data) {
+            expect(brought.pages?.first?.map(\.text) == ["G", "Dmaj7/F#", "(Am)", "Em7"],
+                   "brought: the chords read: \(String(describing: brought.pages?.first?.map(\.text)))")
+            expect(brought.pages?.first?.last?.corrected == true, "brought: the correction kept as one")
+            expect(brought.stamp == stamp, "brought: the stamp read")
+            expect(kept.pageCount == 2, "brought: both pages kept")
+            expect(ChartAnnotations.chords(in: kept) == nil, "brought: the kept file has none of ours")
+            expect(kept.page(at: 0)!.annotations.count == 1, "brought: someone else's note kept")
+        } else {
+            expect(false, "a chart with chords brought in")
+        }
+        let plainData = plain.dataRepresentation()!
+        expect(ChartAnnotations.brought(plainData)?.data == plainData, "a plain chart kept byte for byte")
+        expect(ChartAnnotations.brought(plainData)?.pages == nil, "and nothing seeded from it")
+        expect(ChartAnnotations.brought(Data("not a pdf".utf8)) == nil, "data that is not a PDF is not brought")
+
         if failures == 0 {
             print("all chart annotation checks passed")
         } else {

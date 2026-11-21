@@ -495,7 +495,7 @@ struct ScoreFinderView: View {
                         }
                     }
                     Button {
-                        keepLocally(capture)
+                        Task { await keepLocally(capture) }
                     } label: {
                         Label("작업실에 두고 연주", systemImage: "recordingtape")
                     }
@@ -549,12 +549,16 @@ struct ScoreFinderView: View {
         return trimmed.isEmpty ? PlanSongTitle.split(song).title : trimmed
     }
 
-    private func keepLocally(_ capture: Capture) {
+    private func keepLocally(_ capture: Capture) async {
         let item: LocalScores.Item?
         if capture.isPDF {
             item = LocalScores.shared.add(data: capture.data, extension: "pdf", title: fileTitle)
         } else {
-            item = LocalScores.shared.add(photo: capture.data, title: fileTitle)
+            // The photo made a JPEG off the main thread; the form waits.
+            saving = true
+            savingStep = "악보를 준비하는 중…"
+            item = await LocalScores.shared.add(photo: capture.data, title: fileTitle)
+            saving = false
         }
         guard let item else { note = "악보를 저장하지 못했습니다."; return }
         var standItem = LocalScores.shared.standItem(for: item)
