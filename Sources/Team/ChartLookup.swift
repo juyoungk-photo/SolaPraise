@@ -19,8 +19,10 @@ import Foundation
 enum ChartLookup {
 
     /// Newest first: each chart attached to the song, then its pages of the
-    /// newest 콘티 file, then 작업실's. Each opens on the stand in the key
-    /// the 순서 gives the song.
+    /// newest 콘티 file, then 작업실's. Each opens on the stand as printed,
+    /// or in the key last chosen for it on this device — the 순서's and the
+    /// 콘티's keys are for 예배, which opens its charts in them itself
+    /// (user, 2026-11-20).
     static func charts(videoId: String?, title: String, team: TeamStore,
                        local: LocalScores? = nil) -> [ScoreStandItem] {
         let local = local ?? .shared
@@ -47,12 +49,12 @@ enum ChartLookup {
                     ?? songs.first(where: { PlanSongTitle.sameSong($0.title, title) }) else { continue }
             let before = out.count
             for file in team.attachments(for: service, song: song.title).reversed() {
-                add(ScoreStandItem(attachment: file, song: song.title, teamKey: song.key))
+                add(ScoreStandItem(attachment: file, song: song.title, teamKey: nil))
             }
             if let latest = team.chartContis(for: service).first {
                 let pages = ContiPages.pages(of: latest.fileId, for: song.title)
                 if !pages.isEmpty {
-                    add(ScoreStandItem(attachment: latest, song: song.title, teamKey: song.key, pages: pages,
+                    add(ScoreStandItem(attachment: latest, song: song.title, teamKey: nil, pages: pages,
                                        versionLabel: "콘티 " + (latest.name as NSString).deletingPathExtension))
                 }
             }

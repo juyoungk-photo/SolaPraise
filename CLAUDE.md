@@ -72,8 +72,20 @@ found by the user rather than by me:
   with the width for two columns sets the sections side by side, read
   across and then down. Which lines come out is judged by
   `Tools/bench-chord-chart.swift`.
-- **Nothing heavy starts by itself in 연주 모드.** A chart not yet read
-  shows as printed; reading chords or a 코드표 waits until asked.
+- **Nothing heavy starts by itself in 연주 모드** — except a 예배's own
+  charts, which are read *ahead* so its 연주 모드 never waits: the coming
+  week's in the background on the 예배 tab, and the rest of the set while
+  its stand is open (`ScoreStandModel.readAhead`). Anywhere else a chart
+  not yet read shows as printed; reading chords or a 코드표 waits until
+  asked.
+- **Keys.** Opened from the 예배 tab (전체 악보, a song's 악보), a chart is
+  in the latest 콘티 put up's key — every time, whatever was stepped on
+  the device to practise. Starting 세션 리더 brings the leader's stand back
+  to those keys and the room follows. Found any other way (player,
+  작업실, search), a chart opens as printed, or in the key last chosen for
+  it on this device. That holds for the person preparing the next 콘티
+  too: 전체 악보 opens the one put up, and the stand's 「준비 중」 chip goes
+  to the one being made; its keys come from the 순서표.
 
 ## Verification
 

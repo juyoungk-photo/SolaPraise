@@ -501,13 +501,15 @@ struct StudioView: View {
         } header: {
             Text("팀 악보")
         } footer: {
-            Text("예배 준비에서 곡에 첨부한 악보입니다. 누르면 악보 연주모드로 열리고, 그날 순서의 키로 맞춰집니다.")
+            Text("예배 준비에서 곡에 첨부한 악보입니다. 누르면 인쇄된 키, 또는 이 기기에서 바꿔 둔 키로 열립니다. 콘티의 키로 보려면 예배 탭에서 여세요.")
         }
     }
 
     private func teamScoreRow(_ file: Attachment, title: String) -> some View {
         Button {
-            standSet = StandSet(items: [ScoreStandItem(attachment: file, song: file.song, teamKey: teamKey(for: file))])
+            // As printed, or in the key chosen here: the 순서's and the 콘티's
+            // keys are 예배's, which opens its charts in them (user, 2026-11-20).
+            standSet = StandSet(items: [ScoreStandItem(attachment: file, song: file.song, teamKey: nil)])
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).lineLimit(1).foregroundStyle(.primary)
@@ -531,14 +533,6 @@ struct StudioView: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("악보 연주모드로 열기")
-    }
-
-    /// The key the song was played in at the service the chart belongs to.
-    private func teamKey(for file: Attachment) -> String? {
-        guard let service = team.services.first(where: {
-            Calendar.current.isDate($0.date, inSameDayAs: file.date)
-        }) else { return nil }
-        return team.plan(for: service).first { $0.title == file.song }?.key
     }
 
     /// A take: play it back, turn it into a chart, share it out.

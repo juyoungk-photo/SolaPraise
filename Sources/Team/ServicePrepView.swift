@@ -311,6 +311,11 @@ struct ServicePrepView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .refreshable { if let sheetId { await team.load(sheetId: sheetId) } }
+            // The coming week's charts read now, in the background, so 전체
+            // 악보 and its 연주 모드 open in the 콘티's keys with nothing to
+            // wait for (user, 2026-11-20). Again when a chart or a 콘티
+            // version comes in; a chart read once is not read again.
+            .task(id: aheadKey) { await readAheadComing() }
             .task {
                 #if DEBUG
                 if DebugHarness.openStand,
@@ -1509,7 +1514,7 @@ struct ServicePrepView: View {
             let off = uploaded ? offKey(item, versions: versions, in: service) : nil
             let tint = off == nil ? Color.accentColor : .orange
             Button {
-                if uploaded { standSong = SongStand(service: service, song: item.title) } else { openChart = made }
+                if uploaded { openSongStand(service, song: item.title) } else { openChart = made }
             } label: {
                 // Not a Label: in a list row it takes the row's icon column.
                 // The word on iPad; a phone gives the title the width.
@@ -1850,7 +1855,9 @@ struct ServicePrepView: View {
                              : [contis.first.map { "콘티 \(($0.name as NSString).deletingPathExtension)" },
                                 pieces.isEmpty ? nil : "곡별 악보 \(pieces.count)개",
                                 borrowed == 0 ? nil : "지난 예배 악보 \(borrowed)곡"]
-                                .compactMap { $0 }.joined(separator: " · ") + " — 전체 악보는 순서의 키로 봅니다.")
+                                .compactMap { $0 }.joined(separator: " · ")
+                                + (team.latestManifest(for: service).map { " — 전체 악보는 올린 콘티 v\($0.version)의 키로 엽니다." }
+                                   ?? " — 전체 악보는 순서의 키로 엽니다."))
                             .multilineTextAlignment(.trailing)
                     }
                 }
@@ -2396,22 +2403,27 @@ struct ServicePrepView: View {
 
     // MARK: - 콘티 put up (ContiManifest)
 
-    /// Opens 전체 악보: on the 콘티 put up, when there is one — what the
-    /// team plays from — unless this is the person preparing it and the
-    /// 콘티 has moved on since; they carry on with their work.
+    /// Opens 전체 악보: on the latest 콘티 put up, when there is one — what
+    /// the team plays from — in its keys, for everyone; the person
+    /// preparing the next one goes to it with the stand's 「준비 중」 chip
+    /// (user, 2026-11-20: 예배 opens the last 콘티 made, in its keys).
     private func openStand(_ service: TeamService, startSong: String? = nil, published: Bool? = nil,
                            version: Int? = nil, exportOnOpen: Bool = false) {
         let manifest = shownManifest(service, version: version)
-        let usePublished = manifest != nil
-            && (published ?? !(isPreparer(service) && !changesSincePublished(service).isEmpty))
+        let usePublished = manifest != nil && (published ?? true)
         if usePublished, let manifest {
             // The latest is adopted — its keys, 원본, readings. An older one
             // looked at is not: adopting it reset the keys being worked on
             // now, and again on going back. A PDF of an older one is made
             // as it was, so that one is adopted.
+            // The latest is opened in its own keys every time: a key
+            // stepped here to practise is not kept for 예배 (user,
+            // 2026-11-20). The room's 세션 리더 brings stands back to them
+            // too (ScoreStandModel.startLeading).
             let latest = team.latestManifest(for: service)
             if manifest.version == latest?.version || exportOnOpen {
-                ScoreStandModel.adopt(manifest, items: publishedSet(service, manifest).items)
+                ScoreStandModel.adopt(manifest, items: publishedSet(service, manifest).items,
+                                      resetKeys: manifest.version == latest?.version)
             }
             if manifest.version == latest?.version { ContiManifest.markSeen(manifest) }
         }
@@ -2424,6 +2436,50 @@ struct ServicePrepView: View {
     private func shownManifest(_ service: TeamService, version: Int?) -> ContiManifest? {
         guard let version else { return team.latestManifest(for: service) }
         return team.manifests(for: service).first { $0.version == version }
+    }
+
+    /// The 콘티 put up that 예배 opens on: the latest (openStand).
+    private func playedManifest(_ service: TeamService) -> ContiManifest? {
+        team.latestManifest(for: service)
+    }
+
+    /// The services read ahead: those of the coming week.
+    private var comingServices: [TeamService] {
+        let today = Calendar.current.startOfDay(for: Date())
+        let week = Calendar.current.date(byAdding: .day, value: 8, to: today) ?? today
+        return team.services.filter { !$0.isPast && !$0.isRehearsal && $0.date < week }
+            .sorted { $0.date < $1.date }
+    }
+
+    /// What starts reading ahead again: a service, a 콘티 version or a
+    /// chart coming in.
+    private var aheadKey: String {
+        comingServices.map { service in
+            let day = Calendar.current.startOfDay(for: service.date)
+            return "\(service.id):\(team.latestManifest(for: service)?.version ?? 0):\(team.attachments[day]?.count ?? 0)"
+        }.joined(separator: "|")
+    }
+
+    /// Each coming service's charts — of the 콘티 put up first, then the
+    /// one being prepared — read once, in the background (readAhead).
+    private func readAheadComing() async {
+        try? await Task.sleep(for: .seconds(2))
+        for service in comingServices {
+            if Task.isCancelled { return }
+            let published = playedManifest(service).map { publishedSet(service, $0).items } ?? []
+            await ScoreStandModel.readAhead(published + standItems(service))
+        }
+    }
+
+    /// A song's 악보 from the 순서: as 전체 악보, on the 콘티 put up and in
+    /// its key — every time, as 예배 opens it.
+    private func openSongStand(_ service: TeamService, song: String) {
+        if let manifest = playedManifest(service) {
+            ScoreStandModel.adopt(manifest, items: publishedSet(service, manifest).items.filter {
+                PlanSongTitle.sameSong($0.song, song)
+            }, resetKeys: true)
+        }
+        standSong = SongStand(service: service, song: song)
     }
 
     /// Whether 곡 정보 can be changed here. The sample, in a debug build,
@@ -2552,7 +2608,8 @@ struct ServicePrepView: View {
                            let now = songVersions(service)
                            return manifest.map { publishedSet(service, $0).versions } ?? now
                        },
-                       isProposal: isProposal)
+                       isProposal: isProposal,
+                       readsAhead: true)
         // Its own stand for each opening: switched between the 콘티 put up
         // and the one being prepared, the cover stays up and would keep
         // the other set's songs and versions.
@@ -2562,10 +2619,13 @@ struct ServicePrepView: View {
     /// One song's chart on the stand — its 악보 button.
     @ViewBuilder
     private func songCover(_ entry: SongStand) -> some View {
-        let versions = songVersions(entry.service)
         let scope = ContiChoice.scope(entry.service)
-        ScoreStandView(items: (versions[entry.song].flatMap { pick($0, scope: scope, song: entry.song) })
-                            .map { [$0] } ?? [],
+        // On the 콘티 put up, when there is one: its chart, in its key.
+        let published = playedManifest(entry.service).map { publishedSet(entry.service, $0) }
+        let versions = published?.versions ?? songVersions(entry.service)
+        let chosen = published?.items.first { PlanSongTitle.sameSong($0.song, entry.song) }
+            ?? versions[entry.song].flatMap { pick($0, scope: scope, song: entry.song) }
+        ScoreStandView(items: chosen.map { [$0] } ?? [],
                        setTitle: PlanSongTitle.split(entry.song).title,
                        versions: versions.filter { $0.key == entry.song },
                        notices: offeringNotices(entry.service),
@@ -2576,7 +2636,8 @@ struct ServicePrepView: View {
                            await team.chooseForConti(item, service: entry.service, sheetId: sheetId!)
                        },
                        refreshVersions: { songVersions(entry.service).filter { $0.key == entry.song } },
-                       isProposal: isProposal)
+                       isProposal: isProposal,
+                       readsAhead: true)
     }
 
     /// 「콘티 vN 올리기」, asked before it is done.

@@ -91,6 +91,9 @@ struct ScoreStandView: View {
     private var setFileName: String? { nextSetName?() }
     /// Make that file as soon as the stand opens — from 「새 콘티 버전 만들기」.
     var exportOnOpen = false
+    /// A 예배's set: every chart read while it is open, from the song in
+    /// front on, so its 연주 모드 never waits for one (readAhead).
+    var readsAhead = false
     /// A 콘티 put up: its charts as put up, kept from the opening — what
     /// its PDF is made of, whatever is picked on the stand since.
     private var fixedItems: [ScoreStandItem]?
@@ -311,8 +314,10 @@ struct ScoreStandView: View {
          uploadSet: ((Data, String) async -> String)? = nil,
          setMode: SetMode? = nil,
          refreshVersions: (() -> [String: [ScoreStandItem]])? = nil,
-         isProposal: ((ScoreStandItem) -> Bool)? = nil) {
+         isProposal: ((ScoreStandItem) -> Bool)? = nil,
+         readsAhead: Bool = false) {
         self.setMode = setMode
+        self.readsAhead = readsAhead
         self.refreshVersions = refreshVersions
         self.isProposal = isProposal
         _items = State(initialValue: items)
@@ -916,6 +921,13 @@ struct ScoreStandView: View {
             model.team = team
             model.nearbyName = team.lastActingEmail.flatMap { team.rosterName(for: $0) } ?? UIDevice.current.name
             model.joinRoom(items: items, team: TeamSheetSource.current)
+        }
+        // A 예배's charts read now, the one in front first — after it is up,
+        // so its own opening is not kept waiting.
+        .task {
+            guard readsAhead else { return }
+            try? await Task.sleep(for: .seconds(1))
+            await model.readAhead(items, from: index)
         }
         #if DEBUG
         // -uiTestLyricSteps: 일반, then 편집, then 가사 고치기, ten seconds
@@ -2810,6 +2822,103 @@ final class ScoreStandModel: ObservableObject {
         if removed[item.id] == nil { removed[item.id] = ScoreRemovedStore.load(item.id) }
     }
 
+    // MARK: Read ahead
+
+    /// The charts of a 예배, read before they are played from: its file
+    /// downloaded and its chords recognised now, so its 연주 모드 opens in
+    /// the 콘티's key with nothing to wait for (user, 2026-11-20). One
+    /// chart at a time, one batch after another; a chart with a reading of
+    /// this recogniser, or corrected by hand, is left alone.
+    static func readAhead(_ items: [ScoreStandItem]) async {
+        let previous = aheadTask
+        let task = Task { @MainActor in
+            await previous?.value
+            for item in items where !item.isBlank {
+                if Task.isCancelled { return }
+                await readOneAhead(item)
+            }
+        }
+        aheadTask = task
+        await task.value
+    }
+
+    private static var aheadTask: Task<Void, Never>?
+
+    static func hasReading(_ item: ScoreStandItem) -> Bool {
+        guard let saved = ScoreEditStore.load(item.id) else { return false }
+        return saved.edited || saved.imported == true || saved.version == ScoreRecognition.version
+    }
+
+    /// Whether this device shows 코드표 rather than the page: then its bars
+    /// and words are laid out ahead too — seconds a page otherwise.
+    private static var showsChartAhead: Bool {
+        UserDefaults.standard.bool(forKey: ScoreStandView.betaKey)
+            && UserDefaults.standard.bool(forKey: "score.showsChart")
+    }
+
+    private static func readOneAhead(_ item: ScoreStandItem) async {
+        let needsRead = !hasReading(item)
+        let fixes = ScoreLyricFixStore.load(item.id)
+        func signature(_ pages: [[ScoreChord]]) -> String {
+            ScoreChartStore.signature(pages.map { $0.map { ScoreChart.ChordMark(id: $0.id, box: $0.placed) } })
+                + "|" + digest([], lyrics: fixes.filter(\.isOnPage))
+        }
+        let needsChart = showsChartAhead && {
+            guard let saved = ScoreEditStore.load(item.id), !needsRead else { return true }
+            return ScoreChartStore.load(item.id, signature: signature(saved.pages)) == nil
+        }()
+        guard needsRead || needsChart else { return }
+        let fileId = item.attachment.fileId
+        var data = ScoreFileCache.load(fileId)
+        if data == nil {
+            data = try? await URLSession.shared.data(from: item.attachment.url.directDownload).0
+        }
+        guard let data else { return }
+        var pages: [ScoreTransposer.Page]
+        if needsRead {
+            guard let read = await ScoreTransposer.read(data: data, only: item.pages),
+                  !read.pages.isEmpty, !hasReading(item) else { return }
+            ScoreFileCache.save(data, for: fileId)
+            ScoreEditStore.save(read.pages.map(\.chords), edited: false, for: item.id)
+            // A state kept from earlier in this launch was made unread.
+            if cache[item.id]?.isRead == false { cache[item.id] = nil }
+            pages = read.pages
+        } else {
+            guard let saved = ScoreEditStore.load(item.id),
+                  let read = await ScoreTransposer.read(data: data, recognise: false, only: item.pages),
+                  read.pages.count == saved.pages.count else { return }
+            pages = read.pages
+            for index in pages.indices { pages[index].chords = saved.pages[index] }
+        }
+        guard needsChart else { return }
+        // As the stand lays it out (loadChart), kept where it looks first.
+        let marks = pages.map { page in
+            (page.image.cgImage, page.chords.map { ScoreChart.ChordMark(id: $0.id, box: $0.placed) })
+        }
+        let key = signature(pages.map(\.chords))
+        let systems = await Task.detached(priority: .utility) { () -> [ScoreChart.System] in
+            marks.enumerated().flatMap { index, page -> [ScoreChart.System] in
+                guard let image = page.0 else { return [] }
+                let lines = LyricFixes.apply(fixes, toPage: index,
+                                             lines: PageLyricStore.lines(for: image, chords: page.1.map(\.box)))
+                return ScoreChart.read(image, chords: page.1, words: lines.flatMap(\.words).filter { !$0.text.isEmpty })
+            }
+        }.value
+        ScoreChartStore.save(systems, for: item.id, signature: key)
+    }
+
+    /// The set read ahead while the stand is open, from the song it opened
+    /// at: each one read aside (readAhead), then a chart already on the
+    /// stand takes the reading at once (ensureRead's kept reading).
+    func readAhead(_ items: [ScoreStandItem], from start: Int) async {
+        let order = Array(items[min(max(start, 0), items.count)...]) + Array(items[..<min(max(start, 0), items.count)])
+        for item in order where !item.isBlank {
+            if Task.isCancelled { return }
+            await Self.readAhead([item])
+            if let state = states[item.id], state.isReady, !state.isRead { await ensureRead(item) }
+        }
+    }
+
     /// Marks the chords corrected by hand in edits kept before corrections
     /// were marked. Untransposed, the page draws only chords that differ
     /// from the print, and a correction without its mark stayed hidden
@@ -2876,12 +2985,15 @@ final class ScoreStandModel: ObservableObject {
         guard let state = states[item.id], state.isReady, !state.isRead else { return }
         if let running = readingTasks[item.id] { await running.value; return }
         // The room's chart, kept while this one stayed as printed in 연주
-        // 모드 (adopt): taken as the reading, not read over.
-        if let kept = ScoreEditStore.load(item.id), kept.edited, kept.pages.count == state.pages.count {
+        // 모드 (adopt), or a reading made ahead (readAhead): taken as the
+        // reading, not read over.
+        if let kept = ScoreEditStore.load(item.id),
+           kept.edited || kept.imported == true || kept.version == ScoreRecognition.version,
+           kept.pages.count == state.pages.count {
             var state = state
             for index in state.pages.indices { state.pages[index].chords = kept.pages[index] }
             state.isRead = true
-            state.isEdited = true
+            state.isEdited = kept.edited
             applyKeys(&state, item)
             states[item.id] = state
             Self.cache[item.id] = state
@@ -3599,6 +3711,18 @@ final class ScoreStandModel: ObservableObject {
         leading = true
         lead = nil
         leadAt = (item, page)
+        // Back to the 콘티's keys first: a key stepped here to practise is
+        // not the room's (user, 2026-11-20). For this session only — the
+        // stand opened from 예배 sets them again anyway — and only songs
+        // that have a 콘티 or 순서 key; the room follows from there.
+        for known in knownItems.values {
+            guard let state = states[known.id], state.isRead, let team = state.defaultShift,
+                  state.shift != team || state.showsOriginal else { continue }
+            update(known) { state in
+                state.shift = team
+                state.showsOriginal = false
+            }
+        }
         sendLead()
     }
 
@@ -4957,7 +5081,11 @@ extension ScoreStandModel {
     /// chart's reading — the leader's, unless a correction made here is
     /// later — and, the first time a version is seen, the key it gives: a
     /// key chosen here for an older version gives way to the new one.
-    static func adopt(_ manifest: ContiManifest, items: [ScoreStandItem]) {
+    /// - resetKeys: every song back to the key the 콘티 put up gives it,
+    ///   whatever was stepped on this device since — 예배 opens its 콘티
+    ///   in the 콘티's keys, every time (user, 2026-11-20). Without it, only
+    ///   a 콘티 not adopted before sets the keys.
+    static func adopt(_ manifest: ContiManifest, items: [ScoreStandItem], resetKeys: Bool = false) {
         // When it was put up too: a version taken down and made again
         // under the same number is a new 콘티, its keys and 원본 to adopt.
         let key = ContiManifest.fileKey(scope: manifest.scope, version: manifest.version)
@@ -4966,7 +5094,7 @@ extension ScoreStandModel {
             guard let item = items.first(where: { $0.attachment.fileId == song.fileId && $0.pages == song.pages })
             else { continue }
             let mark = "conti.adopted.\(item.id)"
-            if UserDefaults.standard.string(forKey: mark) != key {
+            if resetKeys || UserDefaults.standard.string(forKey: mark) != key {
                 saveShift(nil, for: item.id)
                 // Played from the print, if the leader's was.
                 saveOriginal(song.original == true, for: item.id)
