@@ -211,6 +211,13 @@ def hymn_page_facts(page):
         record["composer"] = people(item.get("composer"))
         record["credit"] = item.get("creditText") or ""
         record["key"] = item.get("musicalKey")
+        # The writers' pages it cites, by their names there
+        # (「.../person/Ken_Thomas」 → Ken_Thomas): the English name, where
+        # the credits above give a transliteration.
+        cited = item.get("citation") or []
+        cited = cited if isinstance(cited, list) else [cited]
+        record["people"] = [m.group(1) for c in cited if isinstance(c, str)
+                            for m in [re.search(r"/person/([^/?#]+)", c)] if m]
         # The words are on the page; only the facts are taken.
         break
     m = re.search(r"(\d)분의\s*(\d)박자", page)
@@ -234,7 +241,7 @@ def collect_hymnal(spec, out_path, again):
     with open(out_path + ".part", "w") as out:
         for n in sorted(korean):
             # A hymn whose page did not load last time is read again.
-            if n in kept and "credit" in kept[n]:
+            if n in kept and "credit" in kept[n] and "people" in kept[n]:
                 record = kept[n]
             else:
                 record = {"id": n, "title": strip_number(korean[n][0]),

@@ -1035,7 +1035,8 @@ SHORT_BOOKS = {
     "딤후": "2TI", "딛": "TIT", "몬": "PHM", "히": "HEB", "약": "JAS", "벧전": "1PE", "벧후": "2PE",
     "요일": "1JN", "요이": "2JN", "요삼": "3JN", "유": "JUD", "계": "REV", "계시록": "REV",
 }
-ENGLISH_ALIASES = {"Psalms": "PSA", "Song of Songs": "SNG", "Canticles": "SNG", "Revelations": "REV"}
+# The index writes 「Psalm 23」 where the bundled text names the book Psalms.
+ENGLISH_ALIASES = {"Psalm": "PSA", "Psalms": "PSA", "Song of Songs": "SNG", "Canticles": "SNG", "Revelations": "REV"}
 
 
 class Bible:
@@ -1045,18 +1046,24 @@ class Bible:
         self.verses = {}   # code → chapter → verse → text
         self.names = dict(SHORT_BOOKS)
         self.english = dict(ENGLISH_ALIASES)
+        self.english_names = {}
         for path in glob.glob(os.path.join(folder, "*.json")):
             code = os.path.splitext(os.path.basename(path))[0]
             book = json.load(open(path, encoding="utf-8"))
             self.verses[code] = {c["chapter"]: {v["v"]: v["t"] for v in c["verses"]} for c in book["chapters"]}
             self.names[book["book"]] = code
             self.english[book["bookEnglish"]] = code
+            self.english_names[code] = book["bookEnglish"]
         names = "|".join(sorted(map(re.escape, self.names), key=len, reverse=True))
         # A book named, then perhaps its English name or abbreviation as the
         # hymnal prints it beside (「시편 Psalms 18 : 1~2」), then a number.
         self.head = re.compile(r"(?<![가-힣])(" + names + r")\s*(?:[A-Za-z]+\.?\s*)?(?=\d)")
         english = "|".join(sorted(map(re.escape, self.english), key=len, reverse=True))
         self.english_ref = re.compile(r"\b(" + english + r")\s+(\d{1,3})(?::(\d{1,3}(?:\s*-\s*\d{1,3})?))?")
+
+    def english_name(self, code):
+        """The name the collector asks the index with (collect-song-facts.py)."""
+        return self.english_names[code]
 
     def numbers(self, verses):
         return [int(n) for n in re.findall(r"\d+", verses or "")]
@@ -1156,15 +1163,54 @@ def load_scripture_index(config, bible, review):
         if ":" not in record.get("ref", ":"):
             chapters.add(record["ref"])
     every = sum(len(book) for book in bible.verses.values())
+    by_author = defaultdict(dict)
     if len(chapters) < every:
         review.append(f"scripture index not used yet: {len(chapters)} of {every} chapters asked")
-        return index
+        return index, by_author
+    # Each answer gives a text's references within the passage asked only;
+    # a text's own are all its answers' together.
+    texts = {}
     for record in records:
         for text in record.get("texts", []):
             title, link = text.get("title"), text.get("link")
-            if title and link and text.get("refs"):
-                index[english_words(title)][link] = text
-    return index
+            if not (title and link and text.get("refs")):
+                continue
+            kept = texts.setdefault(link, dict(text, refs=[]))
+            for ref in re.split(r"\s*;\s*", text["refs"]):
+                if ref and ref not in kept["refs"]:
+                    kept["refs"].append(ref)
+    for link, text in texts.items():
+        text["refs"] = "; ".join(text["refs"])
+        index[english_words(text["title"])][link] = text
+        for name in surnames([text.get("author") or ""]):
+            by_author[name][link] = text
+    return index, by_author
+
+
+def cited_surnames(config):
+    """A hymn's writers by their English names, from the writers' pages its
+    hymnal page cites (collect-song-facts.py hymnal, 「Ken_Thomas」 → ken):
+    the credits give them transliterated, which an English index cannot
+    match."""
+    spec = config.get("hymnal")
+    path = at(config, spec["file"]) if spec else None
+    out = {}
+    if not path or not os.path.exists(path):
+        return out
+    for line in open(path, encoding="utf-8"):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        names = set()
+        for slug in record.get("people", []):
+            parts = slug.split("_")
+            word = english_words("".join(parts[:-1]) if len(parts) > 1 else parts[0])
+            if len(word) >= 3:
+                names.add(word)
+        if names:
+            out[record["id"]] = names
+    return out
 
 
 def surnames(names):
@@ -1180,38 +1226,59 @@ def surnames(names):
     return out
 
 
-def index_passages(song, index, bible, review):
-    """The passages the index ties to this song's English original: the
-    text of that title — by its author when the song names its writers in
-    English; else the one most hymnals print, when it is far the most. A
-    title of one or two words needs its author: too many songs share it."""
-    writers = surnames(song.get("by"))
+def index_text(song, index, by_author, writers, review):
+    """The original's text in the index: of the song's English title — by
+    its author when the song's writers are known in English; else the one
+    most hymnals print, when it is far the most (a title of one or two
+    words needs its author: too many songs share it). With no text of that
+    title, the author's text whose title is nearest, when it is close — an
+    English hymnal title and the index's first line differ a little."""
     for title in song.get("english", []):
         hits = sorted(index.get(english_words(title), {}).values(), key=lambda t: -t.get("hymnals", 0))
-        if not hits:
-            continue
-        chosen = next((t for t in hits if surnames([t.get("author") or ""]) & writers), None) if writers else None
-        if chosen is None:
+        if hits:
+            chosen = next((t for t in hits if surnames([t.get("author") or ""]) & writers), None) if writers else None
+            if chosen:
+                return chosen
             if len(title.split()) <= 2:
                 continue
             if len(hits) == 1 or hits[0].get("hymnals", 0) >= 3 * max(1, hits[1].get("hymnals", 0)):
-                chosen = hits[0]
-            else:
-                review.append(f"scripture index, title shared, none taken: {song['title']} / {title} ({len(hits)} texts)")
-                continue
-        by_chapter = {}
-        for m in bible.english_ref.finditer(chosen["refs"]):
-            code = bible.english[m.group(1)]
-            chapter, verses = int(m.group(2)), tidy_verses(m.group(3))
-            if not bible.has(code, chapter, verses):
-                continue
-            key = (code, chapter)
-            if key not in by_chapter:
-                by_chapter[key] = [verses, 0]
-            by_chapter[key][1] += 1
-        ranked = sorted(by_chapter.items(), key=lambda kv: -kv[1][1])[:3]
-        return [(code, chapter, verses) for (code, chapter), (verses, _) in ranked]
-    return []
+                return hits[0]
+            review.append(f"scripture index, title shared, none taken: {song['title']} / {title} ({len(hits)} texts)")
+            continue
+        if writers and len(title.split()) >= 3:
+            from difflib import SequenceMatcher
+            want = english_words(title)
+            near = [(SequenceMatcher(None, want, english_words(t.get("title"))).ratio(), t.get("hymnals", 0), t)
+                    for name in writers for t in by_author.get(name, {}).values()]
+            near = [n for n in near if n[0] >= 0.75]
+            if near:
+                return max(near, key=lambda n: (n[0], n[1]))[2]
+    return None
+
+
+def index_passages(song, index, by_author, bible, review, cited=None):
+    """The passages the index ties to this song's English original
+    (index_text): the three chapters it cites most verses of — a hymn
+    that paraphrases a psalm cites the psalm whole, one it only touches
+    a verse — each with its widest reference."""
+    chosen = index_text(song, index, by_author, surnames(song.get("by")) | (cited or set()), review)
+    if not chosen:
+        return []
+    by_chapter = {}
+    for m in bible.english_ref.finditer(chosen["refs"]):
+        code = bible.english[m.group(1)]
+        chapter, verses = int(m.group(2)), tidy_verses(m.group(3))
+        if not bible.has(code, chapter, verses):
+            continue
+        numbers = bible.numbers(verses)
+        span = (max(numbers) - min(numbers) + 1) if numbers else min(len(bible.verses[code][chapter]), 12)
+        # (widest reference, its span, verses cited in all)
+        widest, widest_span, total = by_chapter.get((code, chapter), (None, 0, 0))
+        if span > widest_span:
+            widest, widest_span = verses, span
+        by_chapter[(code, chapter)] = (widest, widest_span, total + span)
+    ranked = sorted(by_chapter.items(), key=lambda kv: -kv[1][2])[:3]
+    return [(code, chapter, verses) for (code, chapter), (verses, _, _) in ranked]
 
 
 def load_judged(config):
@@ -1254,7 +1321,8 @@ def apply_bible(config, songs, review, aliases):
     the index, and the rest of Claude's judgement — one entry a chapter,
     four at most. Replaces the printed lines (`scripture`)."""
     bible = Bible(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Resources", "bible-krv"))
-    index = load_scripture_index(config, bible, review)
+    index, by_author = load_scripture_index(config, bible, review)
+    cited = cited_surnames(config)
     judged = load_judged(config)
     by_id = {}
     for sid, record in judged.items():
@@ -1280,9 +1348,13 @@ def apply_bible(config, songs, review, aliases):
             else:
                 claude_rest.append(entry)
         indexed = [{"b": code, "c": chapter, "v": verses, "how": "motif", "from": "index"}
-                   for code, chapter, verses in index_passages(song, index, bible, review)]
+                   for code, chapter, verses in index_passages(song, index, by_author, bible, review,
+                                                               cited.get(song.get("hymn")))]
         kept, seen = [], set()
-        for entry in entries + claude_sure + indexed + claude_rest:
+        # The original's passages, from its own index, before any judgement
+        # of Claude's: most hymns here are English hymns, and the index
+        # says what their words are built on.
+        for entry in entries + indexed + claude_sure + claude_rest:
             if (entry["b"], entry["c"]) in seen or len(kept) == 4:
                 continue
             seen.add((entry["b"], entry["c"]))
@@ -2238,9 +2310,82 @@ def cmd_build(config, out_path):
     print(json.dumps({"out": os.path.abspath(out_path), "bytes": os.path.getsize(out_path), **stats},
                      ensure_ascii=False, indent=1))
 
+def cmd_check_bible():
+    """The passages' rules on invented lines and an invented index — each
+    fails quietly: a passage under the wrong song, or none where there is
+    one. Run by catalog-agent.sh before each build."""
+    import tempfile
+    failures = []
+
+    def expect(ok, what):
+        if not ok:
+            failures.append(what)
+
+    bible = Bible(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Resources", "bible-krv"))
+    review = []
+    read = lambda line: printed_passages(line, bible, review, "check")
+    expect(read("(Ps 시 100:1)") == [("PSA", 100, "1")], "a short name beside an English one")
+    expect(read("시편 Psalms 18 : 1~2") == [("PSA", 18, "1-2")], "a full name, spaced colon, tilde range")
+    expect(read("(데살로니가후서 3:16)") == [("2TH", 3, "16")], "a long full name")
+    expect(read("요일 1:5, 시 123:1") == [("1JN", 1, "5"), ("PSA", 123, "1")], "two books")
+    expect(read("사 40:21, 27:31") == [("ISA", 40, "21"), ("ISA", 40, "27-31")], "a dash read as a colon")
+    expect(read("사 55:67") == [("ISA", 55, "6-7")], "a dash lost")
+    expect(read("고전 28:20") == [], "a chapter the book does not have")
+    expect(read("아멘 3:4") == [], "a word, not a book")
+    expect(read("#시8:02") == [("PSA", 8, "2")], "a leading zero")
+
+    with tempfile.TemporaryDirectory() as root:
+        # Answers per chapter, each with the text's references in that
+        # chapter only; the hymnal's page names the writer in English.
+        answers = [
+            {"ref": "Genesis 3", "texts": [{"title": "Light Over All", "author": "Doe, Jane, 1800-1870",
+                                             "refs": "Genesis 3:15", "link": "t/1", "hymnals": 40}]},
+            {"ref": "Psalm 98", "texts": [{"title": "Light Over All", "author": "Doe, Jane, 1800-1870",
+                                            "refs": "Psalm 98", "link": "t/1", "hymnals": 40},
+                                           {"title": "Light Over All", "author": "Roe, Ann",
+                                            "refs": "Psalm 98:1", "link": "t/2", "hymnals": 90}]},
+            {"ref": "John 1", "texts": [{"title": "O Word of Grace and Truth", "author": "Doe, Jane, 1800-1870",
+                                          "refs": "John 1:14", "link": "t/3", "hymnals": 5}]},
+        ]
+        every = {f"{bible.english_name(code)} {c}" for code, chapters in bible.verses.items() for c in chapters}
+        with open(os.path.join(root, "index.jsonl"), "w") as f:
+            for a in answers:
+                f.write(json.dumps(a) + "\n")
+            for ref in sorted(every - {a["ref"] for a in answers}):
+                f.write(json.dumps({"ref": ref, "texts": []}) + "\n")
+        with open(os.path.join(root, "hymnal.jsonl"), "w") as f:
+            f.write(json.dumps({"id": 7, "people": ["Doe_Jane", "Smith_John"]}) + "\n")
+        config = {"_dir": root, "_root": root, "scripture": {"file": "index.jsonl"}, "hymnal": {"file": "hymnal.jsonl"}}
+        index, by_author = load_scripture_index(config, bible, review)
+        expect(index[english_words("Light Over All")]["t/1"]["refs"] == "Genesis 3:15; Psalm 98",
+               "a text's references from every answer")
+        cited = cited_surnames(config)
+        expect(cited.get(7) == {"doe", "smith"}, f"writers by their cited pages: {cited.get(7)}")
+        hymn = {"title": "모두 위의 빛", "english": ["Light Over All"], "hymn": 7, "by": ["가나다"]}
+        got = index_passages(hymn, index, by_author, bible, review, cited.get(7))
+        expect(got and got[0] == ("PSA", 98, None), f"the writer's text, its whole psalm first: {got}")
+        expect(index_passages(dict(hymn, hymn=None), index, by_author, bible, review) == [],
+               "two texts of the title, no writer known: none")
+        near = {"title": "은혜와 진리", "english": ["O Word of Grace & Truth"], "hymn": 7}
+        expect(index_passages(near, index, by_author, bible, review, cited.get(7)) == [("JHN", 1, "14")],
+               "a near title of the writer's")
+        partial = dict(config, scripture={"file": "partial.jsonl"})
+        with open(os.path.join(root, "partial.jsonl"), "w") as f:
+            f.write(json.dumps(answers[0]) + "\n")
+        expect(not load_scripture_index(partial, bible, [])[0], "an index not finished is not used")
+
+    if failures:
+        print("\n".join("FAIL: " + f for f in failures))
+        sys.exit(1)
+    print("all bible checks passed")
+
+
 def main():
     if len(sys.argv) == 2 and sys.argv[1] == "check-ids":
         cmd_check_ids()
+        return
+    if len(sys.argv) == 2 and sys.argv[1] == "check-bible":
+        cmd_check_bible()
         return
     if len(sys.argv) < 3 or sys.argv[1] not in ("pages", "build"):
         sys.exit(__doc__)
