@@ -482,6 +482,16 @@ struct WorshipFeedView: View {
                     // per section hid better matches behind worse ones.
                     // Channel is a filter now, for when it actually matters.
                     let feedVideos = lens == .latest ? browseVideos : []
+                    // The feed's own narrowing, over the feed and under
+                    // the pinned sets: the lens row above stays the same
+                    // whatever the lens (user, 2026-11-20).
+                    if lens == .latest, !(channels.isEmpty && topics.isEmpty) {
+                        WorshipFeedFilters(channels: channels, topics: topics,
+                                           channelFilter: $channelFilter, topicFilter: $topicFilter,
+                                           length: $length) { showAddTopic = true }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, -14)
+                    }
                     if lens != .latest {
                         lensContent
                     } else if !feedVideos.isEmpty {
@@ -520,10 +530,8 @@ struct WorshipFeedView: View {
                         // Channels are the one people reach for most, so
                         // the row stays in view while the feed scrolls.
                         if !(channels.isEmpty && topics.isEmpty) {
-                            WorshipFilterRow(channels: channels, topics: topics,
-                                             channelFilter: $channelFilter, topicFilter: $topicFilter,
-                                             length: $length, lens: $lens, draftCount: draft.titles.count,
-                                             openFlow: { showsFlow = true }) { showAddTopic = true }
+                            WorshipFilterRow(lens: $lens, draftCount: draft.titles.count,
+                                             openFlow: { showsFlow = true })
                         }
                     }
                 }

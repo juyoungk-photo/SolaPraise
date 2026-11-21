@@ -3,18 +3,24 @@
 //  SolaPraise
 //
 //  찬양's way of looking, pinned over the feed: every lens as a chip you
-//  can see and tap — 최신, 주제, 키, 빠르기, 자리, 찬송가, 팀 기억, 지도 —
-//  and, under 최신 only, what narrows the feed: its length and one
-//  channel or saved topic, each a menu.
+//  can see and tap — 최신, 주제, 키, 빠르기, 자리, 찬송가, 팀 기억, 지도.
+//  What narrows the 최신 feed — its length and one channel or saved
+//  topic, each a menu — is a row of its own, under the pinned sets, just
+//  over the feed it narrows (WorshipFeedFilters).
 //
 //  WHY: the lenses were in a 「보기」 menu, one tap and a read away, and
 //  each is a way of choosing a song a leader reaches for often; the
 //  channels were a long row of chips that pushed everything else out of
 //  sight (user, 2026-11-19: 「각각을 빠르게 toggle할 수 있도록 보이게 —
 //  채널 chip들은 한쪽으로 모으거나 dropbox처럼」). Now the lenses are the
-//  row, and the channels gather into one menu beside the length, so both
-//  live on the screen together. One topic or one channel at a time —
-//  choosing either clears the other — and the menu's chip says which.
+//  row, and the channels gather into one menu beside the length. One topic
+//  or one channel at a time — choosing either clears the other — and the
+//  menu's chip says which.
+//
+//  The lens row never changes with the lens (user, 2026-11-20): the two
+//  menus came and went with 최신, beside it on iPad and under it on
+//  iPhone, so every lens tap moved the chips and the page. They belong to
+//  the feed, not to the lenses.
 //
 //  The genre filter stays gone. It matched keywords in titles — "피아노",
 //  "찬송가" — which worship uploads do not reliably put there. A saved topic
@@ -27,59 +33,24 @@
 import SwiftUI
 
 struct WorshipFilterRow: View {
-    let channels: [Channel]
-    let topics: [TopicSearch]
-    @Binding var channelFilter: String?
-    /// A topic's query; nil for none.
-    @Binding var topicFilter: String?
-    @Binding var length: WorshipLength
     @Binding var lens: SongIndex.Built.Lens
     var draftCount = 0
     var openFlow: () -> Void = {}
-    let addTopic: () -> Void
 
     var body: some View {
-        // Where the width allows — an iPad — the lenses and the feed's
-        // menus share one line; else the menus go under the lenses.
-        ViewThatFits(in: .horizontal) {
-            // iPad: 최신's own menus right beside it, the other lenses
-            // moved along to make room (user, 2026-11-20).
-            HStack(spacing: 6) {
-                lensChip(.latest)
-                if lens == .latest { channelMenu; lengthMenu }
-                lenses(after: .latest)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) { lenses() }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                }
-                // The length and the channel narrow the 최신 feed; a lens is
-                // by song, across every channel.
-                if lens == .latest {
-                    HStack(spacing: 8) {
-                        channelMenu
-                        lengthMenu
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                }
-            }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) { lenses() }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.systemBackground))
     }
 
-    /// The lens chips — all, or those after one already drawn.
+    /// The lens chips, then 담아 둔 곡 when there is any.
     @ViewBuilder
-    private func lenses(after first: SongIndex.Built.Lens? = nil) -> some View {
-        ForEach(SongIndex.Built.Lens.allCases.filter { $0 != first }) { option in lensChip(option) }
+    private func lenses() -> some View {
+        ForEach(SongIndex.Built.Lens.allCases) { option in lensChip(option) }
         if draftCount > 0 {
             Divider().frame(height: 18).padding(.horizontal, 2)
             Button(action: openFlow) {
@@ -113,6 +84,29 @@ struct WorshipFilterRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+}
+
+/// What narrows the 최신 feed: one channel or saved topic, and the length.
+/// Over the feed, under the pinned sets — not in the lens row, which stays
+/// the same whatever the lens (user, 2026-11-20).
+struct WorshipFeedFilters: View {
+    let channels: [Channel]
+    let topics: [TopicSearch]
+    /// A channel's id; nil for all.
+    @Binding var channelFilter: String?
+    /// A topic's query; nil for none.
+    @Binding var topicFilter: String?
+    @Binding var length: WorshipLength
+    let addTopic: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            channelMenu
+            lengthMenu
+            Spacer(minLength: 0)
+        }
     }
 
     /// 「전체」, a saved topic or a channel — one menu whose chip names what
