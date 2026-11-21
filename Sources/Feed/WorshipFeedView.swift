@@ -33,6 +33,7 @@ struct WorshipFeedView: View {
     @ObservedObject private var songIndex = SongIndexStore.shared
     /// Per lens, the theme or key chosen from its chips (ShelfPicker).
     @State private var shelfPicks: [String: String] = [:]
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @ObservedObject private var notes = SongNoteStore.shared
     @ObservedObject private var draft = SongDraft.shared
     @State private var openedSong: SongIndex.Entry?
@@ -506,16 +507,33 @@ struct WorshipFeedView: View {
                     if lens != .latest {
                         lensContent
                     } else if !feedVideos.isEmpty {
-                        LazyVGrid(columns: FeedGrid.columns, spacing: 16) {
-                            ForEach(feedVideos) { video in
-                                Button { play(video, in: feedVideos) } label: {
-                                    VideoCard(video: video,
-                                              hasSheet: sheetedVideoIds.contains(video.videoId))
+                        // Trial (try/latest-flow): songs, not thumbnails,
+                        // and one bar that plays them all — LatestSongList.
+                        let latest = LatestSong.from(feedVideos, index: songIndex.built,
+                                                     ready: !songIndex.isBuilding)
+                        VStack(alignment: .leading, spacing: 14) {
+                            if !latest.songs.isEmpty {
+                                Button { playLatest(latest.songs, from: 0) } label: {
+                                    LatestPlayBar(count: latest.songs.count)
                                 }
                                 .buttonStyle(.plain)
-                                // The same as a pinned video's: a feed card
-                                // offered only the pin (audit, 2026-11-14).
-                                .contextMenu { songActions(video) }
+                            }
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 28, alignment: .top),
+                                                     count: sizeClass == .regular ? 2 : 1),
+                                      alignment: .leading, spacing: 12) {
+                                ForEach(Array(latest.songs.enumerated()), id: \.element.id) { at, song in
+                                    Button { playLatest(latest.songs, from: at) } label: {
+                                        LatestSongRow(song: song,
+                                                      hasSheet: sheetedVideoIds.contains(song.video.videoId))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .contextMenu { songActions(song.video) }
+                                }
+                            }
+                            if latest.left > 0 {
+                                Text("곡이 아닌 영상 \(latest.left)개는 뺐습니다.")
+                                    .font(.dense(.caption))
+                                    .foregroundStyle(.tertiary)
                             }
                         }
                         .padding(.horizontal, 16)
@@ -928,6 +946,12 @@ struct WorshipFeedView: View {
 
     private func playable(_ video: CachedVideo) -> PlayableVideo {
         PlayableVideo(cached: video)
+    }
+
+    /// The new songs from one on, one after another (LatestSongList).
+    private func playLatest(_ songs: [LatestSong], from start: Int) {
+        let queue = songs.map { songIndex.playable($0.video.videoId, title: $0.title) }
+        host.play(queue: queue, startIndex: start, purpose: .worship, curated: true)
     }
 
     private func play(_ video: CachedVideo, in section: [CachedVideo]) {
