@@ -24,18 +24,18 @@
 //
 
 import Foundation
-
+public 
 enum LyricSpacing {
 
     /// The syllables as they should read, and which of them begin a word.
-    struct Result: Equatable {
-        var syllables: [String]
-        var startsWord: [Bool]
+    public struct Result: Equatable {
+        public var syllables: [String]
+        public var startsWord: [Bool]
 
         /// The line written out with its spaces.
         /// One entry per syllable given — a dropped stray is "" — so the
         /// result lines up with the notes it was read from.
-        var text: String {
+        public var text: String {
             var out = ""
             for (syllable, starts) in zip(syllables, startsWord) where !syllable.isEmpty {
                 if starts, !out.isEmpty { out += " " }
@@ -47,7 +47,7 @@ enum LyricSpacing {
 
     /// One line of sung syllables — one per note, as printed — spaced and
     /// corrected. Non-Korean syllables pass through, each its own word.
-    static func space(_ syllables: [String]) -> Result {
+    public static func space(_ syllables: [String]) -> Result {
         guard !syllables.isEmpty else { return Result(syllables: [], startsWord: []) }
         // Runs of Hangul are spaced; anything else stands alone.
         var out = Result(syllables: [], startsWord: [])

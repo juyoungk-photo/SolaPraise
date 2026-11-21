@@ -33,11 +33,11 @@
 //        Sources/Chords/ChordDetector.swift Sources/Chords/ChordHMM.swift \
 //        Sources/Chords/BassDetector.swift Sources/Chords/OnsetDetector.swift \
 //        Sources/Chords/BeatTracker.swift Sources/Chords/KeyEstimator.swift \
-//        Sources/Chords/ScoreChordText.swift Sources/Chords/BeatChords.swift \
+//        Packages/ScoreKit/Sources/ScoreKitCore/ScoreChordText.swift Sources/Chords/BeatChords.swift \
 //        Sources/Chords/SteadyChord.swift Sources/Chords/ChordFileAnalysis.swift \
 //        Sources/Chords/FormSuggestion.swift Sources/Team/SongForm.swift \
-//        Sources/Chords/ScoreRecognition.swift Sources/Chords/ChordReader.swift Sources/Chords/ChordGlyphs.swift Sources/Chords/ScoreChart.swift \
-//        Sources/Chords/LyricSpacing.swift Sources/Chords/ChordProSheet.swift Sources/Chords/RecordingForm.swift \
+//        Packages/ScoreKit/Sources/ScoreKitReader/ScoreRecognition.swift Packages/ScoreKit/Sources/ScoreKitReader/ChordReader.swift Packages/ScoreKit/Sources/ScoreKitReader/ChordGlyphs.swift Packages/ScoreKit/Sources/ScoreKitReader/ScoreChart.swift \
+//        Packages/ScoreKit/Sources/ScoreKitCore/LyricSpacing.swift Packages/ScoreKit/Sources/ScoreKitReader/ChordProSheet.swift Sources/Chords/RecordingForm.swift \
 //        Tools/bench-chord-audio.swift -o /tmp/bench-chord-audio
 //      /tmp/bench-chord-audio <audio-bench dir> <gt-chordpro dir> [-v] [--tune] [--apple] [--form [--read-chart]]
 //

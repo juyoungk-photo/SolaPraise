@@ -64,6 +64,17 @@ enum ChordReader {
         let staffTop: Int
     }
 
+    /// Where the compiled model is: the package's own resource bundle when
+    /// built as ScoreKit; the main bundle when these sources are compiled
+    /// on their own (the Tools/ checks), where it is not found.
+    private static var bundle: Bundle {
+        #if SWIFT_PACKAGE
+        return Bundle.module
+        #else
+        return Bundle.main
+        #endif
+    }
+
     /// The compiled model: the app's own; for the tools on the Mac, the one
     /// named by CHORDREADER_MODEL, else the repository's. CHORDREADER_OFF
     /// turns it off, to compare with the reader it replaced.
@@ -79,11 +90,12 @@ enum ChordReader {
         configuration.computeUnits = .all
         #endif
         var url = env["CHORDREADER_MODEL"].map { URL(fileURLWithPath: $0) }
-            ?? Bundle.main.url(forResource: "ChordStripModel", withExtension: "mlmodelc")
+            ?? bundle.url(forResource: "ChordStripModel", withExtension: "mlmodelc")
         #if os(macOS)
         // The checks and benches on the Mac have no app bundle: they read
         // with the repository's own model, so they test what the app runs.
-        let package = URL(fileURLWithPath: "Sources/Chords/ChordStripModel.mlpackage")
+        // Run from the repository root.
+        let package = URL(fileURLWithPath: "Packages/ScoreKit/Sources/ScoreKitReader/Resources/ChordStripModel.mlpackage")
         if url == nil, FileManager.default.fileExists(atPath: package.path) {
             url = try? MLModel.compileModel(at: package)
         }

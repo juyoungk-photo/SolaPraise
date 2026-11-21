@@ -12,7 +12,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/lyricspacing \
-//          Sources/Chords/LyricSpacing.swift Tools/check-lyric-spacing.swift
+//          Packages/ScoreKit/Sources/ScoreKitCore/LyricSpacing.swift Tools/check-lyric-spacing.swift
 //      /tmp/lyricspacing
 //
 

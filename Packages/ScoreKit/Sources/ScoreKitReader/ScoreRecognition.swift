@@ -15,7 +15,7 @@ import Foundation
 import Vision
 import CoreGraphics
 
-enum ScoreRecognition {
+public enum ScoreRecognition {
 
     /// Raised whenever recognition changes what it finds. A chart read by
     /// an older version and never corrected by hand is read again, so an
@@ -44,26 +44,26 @@ enum ScoreRecognition {
     /// and its number high at one place (Gmaj7, F♯m7, Cadd9; r9b).
     /// 25: the model's pooling no longer aliases, so a strip moved a pixel
     /// is read more alike — a hymnal's 「Am」 is no longer 「A」 (r10a).
-    static let version = 25
+    public static let version = 25
 
     /// One chord found on a page.
-    struct Found: Identifiable, Equatable {
+    public struct Found: Identifiable, Equatable {
         /// Kept when a read's box is refitted or its text repaired: what
         /// read it — the model, or a page-wide pass — goes by this id.
-        let id: UUID
-        let original: String
+        public let id: UUID
+        public let original: String
         /// Normalised image coordinates, origin top-left.
-        let box: CGRect
-        let confidence: Float
+        public let box: CGRect
+        public let confidence: Float
 
-        init(id: UUID = UUID(), original: String, box: CGRect, confidence: Float) {
+        public init(id: UUID = UUID(), original: String, box: CGRect, confidence: Float) {
             self.id = id
             self.original = original
             self.box = box
             self.confidence = confidence
         }
 
-        static func == (l: Found, r: Found) -> Bool { l.id == r.id }
+        public static func == (l: Found, r: Found) -> Bool { l.id == r.id }
     }
 
     /// Every chord symbol on the page.
@@ -81,14 +81,14 @@ enum ScoreRecognition {
     ///    sheet even when the first passes found none on that line.
     ///
     /// Results are merged by position, so a chord found twice is kept once.
-    static func chords(in image: CGImage) -> [Found] { chords(in: image, enlargedBy: 1) }
+    public static func chords(in image: CGImage) -> [Found] { chords(in: image, enlargedBy: 1) }
 
     /// `factor`: how many times the page has been enlarged already — the
     /// staves are found with lines that much thicker. Whoever enlarged it
     /// says so: the stand enlarges a small image to 1600 px across before
     /// reading it, and a hymnal page 373 px across, its lines thickened
     /// four times over, lost every staff (2026-11-09).
-    static func chords(in image: CGImage, enlargedBy factor: CGFloat) -> [Found] {
+    public static func chords(in image: CGImage, enlargedBy factor: CGFloat) -> [Found] {
         // A page whose staves are small — a photo, a thumbnail-sized
         // upload — is read at twice the size: glyphs of ten pixels are
         // shapes neither the text engine nor the shape rules can tell
@@ -485,7 +485,7 @@ enum ScoreRecognition {
         }
     }
 
-    static func enlarged(_ image: CGImage, by factor: Int) -> CGImage? {
+    public static func enlarged(_ image: CGImage, by factor: Int) -> CGImage? {
         let width = image.width * factor, height = image.height * factor
         guard let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -538,11 +538,11 @@ enum ScoreRecognition {
     /// 59% and 79% of their chords even read as well as they could be;
     /// the next smallest, 4.6, 96%. Every chart of the bench is 5.9 or more
     /// (2026-11-09).
-    static let smallestReadableSpacing: CGFloat = 4
+    public static let smallestReadableSpacing: CGFloat = 4
 
     /// How far apart a page's staff lines are, in pixels of the file as it
     /// came: `factor`, how many times it has been enlarged since.
-    static func staffSpacing(in image: CGImage, enlargedBy factor: CGFloat = 1) -> CGFloat? {
+    public static func staffSpacing(in image: CGImage, enlargedBy factor: CGFloat = 1) -> CGFloat? {
         staves(in: image, enlargedBy: factor).first.map { $0.staff.height * CGFloat(image.height) / 4 / factor }
     }
 
@@ -616,7 +616,7 @@ enum ScoreRecognition {
     /// which a note head or a beam is not — and the lines found either way
     /// are taken together. On 763 blog pages, the chords lying in a strip
     /// that is read went from 91.9% to 95.4%.
-    static func staves(in image: CGImage, enlargedBy factor: CGFloat = 1) -> [(band: CGRect, staff: CGRect)] {
+    public static func staves(in image: CGImage, enlargedBy factor: CGFloat = 1) -> [(band: CGRect, staff: CGRect)] {
         guard let gray = grayscale(image) else { return [] }
         let width = image.width, height = image.height
         guard width >= 32, height >= 32 else { return [] }
@@ -1091,7 +1091,7 @@ enum ScoreRecognition {
 
     /// Where a staff begins across the page: the left end of the longest
     /// stretch where at least three of its five lines are inked.
-    static func staffStart(_ staff: CGRect, in image: CGImage) -> CGFloat? {
+    public static func staffStart(_ staff: CGRect, in image: CGImage) -> CGFloat? {
         guard let gray = grayscale(image) else { return nil }
         let w = image.width, h = image.height
         let top = staff.minY * CGFloat(h), gap = staff.height * CGFloat(h) / 4
@@ -1148,7 +1148,7 @@ enum ScoreRecognition {
     /// of a set being exported.
     private static let grayLock = NSLock()
 
-    static func grayscale(_ image: CGImage) -> [UInt8]? {
+    public static func grayscale(_ image: CGImage) -> [UInt8]? {
         grayLock.lock()
         let cached = grayCache
         grayLock.unlock()
@@ -1220,7 +1220,7 @@ enum ScoreRecognition {
     /// symbol is easiest to read.
     /// The lines at the top of a page, largest type first: where a chart
     /// names its song. For splitting a 콘티 file onto the 순서.
-    static func titleLines(in image: CGImage) -> [String] {
+    public static func titleLines(in image: CGImage) -> [String] {
         let top = CGRect(x: 0, y: 0, width: image.width, height: image.height * 35 / 100)
         guard let crop = image.cropping(to: top) else { return [] }
         let request = VNRecognizeTextRequest()
@@ -1252,7 +1252,7 @@ enum ScoreRecognition {
     /// the 「F」 that opens a bar — often comes back as nothing at all, in
     /// either language, at any size. Three copies in a row are a line of
     /// text, and it reads them. Accepted only when the copies agree.
-    static func readRepeated(_ piece: CGImage) -> Found? {
+    public static func readRepeated(_ piece: CGImage) -> Found? {
         let gap = max(4, piece.height / 2)
         let margin = piece.height
         let scale = 3
@@ -1558,13 +1558,13 @@ enum ScoreRecognition {
     /// The shift is kept within −5…+6: G to F is −2, not +10, because a
     /// chart moved ten steps up reads the same and a person thinks of it as
     /// two down.
-    static func shift(fromScoreChords symbols: [String], toKey teamKey: String?) -> Int? {
+    public static func shift(fromScoreChords symbols: [String], toKey teamKey: String?) -> Int? {
         ScoreChordText.likelyRoot(of: symbols).flatMap { shift(fromRoot: $0, toKey: teamKey) }
     }
 
     /// The same, from a chart key already known — read from the file name,
     /// say — as a relative-major root.
-    static func shift(fromRoot source: Int, toKey teamKey: String?) -> Int? {
+    public static func shift(fromRoot source: Int, toKey teamKey: String?) -> Int? {
         guard let teamKey, var target = keyRoot(teamKey) else { return nil }
         // likelyRoot answers in major; a minor team key is compared as its
         // relative major — 「Em」 means the chart should sound in G's chords.
@@ -1585,7 +1585,7 @@ enum ScoreRecognition {
 
     /// The root of a key as a leader types it — "A", "Bb", "F#m", "E major",
     /// "D키" — or nil.
-    static func keyRoot(_ raw: String) -> Int? {
+    public static func keyRoot(_ raw: String) -> Int? {
         let cleaned = raw.trimmingCharacters(in: .whitespaces)
             .replacingOccurrences(of: "키", with: "")
             .replacingOccurrences(of: "♯", with: "#")
