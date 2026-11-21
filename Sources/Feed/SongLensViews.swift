@@ -136,6 +136,9 @@ struct SongShelvesView: View {
     /// A card tapped: the song's versions played. The shelf's songs in a
     /// row are the ▶ at the end of its title (user, 2026-11-20).
     let onListen: (SongIndex.Entry) -> Void
+    /// One shelf picked from the lens's chips (ShelfPicker): its songs
+    /// all laid out, not a row to scroll sideways.
+    var showsWhole = false
 
     @ObservedObject private var store = SongIndexStore.shared
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -172,6 +175,21 @@ struct SongShelvesView: View {
                             }
                         }
                         .padding(.horizontal, 16)
+                        if showsWhole {
+                            // Near the row's sizes, chosen so the columns
+                            // all but fill an iPhone (2) and an iPad (4).
+                            let width: CGFloat = sizeClass == .regular ? 185 : 170
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width),
+                                                         spacing: 12, alignment: .top)],
+                                      alignment: .leading, spacing: 16) {
+                                ForEach(shelf.entries) { entry in
+                                    SongCardButton(entry: entry, width: width,
+                                                   onListen: { onListen(entry) },
+                                                   onOpen: { onOpen(entry) })
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        } else {
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 12) {
                                 ForEach(shelf.entries.prefix(Self.perShelf)) { entry in
@@ -182,10 +200,54 @@ struct SongShelvesView: View {
                             }
                             .padding(.horizontal, 16)
                         }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/// A lens's shelves as chips — 「전체」, then each theme or key — under the
+/// pinned sets, as 최신 has its channel and length there: one tap shows
+/// that shelf alone, 「전체」 all of them again (user, 2026-11-20).
+struct ShelfPicker: View {
+    let shelves: [SongIndex.Built.Shelf]
+    @Binding var pick: String?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                chip("전체", count: nil, on: pick == nil) { pick = nil }
+                ForEach(shelves) { shelf in
+                    chip(shelf.title, count: shelf.entries.count, on: pick == shelf.title) {
+                        pick = pick == shelf.title ? nil : shelf.title
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func chip(_ title: String, count: Int?, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(title)
+                if let count {
+                    Text("\(count)").monospacedDigit()
+                        .foregroundStyle(on ? Color.white.opacity(0.8) : Color.secondary)
+                }
+            }
+            .font(.dense(.caption2).weight(.medium))
+            .foregroundStyle(on ? Color.white : Color.primary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(on ? Color.accentColor : Color(.secondarySystemBackground)))
+            .overlay(Capsule().strokeBorder(on ? .clear : Color.primary.opacity(0.12), lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

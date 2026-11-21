@@ -810,7 +810,9 @@ extension SongIndex.Built {
         /// The whole 새찬송가 by number and topic, sung or not: a hymn is
         /// chosen by what is in the hymnal, not by what the feed has.
         case hymns = "찬송가"
-        case memory = "팀 기억"
+        /// What the team sings — coming, often, resting, not yet. 「우리
+        /// 팀」, not 「팀 기억」 (user, 2026-11-20).
+        case memory = "우리 팀"
         case map = "Song Map"
         var id: String { rawValue }
 

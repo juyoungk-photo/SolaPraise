@@ -31,6 +31,8 @@ struct WorshipFeedView: View {
     /// 기억, 지도 (SongIndex). 최신 is the feed as it was.
     @AppStorage("worship.lens") private var lens: SongIndex.Built.Lens = .latest
     @ObservedObject private var songIndex = SongIndexStore.shared
+    /// Per lens, the theme or key chosen from its chips (ShelfPicker).
+    @State private var shelfPicks: [String: String] = [:]
     @ObservedObject private var notes = SongNoteStore.shared
     @ObservedObject private var draft = SongDraft.shared
     @State private var openedSong: SongIndex.Entry?
@@ -492,6 +494,15 @@ struct WorshipFeedView: View {
                             .padding(.horizontal, 16)
                             .padding(.bottom, -14)
                     }
+                    // 주제 and 키: each theme or key as a chip, in the same
+                    // place — one shown alone, or all (user, 2026-11-20).
+                    if lens == .theme || lens == .key {
+                        let shelves = songIndex.built.shelves(lens)
+                        if !shelves.isEmpty {
+                            ShelfPicker(shelves: shelves, pick: shelfPickBinding)
+                                .padding(.bottom, -14)
+                        }
+                    }
                     if lens != .latest {
                         lensContent
                     } else if !feedVideos.isEmpty {
@@ -726,7 +737,9 @@ struct WorshipFeedView: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 16)
         default:
-            SongShelvesView(shelves: songIndex.built.shelves(lens),
+            let shelves = songIndex.built.shelves(lens)
+            let picked = shelfPicks[lens.rawValue].flatMap { pick in shelves.first { $0.title == pick } }
+            SongShelvesView(shelves: picked.map { [$0] } ?? shelves,
                             empty: songIndex.isBuilding ? "곡을 모으는 중…" : emptyLens,
                             onOpen: { openedSong = $0 },
                             onPlay: { entries in
@@ -734,8 +747,15 @@ struct WorshipFeedView: View {
                                 guard !queue.isEmpty else { return }
                                 host.play(queue: queue, startIndex: 0, purpose: .worship)
                             },
-                            onListen: listen)
+                            onListen: listen,
+                            showsWhole: picked != nil)
         }
+    }
+
+    /// The theme or key picked in this lens's chips; nil for all.
+    private var shelfPickBinding: Binding<String?> {
+        let key = lens.rawValue
+        return Binding(get: { shelfPicks[key] }, set: { shelfPicks[key] = $0 })
     }
 
     /// A song card tapped: every version of the song as one queue, as the
