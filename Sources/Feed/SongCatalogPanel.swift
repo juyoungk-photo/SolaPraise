@@ -191,8 +191,8 @@ struct SongCatalogPanel: View {
             if let ccli = song.ccli { row("CCLI", String(ccli)) }
             let themes = Self.themes(song)
             if !themes.isEmpty { row("주제", themes.prefix(6).joined(separator: " · ")) }
-            let passages = catalog.passages(song)
-            if !passages.isEmpty { row("말씀", passages.prefix(3).map(\.display).joined(separator: " · ")) }
+            let passages = catalog.passageLines(song)
+            if !passages.isEmpty { row("말씀", passages.prefix(3).joined(separator: "\n")) }
             let teams = catalog.teams(song)
             if !teams.isEmpty { row("부른 팀", teams.prefix(4).joined(separator: " · ")) }
             let albums = catalog.albumLabels(song)

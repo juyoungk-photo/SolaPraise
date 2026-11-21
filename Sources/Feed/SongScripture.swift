@@ -54,7 +54,7 @@ struct SongScripture {
 
     init(catalog: SongCatalog) {
         var items: [Item] = []
-        for song in catalog.songs where song.scripture?.isEmpty == false {
+        for song in catalog.songs where song.scripture?.isEmpty == false || song.bible?.isEmpty == false {
             let passages = catalog.passages(song).filter(Self.exists).sorted(by: Self.before)
             if !passages.isEmpty { items.append(Item(song: song, passages: passages)) }
         }

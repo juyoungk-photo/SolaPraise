@@ -22,8 +22,14 @@
 #  One request every `delay` seconds; a song already in the file is not
 #  read again unless --again is given.
 #
+#  "scripture" asks a scripture index (an API that answers a passage with
+#  the song texts tied to it) every chapter of the Bible, so the catalog
+#  can give an English-titled song its passages: "api" with {ref}, "file",
+#  "delay", "cap" (a chapter answered with that many is asked verse by
+#  verse). Resumes where a stopped run stopped.
+#
 #  Usage:
-#      python3 -I Tools/collect-song-facts.py <sources.json> [--again]
+#      python3 -I Tools/collect-song-facts.py <sources.json> translations|hymnal|scripture [--again]
 #
 
 import html
@@ -246,11 +252,90 @@ def collect_hymnal(spec, out_path, again):
     print(f"wrote {out_path}", file=sys.stderr)
 
 
+def bible_chapters():
+    """(English book, chapter, verses) in the Bible's order, from the
+    bundled 개역한글 — the app's own versification."""
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Resources", "bible-krv")
+    order = ["GEN", "EXO", "LEV", "NUM", "DEU", "JOS", "JDG", "RUT", "1SA", "2SA", "1KI", "2KI", "1CH", "2CH",
+             "EZR", "NEH", "EST", "JOB", "PSA", "PRO", "ECC", "SNG", "ISA", "JER", "LAM", "EZK", "DAN", "HOS",
+             "JOL", "AMO", "OBA", "JON", "MIC", "NAM", "HAB", "ZEP", "HAG", "ZEC", "MAL",
+             "MAT", "MRK", "LUK", "JHN", "ACT", "ROM", "1CO", "2CO", "GAL", "EPH", "PHP", "COL", "1TH", "2TH",
+             "1TI", "2TI", "TIT", "PHM", "HEB", "JAS", "1PE", "2PE", "1JN", "2JN", "3JN", "JUD", "REV"]
+    out = []
+    for code in order:
+        book = json.load(open(os.path.join(folder, code + ".json"), encoding="utf-8"))
+        for chapter in book["chapters"]:
+            out.append((book["bookEnglish"], chapter["chapter"], max(v["v"] for v in chapter["verses"])))
+    return out
+
+
+def collect_scripture(spec, out_path, again):
+    """Every chapter of the Bible asked of a scripture index — an API that
+    answers a passage with the song texts tied to it — so a song can be
+    found by its English title afterwards. A chapter whose answer is full
+    (the API stops at `cap`) is asked again verse by verse. Kept as it
+    comes: one line per passage asked, appended, so a stopped run goes on
+    where it stopped."""
+    delay = float(spec.get("delay", 5))
+    cap = int(spec.get("cap", 100))
+    kept = set()
+    if os.path.exists(out_path) and not again:
+        for line in open(out_path, encoding="utf-8"):
+            try:
+                kept.add(json.loads(line)["ref"])
+            except (ValueError, KeyError):
+                pass
+    chapters = bible_chapters()
+    print(f"{len(chapters)} chapters, {len(kept)} passages already asked", file=sys.stderr)
+
+    def ask(ref, out):
+        texts = []
+        try:
+            answer = json.loads(fetch(spec["api"].format(ref=ref.replace(" ", "%20"))))
+            items = answer.values() if isinstance(answer, dict) else answer
+            for item in items:
+                texts.append({"title": item.get("title"), "author": item.get("author"),
+                              "refs": item.get("scripture references"), "link": item.get("text link"),
+                              "hymnals": int(item.get("number of hymnals") or 0)})
+        except Exception as error:  # noqa: BLE001 — said, and asked again next run
+            print(f"  {ref}: {error}", file=sys.stderr)
+            time.sleep(delay)
+            return None
+        out.write(json.dumps({"ref": ref, "texts": texts, "full": len(texts) >= cap}, ensure_ascii=False) + "\n")
+        out.flush()
+        time.sleep(delay)
+        return texts
+
+    full_before = set()
+    if os.path.exists(out_path) and not again:
+        for line in open(out_path, encoding="utf-8"):
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if record.get("full"):
+                full_before.add(record["ref"])
+    with open(out_path, "w" if again else "a", encoding="utf-8") as out:
+        for n, (book, chapter, verses) in enumerate(chapters, 1):
+            ref = f"{book} {chapter}"
+            full = ref in full_before
+            if ref not in kept:
+                texts = ask(ref, out)
+                full = texts is not None and len(texts) >= cap
+            if full:
+                for verse in range(1, verses + 1):
+                    if f"{ref}:{verse}" not in kept:
+                        ask(f"{ref}:{verse}", out)
+            if n % 50 == 0:
+                print(f"  {n}/{len(chapters)} chapters", file=sys.stderr)
+    print(f"wrote {out_path}", file=sys.stderr)
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     again = "--again" in sys.argv
-    if len(args) != 2 or args[1] not in ("translations", "hymnal"):
-        sys.exit("usage: collect-song-facts.py <sources.json> translations|hymnal [--again]")
+    if len(args) != 2 or args[1] not in ("translations", "hymnal", "scripture"):
+        sys.exit("usage: collect-song-facts.py <sources.json> translations|hymnal|scripture [--again]")
     config = json.load(open(args[0]))
     root = os.path.expanduser(config["root"])
     spec = config.get(args[1])
@@ -259,6 +344,8 @@ def main():
     out_path = os.path.join(root, spec["file"])
     if args[1] == "translations":
         collect_translations(spec, out_path, again)
+    elif args[1] == "scripture":
+        collect_scripture(spec, out_path, again)
     else:
         collect_hymnal(spec, out_path, again)
 

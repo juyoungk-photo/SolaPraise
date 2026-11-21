@@ -67,6 +67,14 @@ if failed:
 out += [f"- 카탈로그 {len(songs):,}곡 (지난번 {len(was):,}곡): 새 곡 {len(added)}, 합쳐진 곡 {len(merged)}, "
         f"빠진 곡 {len(gone)}",
         f"- 보관함 악보가 있는 곡 {sum(1 for s in songs.values() if has_chart(s)):,}곡"]
+with_bible = [s for s in songs.values() if s.get("bible")]
+if with_bible:
+    kinds = {"chart": 0, "index": 0, "claude": 0}
+    for s in with_bible:
+        for source in {e["from"] for e in s["bible"]}:
+            kinds[source] = kinds.get(source, 0) + 1
+    out.append(f"- 말씀이 있는 곡 {len(with_bible):,}곡 (악보에 적힌 {kinds['chart']:,}, 원곡 색인 {kinds['index']:,}, "
+               f"Claude 판단 {kinds['claude']:,})")
 for site, info in (ingest.get("sites") or {}).items():
     if "listed" not in info:
         out.append(f"- 악보 출처 {site}: 막힘 — {info.get('blocked', '')}")

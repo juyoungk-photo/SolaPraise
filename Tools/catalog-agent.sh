@@ -108,9 +108,23 @@ if [ "$NETWORK" = 1 ]; then
     fi
 fi
 
+# Claude's judgement of which passages a song is built on: last run's
+# batch collected before the build, this run's new songs sent after it
+# (a batch takes up to an hour, at half price).
+JUDGE_PYTHON="$DATA/ml/.venv-claude/bin/python"
+if [ "$NETWORK" = 1 ] && [ -x "$JUDGE_PYTHON" ]; then
+    echo "== scripture judgements: collect"
+    "$JUDGE_PYTHON" -I Tools/judge-song-scripture.py collect || failures+=("scripture collect")
+fi
+
 # 4. The catalog.
 echo "== catalog"
 python3 -I Tools/build-song-catalog.py build "$CONFIG" Resources/song-catalog.json || failures+=("catalog build")
+
+if [ "$NETWORK" = 1 ] && [ -x "$JUDGE_PYTHON" ]; then
+    echo "== scripture judgements: new songs"
+    "$JUDGE_PYTHON" -I Tools/judge-song-scripture.py submit || failures+=("scripture submit")
+fi
 
 # 5. The archive.
 if [ -f "$DATA/catalog/tools/make-personal-copies.py" ]; then

@@ -485,6 +485,8 @@ BIBLE_ABBR = ("창 출 레 민 신 수 수 삿 룻 삼상 삼하 왕상 왕하 �
               "요일 요이 요삼 유 계 시편 이사야 요한복음 마태복음 로마서 에베소서 빌립보서 히브리서 요한계시록").split()
 REF = r"(?:" + "|".join(sorted(set(BIBLE_ABBR), key=len, reverse=True)) + r")\s*\d{1,3}(?:\s*[:：]\s*\d{1,3}(?:\s*[-~]\s*\d{1,3})?(?:\s*,\s*\d{1,3}(?![:\d]))*)?\s*(?:편|장)?"
 SCRIPTURE = re.compile(r"^\s*" + REF + r"(?:\s*[,;]\s*" + REF + r")*\s*$")
+# A chapter and verse anywhere in a line — the book is checked by apply_bible.
+PASSAGE_HINT = re.compile(r"(?<![가-힣])[가-힣]{1,7}\s*(?:[A-Za-z]+\.?\s*)?\d{1,3}\s*[:：]\s*\d{1,3}")
 CHORDISH = re.compile(r"^[A-G][#b♯♭]?[a-zA-Z0-9+°ø△/#♯♭()]*$")
 NOISE = re.compile(r"(?:https?:|www\.|\.com|transcrib|scored|arranged|arr\.|편곡|score\b|"
                    r"^intro|^verse|^chorus|^bridge|^outro|^interlude|^pre|^tag\b|=|♩|capo|copyright|ccli|©|adm\.|"
@@ -572,6 +574,11 @@ def read_head(lines, number_title=False, number=None):
         if SCRIPTURE.match(text):
             out["scripture"].append(re.sub(r"\s+", " ", text))
             continue
+        if PASSAGE_HINT.search(text):
+            # 「(Ps 시 100:1)」「A Song of Light (LK 눅 2:10)」: a passage
+            # beside other words. Kept for apply_bible, which reads only the
+            # passages out of it; the line goes on to be read as before.
+            out["scripture"].append(re.sub(r"\s+", " ", text))
         m = re.match(r"^(.+?)\s*(?:공동\s*번역|번역|역)$", text)
         if m and hangul(text):
             out["translated"] += [tidy(re.sub(r"\s+공$", "", t)) for t in re.split(r"\s*(?:&|,)\s*", m.group(1)) if tidy(t)]
@@ -1010,6 +1017,284 @@ def hymn_credit(record):
     music = "; ".join(parts["작곡"]) or ", ".join(record.get("composer") or [])
     credit = {k: v for k, v in (("words", words), ("music", music)) if v}
     return credit or None
+
+
+# ---------------------------------------------------------------------------
+# Bible passages: printed over a song, given by an index of the originals,
+# or judged by Claude — each checked against the bundled 개역한글
+# (Resources/bible-krv, the app's own text and numbering).
+
+SHORT_BOOKS = {
+    "창": "GEN", "출": "EXO", "레": "LEV", "민": "NUM", "신": "DEU", "수": "JOS", "삿": "JDG", "룻": "RUT",
+    "삼상": "1SA", "삼하": "2SA", "왕상": "1KI", "왕하": "2KI", "대상": "1CH", "대하": "2CH", "스": "EZR",
+    "느": "NEH", "에": "EST", "욥": "JOB", "시": "PSA", "잠": "PRO", "전": "ECC", "아": "SNG", "사": "ISA",
+    "렘": "JER", "애": "LAM", "겔": "EZK", "단": "DAN", "호": "HOS", "욜": "JOL", "암": "AMO", "옵": "OBA",
+    "욘": "JON", "미": "MIC", "나": "NAM", "합": "HAB", "습": "ZEP", "학": "HAG", "슥": "ZEC", "말": "MAL",
+    "마": "MAT", "막": "MRK", "눅": "LUK", "요": "JHN", "행": "ACT", "롬": "ROM", "고전": "1CO", "고후": "2CO",
+    "갈": "GAL", "엡": "EPH", "빌": "PHP", "골": "COL", "살전": "1TH", "살후": "2TH", "딤전": "1TI",
+    "딤후": "2TI", "딛": "TIT", "몬": "PHM", "히": "HEB", "약": "JAS", "벧전": "1PE", "벧후": "2PE",
+    "요일": "1JN", "요이": "2JN", "요삼": "3JN", "유": "JUD", "계": "REV", "계시록": "REV",
+}
+ENGLISH_ALIASES = {"Psalms": "PSA", "Song of Songs": "SNG", "Canticles": "SNG", "Revelations": "REV"}
+
+
+class Bible:
+    """Book names, chapters and verses as the bundled 개역한글 has them."""
+
+    def __init__(self, folder):
+        self.verses = {}   # code → chapter → verse → text
+        self.names = dict(SHORT_BOOKS)
+        self.english = dict(ENGLISH_ALIASES)
+        for path in glob.glob(os.path.join(folder, "*.json")):
+            code = os.path.splitext(os.path.basename(path))[0]
+            book = json.load(open(path, encoding="utf-8"))
+            self.verses[code] = {c["chapter"]: {v["v"]: v["t"] for v in c["verses"]} for c in book["chapters"]}
+            self.names[book["book"]] = code
+            self.english[book["bookEnglish"]] = code
+        names = "|".join(sorted(map(re.escape, self.names), key=len, reverse=True))
+        # A book named, then perhaps its English name or abbreviation as the
+        # hymnal prints it beside (「시편 Psalms 18 : 1~2」), then a number.
+        self.head = re.compile(r"(?<![가-힣])(" + names + r")\s*(?:[A-Za-z]+\.?\s*)?(?=\d)")
+        english = "|".join(sorted(map(re.escape, self.english), key=len, reverse=True))
+        self.english_ref = re.compile(r"\b(" + english + r")\s+(\d{1,3})(?::(\d{1,3}(?:\s*-\s*\d{1,3})?))?")
+
+    def numbers(self, verses):
+        return [int(n) for n in re.findall(r"\d+", verses or "")]
+
+    def has(self, code, chapter, verses=None):
+        chapters = self.verses.get(code, {})
+        if chapter not in chapters:
+            return False
+        last = max(chapters[chapter])
+        return all(1 <= n <= last for n in self.numbers(verses))
+
+    def text(self, code, chapter, verses=None, margin=1):
+        """The words of a passage, a verse either side; the chapter for none."""
+        chapter_verses = self.verses.get(code, {}).get(chapter, {})
+        numbers = self.numbers(verses)
+        if not numbers:
+            return " ".join(chapter_verses.values())
+        low, high = min(numbers) - margin, max(numbers) + margin
+        return " ".join(t for v, t in chapter_verses.items() if low <= v <= high)
+
+
+REF_NUMBERS = re.compile(r"(\d{1,3})\s*(?:[:：]\s*(\d{1,3}(?:\s*[-~–]\s*\d{1,3})?(?:\s*,\s*\d{1,3}"
+                         r"(?:\s*[-~–]\s*\d{1,3})?(?!\s*[:：\d]))*))?\s*(?:편|장)?")
+REF_NEXT = re.compile(r"\s*[,;]\s*(?=\d{1,3}\s*[:：])")
+
+
+def tidy_verses(verses):
+    if not verses:
+        return None
+    return re.sub(r"(?<!\d)0+(?=\d)", "", re.sub(r"\s+", "", re.sub(r"[~–]", "-", verses)))
+
+
+def printed_passages(line, bible, review, where):
+    """The passages a printed line names, anywhere in it — 「(Ps 시 100:1)」,
+    「A Song of Light (LK 눅 2:10)」, 「사 40:21, 27:31」 — as (code,
+    chapter, verses). A chapter or verse the Bible does not have is left
+    out and said; 「40:21, 27:31」, a dash misread as a colon, is read as
+    40:21 and 40:27-31 when only that exists."""
+    out = []
+    pos = 0
+    while True:
+        m = bible.head.search(line, pos)
+        if not m:
+            break
+        code, p, chapter_before = bible.names[m.group(1)], m.end(), None
+        while True:
+            n = REF_NUMBERS.match(line, p)
+            if not n:
+                break
+            chapter, verses = int(n.group(1)), tidy_verses(n.group(2))
+            if bible.has(code, chapter, verses):
+                out.append((code, chapter, verses))
+                chapter_before = chapter
+            elif (chapter_before and verses and verses.isdigit() and chapter < int(verses)
+                  and bible.has(code, chapter_before, f"{chapter}-{verses}")):
+                out.append((code, chapter_before, f"{chapter}-{verses}"))
+                review.append(f"scripture read as a range: {where}: {line!r} → {code} {chapter_before}:{chapter}-{verses}")
+            elif (verses and re.fullmatch(r"\d\d", verses) and verses[0] < verses[1]
+                  and bible.has(code, chapter, f"{verses[0]}-{verses[1]}")):
+                # 「사 55:67」 under a title naming 55:6-7: the dash lost in the reading.
+                out.append((code, chapter, f"{verses[0]}-{verses[1]}"))
+                review.append(f"scripture read as a range: {where}: {line!r} → {code} {chapter}:{verses[0]}-{verses[1]}")
+            else:
+                review.append(f"scripture not in the Bible, left out: {where}: {line!r} ({code} {chapter}:{verses or ''})")
+            p = n.end()
+            k = REF_NEXT.match(line, p)
+            if not k:
+                break
+            p = k.end()
+        pos = max(p, m.end())
+    return out
+
+
+def english_words(text):
+    return "".join(c for c in unicodedata.normalize("NFKD", text or "").lower() if c.isascii() and c.isalnum())
+
+
+def load_scripture_index(config, bible, review):
+    """An index of the originals by title: normalised English title → the
+    texts so titled, each with its author, the passages it is tied to and
+    how many hymnals print it (collect-song-facts.py scripture). Only once
+    every chapter has been asked: in part, the one text of a title found so
+    far may not be the song's (a hymn tied to Genesis 1 by another text of
+    its name, the sweep not past Genesis yet)."""
+    spec = config.get("scripture")
+    path = at(config, spec["file"]) if spec else None
+    index = defaultdict(dict)
+    if not path or not os.path.exists(path):
+        return index
+    records, chapters = [], set()
+    for line in open(path, encoding="utf-8"):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        records.append(record)
+        if ":" not in record.get("ref", ":"):
+            chapters.add(record["ref"])
+    every = sum(len(book) for book in bible.verses.values())
+    if len(chapters) < every:
+        review.append(f"scripture index not used yet: {len(chapters)} of {every} chapters asked")
+        return index
+    for record in records:
+        for text in record.get("texts", []):
+            title, link = text.get("title"), text.get("link")
+            if title and link and text.get("refs"):
+                index[english_words(title)][link] = text
+    return index
+
+
+def surnames(names):
+    out = set()
+    for name in names or []:
+        if latin(name) < 3:
+            continue
+        # 「Kethe, William, d. 1594」 → kethe; 「Chris Tomlin」 → tomlin.
+        first = name.split(",")[0].strip() if "," in name else name.strip().split(" ")[-1]
+        word = english_words(first)
+        if len(word) >= 3:
+            out.add(word)
+    return out
+
+
+def index_passages(song, index, bible, review):
+    """The passages the index ties to this song's English original: the
+    text of that title — by its author when the song names its writers in
+    English; else the one most hymnals print, when it is far the most. A
+    title of one or two words needs its author: too many songs share it."""
+    writers = surnames(song.get("by"))
+    for title in song.get("english", []):
+        hits = sorted(index.get(english_words(title), {}).values(), key=lambda t: -t.get("hymnals", 0))
+        if not hits:
+            continue
+        chosen = next((t for t in hits if surnames([t.get("author") or ""]) & writers), None) if writers else None
+        if chosen is None:
+            if len(title.split()) <= 2:
+                continue
+            if len(hits) == 1 or hits[0].get("hymnals", 0) >= 3 * max(1, hits[1].get("hymnals", 0)):
+                chosen = hits[0]
+            else:
+                review.append(f"scripture index, title shared, none taken: {song['title']} / {title} ({len(hits)} texts)")
+                continue
+        by_chapter = {}
+        for m in bible.english_ref.finditer(chosen["refs"]):
+            code = bible.english[m.group(1)]
+            chapter, verses = int(m.group(2)), tidy_verses(m.group(3))
+            if not bible.has(code, chapter, verses):
+                continue
+            key = (code, chapter)
+            if key not in by_chapter:
+                by_chapter[key] = [verses, 0]
+            by_chapter[key][1] += 1
+        ranked = sorted(by_chapter.items(), key=lambda kv: -kv[1][1])[:3]
+        return [(code, chapter, verses) for (code, chapter), (verses, _) in ranked]
+    return []
+
+
+def load_judged(config):
+    """Claude's judgements, by song id (judge-song-scripture.py)."""
+    spec = config.get("scripture_judged")
+    path = at(config, spec["file"]) if spec else None
+    out = {}
+    if not path or not os.path.exists(path):
+        return out
+    for line in open(path, encoding="utf-8"):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        out[record["id"]] = record
+    return out
+
+
+def bigrams(text):
+    letters = "".join(c for c in text if "가" <= c <= "힣")
+    return {letters[i:i + 2] for i in range(len(letters) - 1)}
+
+
+def words_in(song, bible, code, chapter, verses):
+    """Whether a title of the song is in the passage's words: most of its
+    letter pairs there, a verse either side. 개역한글's wording is not
+    개역개정's, so a quote of the newer text can fail this and stays a
+    judgement; one that passes is the verse's own words."""
+    text = bigrams(bible.text(code, chapter, verses))
+    for name in [song["title"]] + song.get("variants", []):
+        pairs = bigrams(re.sub(r"\(.*?\)", "", name))
+        if len(pairs) >= 3 and len(pairs & text) / len(pairs) >= 0.7:
+            return True
+    return False
+
+
+def apply_bible(config, songs, review, aliases):
+    """Each song's `bible`: the passages printed over it first, then a quote
+    of Claude's whose words the passage has, the original's passages from
+    the index, and the rest of Claude's judgement — one entry a chapter,
+    four at most. Replaces the printed lines (`scripture`)."""
+    bible = Bible(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Resources", "bible-krv"))
+    index = load_scripture_index(config, bible, review)
+    judged = load_judged(config)
+    by_id = {}
+    for sid, record in judged.items():
+        by_id.setdefault(aliases.get(sid, sid), record)
+    counts = Counter()
+    for song in songs:
+        entries = []
+        for line in song.pop("scripture", []):
+            for code, chapter, verses in printed_passages(line, bible, review, song["title"]):
+                entries.append({"b": code, "c": chapter, "v": verses, "how": "printed", "from": "chart"})
+        claude_sure, claude_rest = [], []
+        for p in (by_id.get(song["id"]) or {}).get("passages", []):
+            verses = tidy_verses(p.get("verses"))
+            if not bible.has(p["book"], p["chapter"], verses):
+                review.append(f"scripture judged, not in the Bible: {song['title']}: {p['book']} {p['chapter']}:{verses or ''}")
+                continue
+            entry = {"b": p["book"], "c": p["chapter"], "v": verses, "how": p["relation"], "from": "claude"}
+            if p.get("confidence") == "medium":
+                entry["medium"] = True
+            if p["relation"] == "quote" and words_in(song, bible, p["book"], p["chapter"], verses):
+                entry["sure"] = True
+                claude_sure.append(entry)
+            else:
+                claude_rest.append(entry)
+        indexed = [{"b": code, "c": chapter, "v": verses, "how": "motif", "from": "index"}
+                   for code, chapter, verses in index_passages(song, index, bible, review)]
+        kept, seen = [], set()
+        for entry in entries + claude_sure + indexed + claude_rest:
+            if (entry["b"], entry["c"]) in seen or len(kept) == 4:
+                continue
+            seen.add((entry["b"], entry["c"]))
+            if not entry["v"]:
+                del entry["v"]
+            kept.append(entry)
+            counts[entry["from"] + (" sure" if entry.get("sure") else "")] += 1
+        if kept:
+            song["bible"] = kept
+            counts["songs"] += 1
+    review.append("bible: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+    return counts
 
 
 def apply_song_info(config, songs, review, aliases=None):
@@ -1485,9 +1770,11 @@ def cmd_build(config, out_path):
                            "english": list(song["english"]), "by": [], "translated": [], "scripture": [],
                            "medley": medley, "draft_key": None, "signature": None, "number": None}
                 if head and head["title"] and not medley:
-                    if norm(head["title"]) == norm(title) or norm(head["title"]).startswith(norm(title)) and len(norm(title)) >= 4:
-                        if spaced(head["title"]) and not spaced(title) and norm(head["title"]) == norm(title):
-                            mention["title"] = head["title"]
+                    # 「1 가나다 노래」: a hymn's number printed before its title.
+                    head_title = re.sub(r"^\s*\d{1,3}\s+(?=[가-힣])", "", head["title"])
+                    if norm(head_title) == norm(title) or norm(head_title).startswith(norm(title)) and len(norm(title)) >= 4:
+                        if spaced(head_title) and not spaced(title) and norm(head_title) == norm(title):
+                            mention["title"] = head_title
                         mention["english"] += head["english"]
                         mention["by"] += head["by"]
                         mention["alts"] += [a for a in head["alts"] if norm(a) != norm(title)]
@@ -1893,6 +2180,7 @@ def cmd_build(config, out_path):
     applied = apply_song_info(config, songs, review, resolved_aliases(registry, {s["id"] for s in songs}))
     if applied:
         review.append(f"song info applied: {applied}")
+    apply_bible(config, songs, review, resolved_aliases(registry, {s["id"] for s in songs}))
 
     sources = []
     for blog in config["blogs"]:
@@ -1935,7 +2223,7 @@ def cmd_build(config, out_path):
     for s in songs:
         stats["songs"] += 1
         for field in ("variants", "english", "by", "translated", "artists", "keys", "originalKey", "books",
-                      "scripture", "harmony", "medley", "albums", "sung", "ccli", "themes", "refs"):
+                      "bible", "harmony", "medley", "albums", "sung", "ccli", "themes", "refs"):
             if field in s:
                 stats[field] += 1
         if "hymn" in s:

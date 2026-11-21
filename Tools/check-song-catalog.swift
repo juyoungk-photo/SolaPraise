@@ -45,6 +45,20 @@ enum CheckSongCatalog {
         }
     }
 
+    static let bibleFixture = #"""
+    {"version":1,"made":"2026-01-01","sources":[{"id":"b","kind":"blog","name":"블로그"}],
+     "songs":[
+      {"id":"c0101","title":"일어나 노래","scripture":["창 1:1"],"charts":[{"src":"b","post":1}],
+       "bible":[{"b":"PSA","c":19,"v":"1","how":"printed","from":"chart"},
+                {"b":"ISA","c":60,"v":"1-3","how":"quote","from":"claude","sure":true},
+                {"b":"REV","c":4,"how":"motif","from":"index"},
+                {"b":"EPH","c":2,"v":"21-22","how":"motif","from":"claude","medium":true}]},
+      {"id":"c0102","title":"목자의 노래","charts":[],
+       "bible":[{"b":"PSA","c":23,"v":"1","how":"quote","from":"claude"}]},
+      {"id":"c0103","title":"옛 카탈로그 노래","scripture":["요 3:16"],"charts":[]}
+     ]}
+    """#
+
     static let fixture = #"""
     {"version":1,"made":"2026-01-01",
      "sources":[{"id":"b","kind":"blog","name":"블로그","postURL":"https://example.com/{post}"},
@@ -216,6 +230,22 @@ enum CheckSongCatalog {
                "short names: \(lens.items.map { SongScripture.short($0.passages[0]) })")
         expect(SongScripture.short(SongCatalog.passages("요일 1:5")[0]) == "요일 1:5", "a two-letter short name")
 
+        // Passages with how they are known (`bible`), over the printed lines.
+        let withBible = try! SongCatalog(data: Data(bibleFixture.utf8))
+        let built = withBible.song("c0101")!
+        expect(withBible.passages(built).map(\.display) == ["시편 19:1", "이사야 60:1-3", "요한계시록 4장"],
+               "the bible entries, not the printed lines, and no guess: \(withBible.passages(built).map(\.display))")
+        expect(withBible.passageLines(built) == ["시편 19:1", "이사야 60:1-3 · 가사", "요한계시록 4장 · 원곡", "에베소서 2:21-22 · 모티브 · 추정"],
+               "each with how it is known: \(withBible.passageLines(built))")
+        expect(withBible.passageLines(withBible.song("c0102")!) == ["시편 23:1 · 가사 · 추정"], "a quote not found in the words is a judgement")
+        expect(withBible.songs(onChapter: "Ephesians", 2).isEmpty, "a guess files no song under its passage")
+        expect(withBible.songs(onChapter: "Isaiah", 60).map(\.id) == ["c0101"], "a judged passage finds its song")
+        let judgedLens = SongScripture(catalog: withBible)
+        expect(judgedLens.items.map(\.id) == ["c0101", "c0102", "c0103"]
+               && judgedLens.books.map(\.code) == ["PSA", "ISA", "JHN", "REV"],
+               "the lens has songs with only judged passages: \(judgedLens.items.map(\.id)) \(judgedLens.books.map(\.code))")
+        expect(withBible.passageLines(withBible.song("c0103")!) == ["요한복음 3:16"], "an older catalog's printed line still reads")
+
         // What goes with what: each song once, under its strongest link.
         let related = catalog.related(to: first)
         expect(related.map(\.song.id) == ["c0002", "c0003"], "medley, then another translation: \(related.map(\.song.id))")
@@ -266,7 +296,7 @@ enum CheckSongCatalog {
             if catalog.lentKey(found.song) != nil { withKey += 1 }
             if found.song.books?.isEmpty == false { withBook += 1 }
             if found.song.english?.isEmpty == false { withEnglish += 1 }
-            if found.song.scripture?.isEmpty == false { withScripture += 1 }
+            if !catalog.passages(found.song).isEmpty { withScripture += 1 }
             if !catalog.related(to: found.song).isEmpty { withLinks += 1 }
             if list { print("  \(found.how.rawValue.prefix(1))  \(title)  →  \(found.song.title)") }
         }
