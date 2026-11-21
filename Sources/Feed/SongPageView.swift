@@ -210,6 +210,10 @@ struct SongPageView: View {
                 ForEach(entry.confirmedThemes, id: \.self) { SongTag(text: $0, tint: .primary) }
                 ForEach(entry.otherTags, id: \.self) { SongTag(text: $0, tint: .primary) }
                 ForEach(entry.suggestedThemes, id: \.self) { SongTag(text: $0, suggested: true, tint: .primary) }
+                // Lent by songs of the same passage: said with the passage.
+                ForEach(entry.passageThemes, id: \.theme) {
+                    SongTag(text: "\($0.theme) · \($0.chapter)", suggested: true, tint: .primary)
+                }
             }
             Text(history(entry, now: now))
                 .font(.dense(.caption))
@@ -229,7 +233,9 @@ struct SongPageView: View {
         }
         if entry.isComing(after: now) { parts.append("곧 부를 예정") }
         if !entry.videos.isEmpty { parts.append("영상 \(entry.videos.count)개") }
-        if !entry.suggestedThemes.isEmpty { parts.append("점선은 제안") }
+        if !entry.unconfirmedThemes.isEmpty {
+            parts.append(entry.passageThemes.isEmpty ? "점선은 제안" : "점선은 제안 · 말씀은 같은 본문의 곡에서")
+        }
         return parts.joined(separator: " · ")
     }
 

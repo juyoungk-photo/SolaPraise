@@ -166,7 +166,8 @@ final class SongIndexStore: ObservableObject {
                     print("[SongIndex] key \(entry.title) — \(entry.keys.map { "\($0.source.label) \($0.key.name)" })")
                 }
                 for entry in built.entries where !entry.themes.isEmpty {
-                    print("[SongIndex] \(entry.title) — \(entry.confirmedThemes) \(entry.suggestedThemes) key=\(entry.key?.name ?? "-")")
+                    print("[SongIndex] \(entry.title) — \(entry.confirmedThemes) \(entry.suggestedThemes) key=\(entry.key?.name ?? "-")"
+                          + (entry.passageThemes.isEmpty ? "" : " lent=\(entry.passageThemes.map { "\($0.theme)·\($0.chapter)" })"))
                 }
             }
             #endif
@@ -289,6 +290,34 @@ extension SongIndex.Built {
                     entries[i].confirmedThemes.append(theme.name)
                     entries[i].suggestedThemes.removeAll { $0 == theme.name }
                 }
+            }
+        }
+        lendPassageThemes(catalog)
+    }
+
+    /// Themes lent between songs of one passage (PassageThemes): every
+    /// catalog song made from a passage takes part — the team's songs with
+    /// what the leader confirmed and the lyrics suggest, the rest with
+    /// their hymnal topics and publisher themes — and the index's songs
+    /// take what is lent to them.
+    mutating func lendPassageThemes(_ catalog: SongCatalog) {
+        var byCatalog: [String: [Int]] = [:]
+        for i in entries.indices { if let id = entries[i].catalogID { byCatalog[id, default: []].append(i) } }
+        var songs: [PassageThemes.Song] = []
+        for song in catalog.songs {
+            let passages = catalog.passages(song)
+            guard !passages.isEmpty else { continue }
+            let chapters = passages.map { "\($0.koreanBook) \($0.chapter)\($0.isPsalms ? "편" : "장")" }
+            var (facts, suggested) = PassageThemes.themes(fromTopics: song.themes ?? [])
+            for i in byCatalog[song.id] ?? [] {
+                facts += entries[i].confirmedThemes
+                suggested += entries[i].suggestedThemes
+            }
+            songs.append(PassageThemes.Song(id: song.id, chapters: chapters, facts: facts, suggested: suggested))
+        }
+        for (id, lent) in PassageThemes.lend(songs) {
+            for i in byCatalog[id] ?? [] {
+                entries[i].passageThemes = lent.filter { !entries[i].themes.contains($0.theme) }
             }
         }
     }

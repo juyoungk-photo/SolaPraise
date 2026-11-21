@@ -154,6 +154,9 @@ enum SongIndex {
         var suggestedThemes: [String] = []
         /// 태그 that are neither a theme nor a place: 「찬송가」.
         var otherTags: [String] = []
+        /// Themes lent by songs made from the same passage (PassageThemes),
+        /// not already its own — a suggestion, said with where it came from.
+        var passageThemes: [PassageThemes.Lent] = []
         var slots: Set<Slot> = []
         /// The days of the services it was in, oldest first.
         var sung: [Date] = []
@@ -170,7 +173,9 @@ enum SongIndex {
         /// knows it under any of its titles.
         var catalogID: String?
 
-        var themes: [String] { confirmedThemes + suggestedThemes }
+        var themes: [String] { confirmedThemes + suggestedThemes + passageThemes.map(\.theme) }
+        /// Every theme not confirmed: read from it, or lent by its passage.
+        var unconfirmedThemes: [String] { suggestedThemes + passageThemes.map(\.theme) }
         /// The key to choose it by: the team's, else the song's own, else
         /// the most trusted one anything else has said.
         var key: SongKey? { keyFact?.key }
@@ -873,8 +878,10 @@ extension SongIndex.Built {
                 .sorted { $0.value.count != $1.value.count ? $0.value.count > $1.value.count : $0.key < $1.key }
                 .map { name, list in
                     let confirmed = list.filter { $0.confirmedThemes.contains(name) || $0.otherTags.contains(name) }.count
-                    return Shelf(title: name, subtitle: confirmed > 0 ? "\(list.count)곡 · 확정 \(confirmed)" : "\(list.count)곡 · 제안",
-                                 entries: ranked(list, now: now))
+                    let lent = list.filter { $0.passageThemes.contains { $0.theme == name } }.count
+                    var subtitle = confirmed > 0 ? "\(list.count)곡 · 확정 \(confirmed)" : "\(list.count)곡 · 제안"
+                    if lent > 0 { subtitle += " · 말씀으로 \(lent)" }
+                    return Shelf(title: name, subtitle: subtitle, entries: ranked(list, now: now))
                 }
         case .key:
             let byKey = Dictionary(grouping: entries.filter { $0.key != nil }, by: { $0.key! })

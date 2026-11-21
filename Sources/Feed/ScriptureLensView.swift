@@ -73,7 +73,7 @@ struct ScriptureLensView: View {
                 }
             }
 
-            Text("찬양집과 악보가 곡 위에 적은 말씀입니다. 성경에 없는 장은 뺐습니다.")
+            Text("악보에 적힌 말씀과, 가사나 모티브가 된 말씀입니다. 추정일 뿐인 것은 곡 화면에만 나옵니다.")
                 .font(.dense(.caption))
                 .foregroundStyle(.tertiary)
                 .padding(.horizontal, 16)
@@ -215,7 +215,14 @@ struct ScriptureLensView: View {
         var parts: [String] = []
         if let key = entry?.key ?? catalog.lentKey(item.song).flatMap(SongKey.init) { parts.append(key.name) }
         if let number = catalog.hymnalNumber(item.song) { parts.append("찬송가 \(number)장") }
-        if let theme = entry?.themes.first ?? item.song.themes?.first { parts.append(theme) }
+        // The app's theme — the team's, else the catalog's topic as one
+        // (「Comfort」 is 위로) — else a hymnal topic as printed (「어린이」).
+        let topics = item.song.themes ?? []
+        let mapped = PassageThemes.themes(fromTopics: topics)
+        if let theme = entry?.themes.first ?? (mapped.facts + mapped.read).first
+            ?? topics.first(where: { !$0.unicodeScalars.allSatisfy(\.isASCII) }) {
+            parts.append(theme)
+        }
         let others = item.passages.filter { $0 != shown }.prefix(2).map(SongScripture.short)
         parts.append(contentsOf: others)
         return parts.joined(separator: " · ")

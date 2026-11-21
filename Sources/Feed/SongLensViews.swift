@@ -99,10 +99,10 @@ struct SongCard: View {
                 .lineLimit(2)
                 .foregroundStyle(Color.primary)
             // Only when there are themes: an empty row was a gap.
-            if !entry.confirmedThemes.isEmpty || !entry.suggestedThemes.isEmpty {
+            if !entry.themes.isEmpty {
                 HStack(spacing: 3) {
                     ForEach(entry.confirmedThemes.prefix(2), id: \.self) { SongTag(text: $0) }
-                    ForEach(entry.suggestedThemes.prefix(max(0, 2 - entry.confirmedThemes.count)), id: \.self) {
+                    ForEach(entry.unconfirmedThemes.prefix(max(0, 2 - entry.confirmedThemes.count)), id: \.self) {
                         SongTag(text: $0, suggested: true)
                     }
                 }

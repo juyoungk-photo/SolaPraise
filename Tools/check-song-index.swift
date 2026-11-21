@@ -17,7 +17,7 @@
 //          Sources/Feed/SongSearchSuggestions.swift Sources/Feed/PlanSongTitle.swift \
 //          Sources/Feed/SongKey.swift Sources/Feed/SongNote.swift \
 //          Sources/Feed/SongThemes.swift Sources/Feed/SongIndex.swift Sources/Feed/SongQuery.swift \
-//          Sources/Feed/SongFlowMap.swift \
+//          Sources/Feed/SongFlowMap.swift Sources/Feed/PassageThemes.swift \
 //          Sources/Chords/WorshipSetParser.swift Tools/check-song-index.swift
 //      /tmp/songindex
 //
@@ -401,6 +401,47 @@ expect(!SongIndex.sameSong("새벽의 노래", nil, "바람의 기도", nil), "d
                == [fid("새벽의 노래"), fid("바람의 기도")], "but a song that can be played comes before one that cannot")
         expect(flow.columns[.opening]?.first?.title == "새벽의 노래", "the opening column shows it")
         expect(SongFlowMap(built: .empty, perColumn: 10).isEmpty, "no sets, an empty map")
+
+        // Themes lent between songs of one passage (PassageThemes).
+        let psalm = "시편 18편", rev = "요한계시록 5장"
+        let lent = PassageThemes.lend([
+            .init(id: "a", chapters: [psalm], facts: ["신뢰"], suggested: []),
+            .init(id: "b", chapters: [psalm], facts: [], suggested: ["승리"]),
+            .init(id: "c", chapters: [psalm], facts: [], suggested: ["승리"]),
+            .init(id: "d", chapters: [psalm], facts: [], suggested: []),
+            .init(id: "e", chapters: [rev], facts: ["영광"], suggested: []),
+            .init(id: "f", chapters: [rev, psalm], facts: [], suggested: ["사랑"]),
+        ])
+        func themes(_ id: String) -> [String] { lent[id]?.map(\.theme) ?? [] }
+        expect(themes("d") == ["신뢰", "승리"],
+               "one song's confirmed theme lends; a reading lends only when two say it — a fact first: \(themes("d"))")
+        expect(lent["d"]?.first?.chapter == psalm, "said with the passage it came through")
+        expect(themes("c") == ["신뢰"] && themes("b") == ["신뢰"], "never a theme the song has already: \(themes("c"))")
+        expect(themes("a") == ["승리"], "a song with a theme takes others: \(themes("a"))")
+        expect(lent["e"] == nil, "one song's reading lends nothing")
+        expect(themes("f") == ["신뢰", "영광"] && lent["f"]?.last?.chapter == rev,
+               "through each of its passages, two at most: \(lent["f"] ?? [])")
+        expect(PassageThemes.lend([.init(id: "x", chapters: [psalm], facts: ["신뢰"], suggested: [])]).isEmpty,
+               "a passage no other song is made from lends nothing")
+        expect(SongThemes.theme(forTopic: "탄생")?.name == "성탄" && SongThemes.theme(forTopic: "인도와 보호")?.name == "신뢰",
+               "a hymnal topic as a theme")
+        expect(SongThemes.theme(forTopic: "Atonement")?.name == "십자가" && SongThemes.theme(forTopic: "Love of God")?.name == "사랑",
+               "a publisher's theme as one")
+        expect(SongThemes.theme(forTopic: "송영")?.name == "영광", "a topic a tag already means")
+        let few = PassageThemes.themes(fromTopics: ["탄생", "성도의 생애", "강림"])
+        expect(few.facts == ["성탄"] && few.read.isEmpty, "a hymn's few topics are facts, each theme once")
+        let many = PassageThemes.themes(fromTopics: ["Glory", "Love", "Cross", "Joy", "Easter"])
+        expect(many.facts.isEmpty && many.read.count == 5, "a song filed under many lends only where another agrees")
+        expect(SongThemes.theme(forTopic: "성도의 생애") == nil && SongThemes.theme(forTopic: "Praise") == nil,
+               "a topic that says little is no theme")
+        var withLent = SongIndex.build(notes: [], services: [
+            SongIndex.Service(date: day("2026-03-01"), songs: [.init(title: "새벽의 노래")]),
+        ], videos: [])
+        withLent.entries[0].passageThemes = [.init(theme: "신뢰", chapter: psalm)]
+        expect(withLent.entries[0].themes.contains("신뢰") && withLent.entries[0].unconfirmedThemes == ["신뢰"]
+               && !withLent.entries[0].confirmedThemes.contains("신뢰"), "a lent theme is a theme, never a confirmed one")
+        expect(withLent.shelves(.theme).first { $0.title == "신뢰" }?.subtitle?.contains("말씀으로 1") == true,
+               "the 주제 shelf says how many came by a passage")
 
         if failures == 0 { print("all song index checks passed") } else { print("\(failures) failed"); exit(1) }
     }
