@@ -23,7 +23,8 @@
 //  Run:
 //      swiftc -O -o /tmp/songcatalog \
 //          Sources/Feed/SongSearchSuggestions.swift Sources/Bible/ScriptureReference.swift \
-//          Sources/Feed/SongCatalog.swift Tools/check-song-catalog.swift
+//          Sources/Feed/SongCatalog.swift Sources/Feed/SongScripture.swift \
+//          Tools/check-song-catalog.swift
 //      /tmp/songcatalog
 //
 
@@ -189,6 +190,31 @@ enum CheckSongCatalog {
         expect(SongCatalog.passages("Intro").isEmpty && SongCatalog.passages("").isEmpty, "not a reference")
         expect(catalog.passages(catalog.song("c0008")!).count == 3, "every line of a song's scripture")
         expect(catalog.songs(onChapter: "Psalm", 19).map(\.id) == ["c0001", "c0002"], "songs over one psalm")
+
+        // The 「말씀」 lens: songs by passage, in the Bible's order.
+        let lens = SongScripture(catalog: catalog)
+        expect(lens.items.map(\.id) == ["c0002", "c0001", "c0008"],
+               "by first passage — a whole psalm before its verses, then the next psalm: \(lens.items.map(\.id))")
+        expect(lens.items.last?.passages.map(\.display) == ["시편 123:1", "요한복음 10:11", "요한일서 1:5"],
+               "a song's passages in the Bible's order: \(lens.items.last?.passages.map(\.display) ?? [])")
+        expect(lens.books.map(\.code) == ["PSA", "JHN", "1JN"] && lens.books.map(\.songs) == [3, 1, 1],
+               "books in order, each song once a book: \(lens.books.map { "\($0.code) \($0.songs)" })")
+        expect(lens.chapters(of: "PSA").map(\.number) == [19, 123] && lens.chapters(of: "PSA").map(\.songs) == [2, 1],
+               "a book's chapters, with their songs")
+        expect(lens.songs(book: "PSA", chapter: 19).map(\.item.id) == ["c0002", "c0001"], "one psalm's songs")
+        let john = lens.songs(book: "JHN", chapter: nil)
+        expect(john.map(\.item.id) == ["c0008"] && john.first?.passage.display == "요한복음 10:11",
+               "a song under the book asked for, not its first passage")
+        expect(lens.songs(book: "REV", chapter: nil).isEmpty, "a book no song sings: nothing")
+        expect(lens.songs(book: nil, chapter: nil).count == 3, "no book: all of them")
+        let misprint = ScriptureReference.passage(code: "1CO", chapter: 28, verses: "20")!
+        expect(!SongScripture.exists(misprint), "a chapter past the book's last is not a passage")
+        expect(SongScripture.exists(ScriptureReference.passage(code: "PSA", chapter: 150, verses: nil)!)
+               && !SongScripture.exists(ScriptureReference.passage(code: "PSA", chapter: 151, verses: nil)!),
+               "the last psalm is, the one after it is not")
+        expect(lens.items.map { SongScripture.short($0.passages[0]) } == ["시 19편", "시 19:1", "시 123:1"],
+               "short names: \(lens.items.map { SongScripture.short($0.passages[0]) })")
+        expect(SongScripture.short(SongCatalog.passages("요일 1:5")[0]) == "요일 1:5", "a two-letter short name")
 
         // What goes with what: each song once, under its strongest link.
         let related = catalog.related(to: first)

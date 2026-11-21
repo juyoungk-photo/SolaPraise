@@ -749,6 +749,25 @@ struct WorshipFeedView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
             }
+        case .scripture:
+            if let catalog = SongCatalog.bundled, let scripture = SongScripture.bundled {
+                ScriptureLensView(scripture: scripture, catalog: catalog, built: songIndex.built,
+                                  video: { song in
+                                      songIndex.built.entry(catalog: song.id)
+                                          .flatMap { songIndex.versions($0).first?.id } ?? catalog.video(song)
+                                  },
+                                  onOpen: { openedSong = $0 }, onCatalog: { catalogHymn = $0 },
+                                  onPlay: { songs in
+                                      let queue = songs.map { songIndex.playable($0.video, title: $0.title) }
+                                      guard !queue.isEmpty else { return }
+                                      host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
+                                  })
+            } else {
+                Text("이 빌드에는 찬양집 목록이 없습니다.")
+                    .font(.dense(.footnote))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+            }
         case .map:
             // In place, like every lens — no window of its own (user,
             // 2026-11-20). Theme × key, which the old map was, is the

@@ -810,6 +810,9 @@ extension SongIndex.Built {
     enum Lens: String, CaseIterable, Identifiable {
         case latest = "최신"
         case theme = "주제"
+        /// Songs made from a passage, by book and chapter — the catalog's,
+        /// sung by the team or not (SongScripture, ScriptureLensView).
+        case scripture = "말씀"
         case key = "키"
         case tempo = "빠르기"
         case slot = "자리"
@@ -826,6 +829,7 @@ extension SongIndex.Built {
             switch self {
             case .latest: return "square.grid.2x2"
             case .theme:  return "tag"
+            case .scripture: return "text.book.closed"
             case .key:    return "music.quarternote.3"
             case .tempo:  return "metronome"
             case .slot:   return "list.number"
@@ -857,7 +861,7 @@ extension SongIndex.Built {
 
     func shelves(_ lens: Lens, now: Date = Date()) -> [Shelf] {
         switch lens {
-        case .latest, .map, .hymns:
+        case .latest, .map, .hymns, .scripture:
             return []
         case .theme:
             var byTheme: [String: [SongIndex.Entry]] = [:]
