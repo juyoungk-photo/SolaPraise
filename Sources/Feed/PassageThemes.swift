@@ -3,8 +3,8 @@
 //  SolaPraise
 //
 //  Themes lent between songs made from one passage: a song sung from
-//  시편 18편 with nothing said of its theme takes what the other songs of
-//  that psalm are known by — 「신뢰」, 「승리」 — so the 주제 lens finds it
+//  시편 23:1 with nothing said of its theme takes what the other songs of
+//  that verse are known by — 「신뢰」, 「위로」 — so the 주제 lens finds it
 //  beside them.
 //
 //  WHY: songs from one passage are one kind of song (user, 2026-11-20:
@@ -22,7 +22,11 @@
 //  suggestion: shown dashed, with the passage it came from, and never a
 //  confirmed one.
 //
-//  A passage here is a chapter — 「시편 18편」 — as the 말씀 lens files it.
+//  One passage means the same verses: two songs meet where their verses
+//  overlap — 23:1-6 and 23:4 do, 23:1 and 23:4 do not — and a song
+//  printed over a whole chapter meets only another over that chapter. A
+//  chapter is too big a unit: its verses can say different things (user,
+//  2026-11-21: 「같은 장이라도 절까지 같지 않으면 주제가 다를 수 있어」).
 //
 //  Foundation only: checked in Tools/check-song-index.swift.
 //
@@ -30,10 +34,36 @@
 import Foundation
 
 enum PassageThemes {
+    /// One passage a song is made from.
+    struct Passage: Hashable {
+        /// Its book and chapter, as one key: 「시편 23편」.
+        let chapter: String
+        /// Its verses; nil for the whole chapter.
+        let verses: Set<Int>?
+        /// As shown with a lent theme: 「시편 23:1」.
+        let display: String
+
+        init(chapter: String, verses text: String?, display: String) {
+            self.chapter = chapter
+            self.verses = text.map(PassageThemes.verses)
+            self.display = display
+        }
+
+        /// The same verses: overlapping ones of one chapter, or the whole
+        /// chapter both.
+        func meets(_ other: Passage) -> Bool {
+            guard chapter == other.chapter else { return false }
+            switch (verses, other.verses) {
+            case (nil, nil): return true
+            case let (a?, b?): return !a.isDisjoint(with: b)
+            default: return false
+            }
+        }
+    }
+
     struct Song {
         let id: String
-        /// Its chapters, as shown: 「시편 18편」, 「요한계시록 5장」.
-        let chapters: [String]
+        let passages: [Passage]
         /// Themes known of it: confirmed, or the hymnal's or a publisher's.
         let facts: [String]
         /// Themes only read from its title or lyrics.
@@ -42,8 +72,21 @@ enum PassageThemes {
 
     struct Lent: Equatable {
         let theme: String
-        /// The chapter it came through.
-        let chapter: String
+        /// The song's own passage it came through: 「시편 23:1」.
+        let passage: String
+    }
+
+    /// 「1-6」「11,14」「1-3,5」 as verse numbers; empty for one not read,
+    /// which meets nothing.
+    static func verses(_ text: String) -> Set<Int> {
+        var out: Set<Int> = []
+        for part in text.split(separator: ",") {
+            let ends = part.split(whereSeparator: { "-–~".contains($0) })
+                .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            guard let first = ends.first, let last = ends.last, first <= last, last - first < 200 else { return [] }
+            out.formUnion(first...last)
+        }
+        return out
     }
 
     static let most = 2
@@ -68,29 +111,31 @@ enum PassageThemes {
     static func lend(_ songs: [Song]) -> [String: [Lent]] {
         var byChapter: [String: [Int]] = [:]
         for (i, song) in songs.enumerated() {
-            for chapter in Set(song.chapters) { byChapter[chapter, default: []].append(i) }
+            for chapter in Set(song.passages.map(\.chapter)) { byChapter[chapter, default: []].append(i) }
         }
         var out: [String: [Lent]] = [:]
         for (i, song) in songs.enumerated() {
             let own = Set(song.facts + song.suggested)
-            // theme → (facts, suggestions, the chapter with most behind it)
-            var support: [String: (facts: Int, read: Int, chapter: String, best: Int)] = [:]
-            for chapter in song.chapters.uniqued() {
-                var here: [String: (facts: Int, read: Int)] = [:]
-                for j in byChapter[chapter] ?? [] where j != i {
-                    for theme in Set(songs[j].facts) { here[theme, default: (0, 0)].facts += 1 }
-                    for theme in Set(songs[j].suggested).subtracting(songs[j].facts) { here[theme, default: (0, 0)].read += 1 }
+            // Each other song once, at the first of this song's passages
+            // it meets.
+            var mates: [(song: Int, at: String)] = []
+            let near = Set(song.passages.flatMap { byChapter[$0.chapter] ?? [] }).subtracting([i]).sorted()
+            for j in near {
+                if let at = song.passages.first(where: { mine in songs[j].passages.contains(where: mine.meets) }) {
+                    mates.append((j, at.display))
                 }
-                for (theme, count) in here where !own.contains(theme) {
-                    let weight = count.facts * 2 + count.read
-                    var total = support[theme] ?? (0, 0, chapter, weight)
-                    total.facts += count.facts
-                    total.read += count.read
-                    if weight > total.best || (weight == total.best && chapter < total.chapter) {
-                        total.best = weight
-                        total.chapter = chapter
-                    }
-                    support[theme] = total
+            }
+            // theme → (facts, readings, the passage with most behind it)
+            var support: [String: (facts: Int, read: Int, at: [String: Int])] = [:]
+            for mate in mates {
+                let other = songs[mate.song]
+                for theme in Set(other.facts) where !own.contains(theme) {
+                    support[theme, default: (0, 0, [:])].facts += 1
+                    support[theme, default: (0, 0, [:])].at[mate.at, default: 0] += 2
+                }
+                for theme in Set(other.suggested).subtracting(other.facts) where !own.contains(theme) {
+                    support[theme, default: (0, 0, [:])].read += 1
+                    support[theme, default: (0, 0, [:])].at[mate.at, default: 0] += 1
                 }
             }
             let lent = support
@@ -102,17 +147,13 @@ enum PassageThemes {
                     return a.value.facts != b.value.facts ? a.value.facts > b.value.facts : a.key < b.key
                 }
                 .prefix(most)
-                .map { Lent(theme: $0.key, chapter: $0.value.chapter) }
+                .map { theme, total in
+                    let at = total.at.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key ?? ""
+                    return Lent(theme: theme, passage: at)
+                }
             if !lent.isEmpty { out[song.id] = lent }
         }
         return out
-    }
-}
-
-private extension Array where Element: Hashable {
-    func uniqued() -> [Element] {
-        var seen: Set<Element> = []
-        return filter { seen.insert($0).inserted }
     }
 }
 
@@ -122,15 +163,23 @@ extension SongThemes {
     /// that is none of them — 「성도의 생애」, 「교회」, 「Praise」 — rather
     /// than a guess: a topic that says little lends nothing.
     static func theme(forTopic topic: String) -> Theme? {
-        if let theme = theme(forTag: topic) { return theme }
         let key = topic.trimmingCharacters(in: .whitespaces)
+        // A songbook's section, not what a song says: 「경배와 찬양」 holds
+        // every kind of song. As a leader's 태그 「예배」 is 경배; as a
+        // topic it is the section.
+        guard !sections.contains(key) else { return nil }
+        if let theme = theme(forTag: key) { return theme }
         return (topicThemes[key] ?? topicThemes[key.capitalized]).flatMap { byName[$0] }
     }
+
+    private static let sections: Set<String> = [
+        "경배와 찬양", "찬양과 경배", "예배", "찬양", "입례송", "Worship", "Praise", "Hymn", "Modern Hymn", "Singing"
+    ]
 
     private static let topicThemes: [String: String] = {
         var table: [String: String] = [:]
         let groups: [String: [String]] = [
-            "경배": ["찬양과 경배", "경배와 찬양", "입례송", "Adoration", "Worship", "Presence", "Throne", "Sanctuary"],
+            "경배": ["Adoration", "Presence", "Throne", "Sanctuary"],
             "영광": ["송영과 영창", "Glory", "Majesty", "Holiness", "Exaltation", "Kingship", "King", "Almighty",
                     "Worthiness", "Greatness", "Reign", "Crown", "His Name"],
             "사랑": ["Love", "Love Of God"],

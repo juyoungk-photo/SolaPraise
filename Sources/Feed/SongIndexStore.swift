@@ -167,7 +167,7 @@ final class SongIndexStore: ObservableObject {
                 }
                 for entry in built.entries where !entry.themes.isEmpty {
                     print("[SongIndex] \(entry.title) — \(entry.confirmedThemes) \(entry.suggestedThemes) key=\(entry.key?.name ?? "-")"
-                          + (entry.passageThemes.isEmpty ? "" : " lent=\(entry.passageThemes.map { "\($0.theme)·\($0.chapter)" })"))
+                          + (entry.passageThemes.isEmpty ? "" : " lent=\(entry.passageThemes.map { "\($0.theme)·\($0.passage)" })"))
                 }
             }
             #endif
@@ -295,7 +295,7 @@ extension SongIndex.Built {
         lendPassageThemes(catalog)
     }
 
-    /// Themes lent between songs of one passage (PassageThemes): every
+    /// Themes lent between songs of the same verses (PassageThemes): every
     /// catalog song made from a passage takes part — the team's songs with
     /// what the leader confirmed and the lyrics suggest, the rest with
     /// their hymnal topics and publisher themes — and the index's songs
@@ -307,13 +307,20 @@ extension SongIndex.Built {
         for song in catalog.songs {
             let passages = catalog.passages(song)
             guard !passages.isEmpty else { continue }
-            let chapters = passages.map { "\($0.koreanBook) \($0.chapter)\($0.isPsalms ? "편" : "장")" }
+            let spots = passages.map { passage in
+                PassageThemes.Passage(chapter: "\(passage.koreanBook) \(passage.chapter)\(passage.isPsalms ? "편" : "장")",
+                                      verses: passage.verses,
+                                      // 「시편 121편」, not the 「121장」 Passage says of a whole psalm.
+                                      display: passage.verses == nil
+                                          ? "\(passage.koreanBook) \(passage.chapter)\(passage.isPsalms ? "편" : "장")"
+                                          : passage.display)
+            }
             var (facts, suggested) = PassageThemes.themes(fromTopics: song.themes ?? [])
             for i in byCatalog[song.id] ?? [] {
                 facts += entries[i].confirmedThemes
                 suggested += entries[i].suggestedThemes
             }
-            songs.append(PassageThemes.Song(id: song.id, chapters: chapters, facts: facts, suggested: suggested))
+            songs.append(PassageThemes.Song(id: song.id, passages: spots, facts: facts, suggested: suggested))
         }
         for (id, lent) in PassageThemes.lend(songs) {
             for i in byCatalog[id] ?? [] {

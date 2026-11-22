@@ -154,7 +154,7 @@ enum SongIndex {
         var suggestedThemes: [String] = []
         /// 태그 that are neither a theme nor a place: 「찬송가」.
         var otherTags: [String] = []
-        /// Themes lent by songs made from the same passage (PassageThemes),
+        /// Themes lent by songs made from the same verses (PassageThemes),
         /// not already its own — a suggestion, said with where it came from.
         var passageThemes: [PassageThemes.Lent] = []
         var slots: Set<Slot> = []
