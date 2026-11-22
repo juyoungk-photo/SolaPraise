@@ -208,6 +208,7 @@ struct SongPageView: View {
                 if let pace = entry.tempo { SongTag(text: pace.rawValue, tint: pace.tint) }
                 ForEach(entry.slots.sorted { $0.rawValue < $1.rawValue }) { SongTag(text: $0.rawValue) }
                 ForEach(entry.confirmedThemes, id: \.self) { SongTag(text: $0, tint: .primary) }
+                ForEach(entry.hymnThemes, id: \.self) { SongTag(text: "\($0) · 찬송가", tint: .primary) }
                 ForEach(entry.otherTags, id: \.self) { SongTag(text: $0, tint: .primary) }
                 ForEach(entry.suggestedThemes, id: \.self) { SongTag(text: $0, suggested: true, tint: .primary) }
                 // Lent by songs of the same passage: said with the passage.

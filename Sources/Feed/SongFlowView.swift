@@ -175,7 +175,7 @@ struct SongFlowView: View {
                             SongTag(text: entry.key?.name ?? "키 ?", tint: entry.key == nil ? .secondary : .accentColor)
                             SongTag(text: entry.tempo?.rawValue ?? "빠르기 ?", tint: entry.tempo?.tint ?? .secondary)
                             ForEach(entry.themes.prefix(2), id: \.self) {
-                                SongTag(text: $0, suggested: !entry.confirmedThemes.contains($0))
+                                SongTag(text: $0, suggested: !entry.statedThemes.contains($0))
                             }
                         }
                     }

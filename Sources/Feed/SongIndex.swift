@@ -157,6 +157,10 @@ enum SongIndex {
         /// Themes lent by songs made from the same verses (PassageThemes),
         /// not already its own — a suggestion, said with where it came from.
         var passageThemes: [PassageThemes.Lent] = []
+        /// Its own hymnal topics as themes — 「평안과 위로」 is 위로 — for a
+        /// hymn the catalog knows (SongIndexStore.lend). The hymnal's word,
+        /// not the leader's: shown plainly, said to be the hymnal's.
+        var hymnThemes: [String] = []
         var slots: Set<Slot> = []
         /// The days of the services it was in, oldest first.
         var sung: [Date] = []
@@ -173,7 +177,9 @@ enum SongIndex {
         /// knows it under any of its titles.
         var catalogID: String?
 
-        var themes: [String] { confirmedThemes + suggestedThemes + passageThemes.map(\.theme) }
+        var themes: [String] { confirmedThemes + hymnThemes + suggestedThemes + passageThemes.map(\.theme) }
+        /// Themes said by someone — the leader or the hymnal — not read.
+        var statedThemes: [String] { confirmedThemes + hymnThemes }
         /// Every theme not confirmed: read from it, or lent by its passage.
         var unconfirmedThemes: [String] { suggestedThemes + passageThemes.map(\.theme) }
         /// The key to choose it by: the team's, else the song's own, else
@@ -879,7 +885,9 @@ extension SongIndex.Built {
                 .map { name, list in
                     let confirmed = list.filter { $0.confirmedThemes.contains(name) || $0.otherTags.contains(name) }.count
                     let lent = list.filter { $0.passageThemes.contains { $0.theme == name } }.count
+                    let hymnal = list.filter { $0.hymnThemes.contains(name) }.count
                     var subtitle = confirmed > 0 ? "\(list.count)곡 · 확정 \(confirmed)" : "\(list.count)곡 · 제안"
+                    if hymnal > 0 { subtitle += " · 찬송가 \(hymnal)" }
                     if lent > 0 { subtitle += " · 말씀으로 \(lent)" }
                     return Shelf(title: name, subtitle: subtitle, entries: ranked(list, now: now))
                 }

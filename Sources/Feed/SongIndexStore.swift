@@ -167,6 +167,7 @@ final class SongIndexStore: ObservableObject {
                 }
                 for entry in built.entries where !entry.themes.isEmpty {
                     print("[SongIndex] \(entry.title) — \(entry.confirmedThemes) \(entry.suggestedThemes) key=\(entry.key?.name ?? "-")"
+                          + (entry.hymnThemes.isEmpty ? "" : " hymn=\(entry.hymnThemes)")
                           + (entry.passageThemes.isEmpty ? "" : " lent=\(entry.passageThemes.map { "\($0.theme)·\($0.passage)" })"))
                 }
             }
@@ -290,6 +291,15 @@ extension SongIndex.Built {
                     entries[i].confirmedThemes.append(theme.name)
                     entries[i].suggestedThemes.removeAll { $0 == theme.name }
                 }
+            }
+            // A hymn's own topics: 「평안과 위로」 is 위로. Not what the
+            // leader confirmed, and not read either: the hymnal says it.
+            if catalog.hymnalNumber(song) != nil {
+                let topics = PassageThemes.themes(fromTopics: song.themes ?? [])
+                let confirmed = entries[i].confirmedThemes
+                let said = (topics.facts + topics.read).filter { !confirmed.contains($0) }
+                entries[i].hymnThemes = said
+                entries[i].suggestedThemes.removeAll { said.contains($0) }
             }
         }
         lendPassageThemes(catalog)

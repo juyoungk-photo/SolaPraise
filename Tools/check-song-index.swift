@@ -457,6 +457,15 @@ expect(!SongIndex.sameSong("새벽의 노래", nil, "바람의 기도", nil), "d
                && !withLent.entries[0].confirmedThemes.contains("신뢰"), "a lent theme is a theme, never a confirmed one")
         expect(withLent.shelves(.theme).first { $0.title == "신뢰" }?.subtitle?.contains("말씀으로 1") == true,
                "the 주제 shelf says how many came by a passage")
+        var hymn = SongIndex.build(notes: [], services: [
+            SongIndex.Service(date: day("2026-03-01"), songs: [.init(title: "새벽의 노래")]),
+        ], videos: [])
+        hymn.entries[0].hymnThemes = ["위로"]
+        expect(hymn.entries[0].themes == ["위로"] && hymn.entries[0].statedThemes == ["위로"]
+               && hymn.entries[0].unconfirmedThemes.isEmpty && hymn.entries[0].confirmedThemes.isEmpty,
+               "a hymn's own topic is a theme said, neither the leader's nor a suggestion")
+        expect(hymn.shelves(.theme).first { $0.title == "위로" }?.subtitle?.contains("찬송가 1") == true,
+               "the 주제 shelf says how many the hymnal gave")
 
         if failures == 0 { print("all song index checks passed") } else { print("\(failures) failed"); exit(1) }
     }
