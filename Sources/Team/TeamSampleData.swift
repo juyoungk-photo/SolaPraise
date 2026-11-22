@@ -169,6 +169,12 @@ enum TeamSampleData {
             let past = service.date < calendar.startOfDay(for: Date())
             plans[calendar.startOfDay(for: service.date)] = past ? plan + [carried] : plan
         }
+        // A 콘티 received as a PDF: the services to come have no 순서 yet.
+        if DebugHarness.importContiPath != nil {
+            for service in services where service.date >= calendar.startOfDay(for: Date()) {
+                plans[calendar.startOfDay(for: service.date)] = []
+            }
+        }
 
         // What the church office has filled in so far. Deliberately partial:
         // the nearest Sunday has both, the next has only a 설교제목, and the

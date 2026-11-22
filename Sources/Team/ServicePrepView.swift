@@ -231,6 +231,13 @@ struct ServicePrepView: View {
     @State private var publishBusy = false
     @State private var publishNote: String?
     @State private var assigningConti: (file: Attachment, service: TeamService)?
+    /// 「받은 콘티 PDF로 순서 만들기」: the service a file is being picked for,
+    /// the file read into songs, and whether it is being read.
+    @State private var importPicking: TeamService?
+    @State private var importJob: ContiImportJob?
+    @State private var readingImport = false
+    @State private var importNote: String?
+    @State private var confirming = false
     @State private var confirmTidy = false
     @State private var tidying = false
     @State private var tidyNote: String?
@@ -321,6 +328,11 @@ struct ServicePrepView: View {
             .task(id: aheadKey) { await readAheadComing() }
             .task {
                 #if DEBUG
+                // 「받은 콘티 PDF로 순서 만들기」 as if the file were picked.
+                if let path = DebugHarness.importContiPath {
+                    try? await Task.sleep(for: .seconds(2))
+                    if let next = team.upcoming { await readImport(URL(fileURLWithPath: path), for: next) }
+                }
                 if DebugHarness.openStand,
                    let first = team.services.first(where: { Calendar.current.isDateInToday($0.date) }) ?? team.services.first {
                     // Give the folder a moment to be read, then open as a tap would.
@@ -457,6 +469,20 @@ struct ServicePrepView: View {
                     ContiPagesSheet(attachment: entry.file,
                                     songs: team.plan(for: entry.service).filter { $0.kind == .song }.map(\.title))
                         .environmentObject(team)
+                }
+            }
+            .fileImporter(isPresented: Binding(get: { importPicking != nil }, set: { if !$0 { importPicking = nil } }),
+                          allowedContentTypes: [.pdf]) { result in
+                guard let service = importPicking, case .success(let url) = result else { return }
+                importPicking = nil
+                Task { await readImport(url, for: service) }
+            }
+            .sheet(item: $importJob) { job in
+                if let sheetId {
+                    ContiImportSheet(job: job, sheetId: sheetId)
+                        .environmentObject(team)
+                        .environmentObject(auth)
+                        .environmentObject(planning)
                 }
             }
             .sheet(item: $recording) { service in
@@ -1395,6 +1421,26 @@ struct ServicePrepView: View {
 
             }
 
+            // Songs from a 콘티 someone else made, not yet confirmed.
+            let unconfirmed = items.filter { $0.kind == .song && ToConfirm.isMarked($0.notes) }
+            if !unconfirmed.isEmpty {
+                HStack(spacing: 10) {
+                    Label("받은 콘티에서 온 곡 \(unconfirmed.count)곡이 확인 중입니다", systemImage: "exclamationmark.circle")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                    Spacer(minLength: 0)
+                    if canImportConti(service) {
+                        if confirming {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Button("모두 확인") { Task { await confirmAll(unconfirmed, in: service) } }
+                                .font(.footnote.weight(.semibold))
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                }
+            }
+
             // No 「찬양 이어 듣기」: a song's own ▶ already plays the whole set
             // from that song on, as a playlist (play(_:in:videoId:)).
 
@@ -1586,7 +1632,7 @@ struct ServicePrepView: View {
     /// The notes less the 헌금송 and 헌신찬양 marks and the 진행 (shown on
     /// the 악보, not on the 순서 line), or nil when that is all they held.
     static func notesWithoutMarks(_ item: PlanItem) -> String? {
-        guard var rest = SongForm.read(notes: item.offering.rest).rest else { return nil }
+        guard var rest = SongForm.read(notes: ToConfirm.without(item.offering.rest)).rest else { return nil }
         rest = rest.replacingOccurrences(of: #"헌신\s*찬양"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "·,/|-")))
         return rest.isEmpty ? nil : rest
@@ -1658,7 +1704,7 @@ struct ServicePrepView: View {
                     // right after the key, in the same text: a line of its
                     // own pushed every 순서 down for two words. Changed in
                     // 곡 정보, which the title opens.
-                    Text("\(Text(parts.title).font(.subheadline.weight(.medium)))\(key)\(songRole(item))\(lastWeekMark(item, in: service))")
+                    Text("\(Text(parts.title).font(.subheadline.weight(.medium)))\(key)\(songRole(item))\(toConfirmMark(item))\(lastWeekMark(item, in: service))")
                         .fixedSize(horizontal: false, vertical: true)
                     let details = songDetails(person: item.person,
                                               details: (parts.hymn.map { ["찬송가 \($0)장"] } ?? []) + parts.meta)
@@ -1801,7 +1847,23 @@ struct ServicePrepView: View {
         // Two choices, on the right under the songs and drawn like
         // each song's 악보: the service's 콘티 — every version, the folder,
         // the ways to add or make one — and the whole set on the stand.
-        if team.plan(for: service).contains(where: { $0.kind == .song }) {
+        if !team.plan(for: service).contains(where: { $0.kind == .song }) {
+            // No songs yet: the 콘티 menu alone, for a 콘티 received as a PDF.
+            if canImportConti(service) {
+                VStack(alignment: .trailing, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Spacer(minLength: 0)
+                        if readingImport { ProgressView().controlSize(.small) }
+                        contiMenu(service, contis: contis, built: built, pieces: pieces)
+                    }
+                    Text(readingImport ? "받은 콘티를 읽는 중…" : importNote ?? "다른 곳에서 받은 콘티 PDF가 있으면 「콘티」에서 순서를 만들 수 있습니다.")
+                        .font(.caption2)
+                        .foregroundStyle(importNote == nil ? Color.secondary : Color.red)
+                        .multilineTextAlignment(.trailing)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        } else {
             VStack(alignment: .trailing, spacing: 6) {
                 // After the service, the songs outlive the 콘티 — next
                 // week's overwrites this one: kept in the archive playlist
@@ -1951,6 +2013,14 @@ struct ServicePrepView: View {
         let shared = versions.first { !$0.files.isEmpty }
         return Menu {
             Section {
+                // A 콘티 another 부서 made, sent as one PDF: its songs read
+                // into the 순서, 확인 중 until confirmed (ContiImportSheet).
+                if canImportConti(service) {
+                    Button { importPicking = service } label: {
+                        Label("받은 콘티 PDF로 순서 만들기", systemImage: "doc.viewfinder")
+                    }
+                    .disabled(readingImport)
+                }
                 if moved {
                     Button {
                         publishing = service
@@ -2514,6 +2584,54 @@ struct ServicePrepView: View {
     /// (on any of their devices), or a leader when the Members tab names
     /// them. Before anything is put up, everyone is — it is all in the
     /// making.
+    /// Whoever may change this 콘티, before the service.
+    private func canImportConti(_ service: TeamService) -> Bool {
+        !team.isReadOnly && team.mayEditConti(service) && !hasHappened(service) && sheetId != nil
+    }
+
+    /// A picked 콘티 PDF read into songs, then shown (ContiImportSheet).
+    private func readImport(_ url: URL, for service: TeamService) async {
+        importNote = nil
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else { importNote = "파일을 열 수 없습니다."; return }
+        // The app's own 콘티 is never taken back as charts.
+        if ContiPages.isBuilt(data: data) { importNote = "이 앱이 만든 콘티 PDF입니다. 받은 콘티가 아닙니다."; return }
+        readingImport = true
+        defer { readingImport = false }
+        // The team's names for its songs, so a page's title is written the
+        // way the team writes it.
+        var titles: [String] = []
+        for list in team.plans.values { for item in list where item.kind == .song { titles.append(item.title) } }
+        for list in team.songs.values { for song in list { titles.append(song.title) } }
+        let known = Array(Set(titles))
+        guard let result = await ContiImportReader.read(data: data, teamTitles: known), !result.songs.isEmpty else {
+            importNote = "PDF에서 곡을 읽지 못했습니다."
+            return
+        }
+        importJob = ContiImportJob(service: service, data: data, name: url.lastPathComponent, result: result)
+    }
+
+    /// 「확인 중」 after the title: a song from a 콘티 someone else made.
+    private func toConfirmMark(_ item: PlanItem) -> Text {
+        guard item.kind == .song, ToConfirm.isMarked(item.notes) else { return Text("") }
+        return Text("   확인 중").font(.caption.weight(.semibold)).foregroundStyle(.orange)
+    }
+
+    /// Every 확인 중 song confirmed: the mark taken off each, one by one.
+    private func confirmAll(_ items: [PlanItem], in service: TeamService) async {
+        guard let sheetId else { return }
+        confirming = true
+        defer { confirming = false }
+        for item in items {
+            if let failure = await team.editPlanSong(item, in: service, title: item.title, key: item.key,
+                                                     confirming: true, sheetId: sheetId) {
+                importNote = failure
+                return
+            }
+        }
+    }
+
     private func isPreparer(_ service: TeamService) -> Bool {
         // Only someone playing in it prepares it at all — before v1 it was
         // anyone with the sheet (audit 2026-11-20).

@@ -128,6 +128,12 @@ enum SheetAudit {
             out += contiDrift(contis, songs: input.songs, plan: input.plan, today: input.today)
         }
         if let plan = input.plan, let songs = input.songs { out += songsHiddenByPlan(songs: songs, plan: plan, today: input.today) }
+        if let songs = input.songs {
+            out += unconfirmedPast(songs, tab: "Songs", titles: ["title", "곡", "곡명", "찬양"], today: input.today)
+        }
+        if let plan = input.plan {
+            out += unconfirmedPast(plan, tab: "Plan", titles: ["title", "내용", "순서"], today: input.today)
+        }
         if let contis = input.contis { out += contiChecks(contis, today: input.today) }
         return out.sorted { $0.severity != $1.severity ? $0.severity > $1.severity : $0.id < $1.id }
     }
@@ -658,6 +664,30 @@ enum SheetAudit {
             let title = cell(cells, titleColumn)
             return title.isEmpty ? nil : (offset + 1, day, title)
         }
+    }
+
+    /// Songs still 「확인 중」 (ToConfirm) on a service already held: a
+    /// 콘티 received as a PDF whose songs were never confirmed — the 순서
+    /// the team sang still says it was not settled. A note, not a warning:
+    /// nothing goes wrong, the record only reads unsure.
+    private static func unconfirmedPast(_ rows: [[String]], tab: String, titles: [String],
+                                        today: Date) -> [Finding] {
+        guard let header = rows.first,
+              let notesColumn = TeamSheet.column(header, ["notes", "note", "비고", "메모"]),
+              let titleColumn = TeamSheet.column(header, titles) else { return [] }
+        let dateColumn = TeamSheet.column(header, ["date", "날짜"]) ?? 0
+        var days: Set<Date> = []
+        var names: [String] = []
+        for cells in rows.dropFirst() where ToConfirm.isMarked(cell(cells, notesColumn)) {
+            guard let day = TeamSheet.day(cell(cells, dateColumn)), day < today else { continue }
+            days.insert(day)
+            names.append(cell(cells, titleColumn))
+        }
+        guard !names.isEmpty else { return [] }
+        return [.init(id: "\(tab.lowercased()).unconfirmedPast", severity: .note, area: "\(tab) 탭",
+                      title: "지난 예배에 아직 「확인 중」인 곡 \(names.count)곡 (\(days.count)번의 예배)",
+                      detail: names.prefix(4).joined(separator: ", ")
+                        + " — 받은 콘티로 만든 순서를 확인하지 않은 채 예배가 지났습니다. 실제로 부른 곡이면 비고의 「확인 중」을 지워 주세요.")]
     }
 
     private static func planSameSongTwice(_ plan: [[String]]) -> [Finding] {
