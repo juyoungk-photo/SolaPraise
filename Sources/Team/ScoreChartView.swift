@@ -17,11 +17,15 @@
 //  repeats (𝄆 𝄇), and 가사 고치기 on a line, which corrects the staff it
 //  was read from.
 //
-//  Same on both devices; each sets the bars out for the width it has
-//  (ChordProSheet.reflow, .draw) — four to a line, two on a phone where
-//  four do not fit — on columns that fill the width, the page's block in
-//  the middle of the screen, and up and down too when it is short of it.
-//  A screen with the width for two columns sets the sections side by side.
+//  Same on both devices; each breaks lines by bars for the width it has
+//  (ChordProSheet.reflow) — four to a line, eight for a long phrase, two
+//  on a phone where four do not fit. A sung line is drawn as a sentence
+//  (ChordProSheet.draw): words at their usual spacing, chords over their
+//  syllables, no barline through the words — read as easily as a printed
+//  chord sheet, at the cost of bars standing under bars. Lines of chords
+//  alone keep their bars. The block stands in the middle of the screen,
+//  and up and down too when it is short of it. A screen with the width
+//  for two columns sets the sections side by side.
 //
 
 import SwiftUI
@@ -162,7 +166,7 @@ struct ScoreChartView: View {
                 }
             }
             // The chorus set off by a bar down its side, as ChordPro prints
-            // it — out in the margin, so its bars stand under the verse's.
+            // it — out in the margin, so its words start where the verse's do.
             .overlay(alignment: .leading) {
                 if section.kind == .chorus {
                     RoundedRectangle(cornerRadius: 1.5).fill(Color.accentColor.opacity(0.6)).frame(width: 3)
@@ -207,9 +211,10 @@ struct ScoreChartView: View {
                     .font(lyricFont)
                     .foregroundStyle(.white.opacity(0.6))
                     .fixedSize()
-                    // On the words' row; a line of chords has only theirs.
-                    .frame(height: line.isInstrumental ? chordHeight : nil, alignment: .bottomLeading)
-                    .offset(x: mark.x, y: line.isInstrumental ? 0 : lyricTop)
+                    // On the words' row; a line of chords has only theirs,
+                    // and a repeat starting inside a word goes up there too.
+                    .frame(height: line.isInstrumental || mark.overChords ? chordHeight : nil, alignment: .bottomLeading)
+                    .offset(x: mark.x, y: line.isInstrumental || mark.overChords ? 0 : lyricTop)
             }
         }
         .frame(width: drawn.width, height: height, alignment: .topLeading)

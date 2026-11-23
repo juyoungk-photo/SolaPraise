@@ -209,16 +209,19 @@ struct CheckChordPro {
         let tight = ChordProSheet.song(systems: printed, chord: { names[$0] }, width: 170)
         expect(tight.sections.flatMap(\.lines).map(\.bars), [2, 2, 2, 1], "two to a line where four do not fit")
 
-        // Set out on columns: a bar stands under the bar above it, all of
-        // it inside the width, and no chord runs into the next.
+        // Drawn: a sung line reads as a sentence — words at their usual
+        // spacing, no barline through them, the pickup flowing into its bar
+        // (user 2026-11-22: 「주님 뜻 | 대로」 did not read). All of it inside
+        // the width, and no chord runs into the next.
         let metrics = ChordProSheet.Metrics(lyric: { CGFloat($0.count) * 18 }, chord: { CGFloat($0.count) * 12 },
                                             mark: 10, wordGap: 8, chordGap: 10, barPad: 6)
         func drawnChecks(_ lines: [ChordProSheet.Line], width: CGFloat, _ what: String) {
             let drawn = ChordProSheet.draw([lines], width: width, barLimit: 170, metrics: metrics)[0]
-            let full = drawn.filter { $0.line.bars == drawn[0].line.bars }
-            expect(Set(full.map(\.barlines)).count, 1, "\(what): barlines line up")
             for line in drawn {
                 if line.width > width + 0.5 { failures += 1; print("FAIL: \(what): wider than the screen: \(line.width)") }
+                if !line.line.isInstrumental, !line.barlines.isEmpty {
+                    failures += 1; print("FAIL: \(what): a barline through the words")
+                }
                 let chords = line.items.filter { $0.chord != nil }
                 for (one, next) in zip(chords, chords.dropFirst()) where next.x - one.x < CGFloat(one.chord!.count) * 12 + 10 - 0.01 {
                     failures += 1
@@ -229,35 +232,59 @@ struct CheckChordPro {
                     failures += 1
                     print("FAIL: \(what): \(one.text) runs into \(next.text)")
                 }
+                expect(ChordProSheet.naturalWidth(line.line.words, metrics: metrics), line.width,
+                       "\(what): a line measured as it is drawn")
             }
         }
         drawnChecks(sheetLines, width: 700, "four bars, wide")
         let narrowDrawn = ChordProSheet.song(systems: printed, chord: { names[$0] }, width: 370, measure: { ChordProSheet.naturalWidth($0, metrics: metrics) })
         drawnChecks(narrowDrawn.sections.flatMap(\.lines), width: 370, "a phone")
-        let fills = ChordProSheet.draw([sheetLines], width: 700, barLimit: 170, metrics: metrics)[0]
-        expect(Array(fills[0].barlines.prefix(fills[1].barlines.count)), fills[1].barlines, "the short line on the same columns")
-        if (fills.first?.width ?? 0) < 600 { failures += 1; print("FAIL: columns should fill the room: \(fills[0].width)") }
-        // A part in twos fills the width, though the song's other part is in
-        // fours; a part of one line keeps the song's measure.
+        // 「하늘 나|[G]라로」: the pickup and its bar one word, touching; the
+        // next word one word-gap on, not spread to fill a bar.
+        let flowed = ChordProSheet.draw([sheetLines], width: 700, barLimit: 170, metrics: metrics)[0][0]
+        let sung = flowed.items.filter { !$0.text.isEmpty }
+        expect(sung.prefix(3).map(\.text), ["하늘", "나", "라로"], "the pickup first, then its bar")
+        expect(sung[1].x, sung[0].x + 2 * 18 + 8, "one word-gap between the pickup's words")
+        expect(sung[2].x, sung[1].x + 18, "the pickup runs into its bar's syllable with no gap: 나라로")
+        expect(flowed.width < 400, true, "a sung line as wide as its words, not the room: \(flowed.width)")
+        // A repeat starting inside a word: 「주님 뜻|𝄆[G]대로」 keeps 뜻대로
+        // whole, the sign in the chords' row just before its chord.
+        let repeated = ChordProSheet.Line(words: [
+            ChordProSheet.Word(pieces: [ChordProSheet.Piece(chord: nil, text: "주님", bar: 0)]),
+            ChordProSheet.Word(pieces: [ChordProSheet.Piece(chord: nil, text: "뜻", bar: 0),
+                                        ChordProSheet.Piece(chord: "G", text: "대로", bar: 1, repeatStart: true)]),
+        ], system: 0, firstBar: 1, bars: 1)
+        let repeatDrawn = ChordProSheet.draw([[repeated]], width: 700, barLimit: 170, metrics: metrics)[0][0]
+        expect(repeatDrawn.items.map(\.x), [0, 44, 62], "뜻대로 touching though the repeat starts between")
+        expect(repeatDrawn.marks, [ChordProSheet.Drawn.Mark(symbol: "𝄆", x: 48, overChords: true)],
+               "the repeat sign over the words, just before G")
+        // A chord over no word holds the next word back only as far as the
+        // chord needs: 「가네 [D] | 구름」, not a bar's width.
+        let heldLine = ChordProSheet.Line(words: [
+            ChordProSheet.Word(pieces: [ChordProSheet.Piece(chord: "G", text: "가네", bar: 0),
+                                        ChordProSheet.Piece(chord: "D7", text: "", bar: 0)]),
+            ChordProSheet.Word(pieces: [ChordProSheet.Piece(chord: nil, text: "구름", bar: 1)]),
+        ], system: 0, firstBar: 0, bars: 2)
+        let heldItems = ChordProSheet.draw([[heldLine]], width: 700, barLimit: 170, metrics: metrics)[0][0].items
+        expect(heldItems.map(\.x), [0, 36, 8 + 36 + 24], "chord after the word, the next word just past it")
+
+        // Lines of chords alone are counted in bars: they keep barlines, on
+        // one set of columns, as wide as the sung lines.
         func measured(_ chords: Int, _ count: Int, from start: Int) -> [ChordProSheet.Line] {
             let words = (0..<count).map { k in
-                ChordProSheet.Word(pieces: [ChordProSheet.Piece(chord: "G", text: String(repeating: "가", count: chords), bar: start + k)])
+                ChordProSheet.Word(pieces: [ChordProSheet.Piece(chord: "G", text: "", bar: start + k)])
             }
             return stride(from: 0, to: count, by: count / 2).map { k in
                 ChordProSheet.Line(words: Array(words[k..<(k + count / 2)]), system: 0, firstBar: start + k, bars: count / 2)
             }
         }
-        let inFours = measured(1, 8, from: 0), inTwos = measured(1, 4, from: 8)
-        let mixed2 = ChordProSheet.draw([inFours, inTwos], width: 700, barLimit: 400, metrics: metrics)
-        expect(mixed2[0].map(\.width), [700, 700], "fours fill the width")
-        expect(mixed2[1].map(\.width), [700, 700], "twos fill it too")
-        let intro2 = ChordProSheet.draw([[inTwos[0]], inFours], width: 700, barLimit: 400, metrics: metrics)
-        expect(intro2[0][0].barlines, Array(intro2[1][0].barlines.prefix(3)), "a part of one line on the fours' columns")
-        let threeBars = ChordProSheet.Line(words: (0..<3).map { k in
-            ChordProSheet.Word(pieces: [ChordProSheet.Piece(chord: "G", text: String(repeating: "가", count: 18), bar: 20 + k)])
-        }, system: 0, firstBar: 20, bars: 3)
-        let oddLast = ChordProSheet.draw([[inTwos[0]], inTwos, [threeBars]], width: 700, barLimit: 400, metrics: metrics)
-        expect(oddLast[0][0].barlines, oddLast[1][0].barlines, "an intro on the verse's columns, whatever a one-line part's count")
+        let introLines = measured(1, 8, from: 0), interlude = measured(1, 4, from: 30)
+        let barred = ChordProSheet.draw([introLines, sheetLines, interlude], width: 700, barLimit: 170, metrics: metrics)
+        expect(barred[0].map(\.barlines.count), [5, 5], "an intro's four bars, five barlines")
+        expect(barred[0][0].barlines, barred[0][1].barlines, "the intro's lines on the same columns")
+        expect(Array(barred[0][0].barlines.prefix(3)), barred[2][0].barlines, "an interlude on the intro's columns")
+        let widest = barred[1].map(\.width).max() ?? 0
+        expect(abs(barred[0][0].width - widest) < 0.5, true, "the intro as wide as the sung lines: \(barred[0][0].width) vs \(widest)")
         // A bar too wide for the screen on its own still shows every word.
         let huge = ChordProSheet.song(systems: [bars((0..<12).map { at(0.1 + CGFloat($0) * 0.02, $0 == 0 ? g : nil, "가\($0)") })],
                                       chord: { names[$0] }, width: 100)

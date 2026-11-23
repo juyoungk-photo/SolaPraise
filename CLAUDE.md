@@ -65,12 +65,16 @@ found by the user rather than by me:
   모드, swiping scrolls as usual.
   The 코드표 is the exception: it is read down, so one finger up or down
   scrolls it even in 연주 모드, and its key is the buttons'.
-- **The 코드표 is set out in bars:** four to a line, or eight where a phrase
-  runs that long, plus the pickup in a column of its own; two to a line
-  throughout a part that has no room for four. Bars stand under the bars
-  above them, the columns fill the width and the block is centred. A screen
-  with the width for two columns sets the sections side by side, read
-  across and then down. Which lines come out is judged by
+- **The 코드표 breaks its lines by bars and reads as sentences:** four bars
+  to a line, or eight where a phrase runs that long, the pickup leading
+  in; two to a line throughout a part that has no room for four. A sung
+  line is drawn as a printed chord sheet is — words at their usual
+  spacing, chords over their syllables, pushed apart only where chords
+  need the room, no barline through the words; bars standing under bars
+  was given up for this (user, 2026-11-22). Lines of chords alone (intro,
+  interlude) keep their bars, on one set of columns. The block is
+  centred. A screen with the width for two columns sets the sections side
+  by side, read across and then down. Which lines come out is judged by
   `Tools/bench-chord-chart.swift`.
 - **Nothing heavy starts by itself in 연주 모드** — except a 예배's own
   charts, which are read *ahead* so its 연주 모드 never waits: the coming

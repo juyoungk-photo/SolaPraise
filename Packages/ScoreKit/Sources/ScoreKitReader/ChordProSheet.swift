@@ -560,10 +560,12 @@ public enum ChordProSheet {
             && !word.repeatEnd && !closing.contains(ending ?? "")
     }
 
-    /// A line of these words as a screen with these sizes draws it, each bar
-    /// at its narrowest.
+    /// A line of these words as a screen with these sizes draws it: a sung
+    /// line as it flows, a line of chords alone in bars at their narrowest.
     public static func naturalWidth(_ words: [Word], metrics: Metrics) -> CGFloat {
-        let line = Line(words: words, system: 0, firstBar: words.first?.pieces.first?.bar, bars: 0)
+        let bars = words.flatMap(\.pieces).map(\.bar)
+        let line = Line(words: words, system: 0, firstBar: bars.min(), bars: (bars.max() ?? 0) - (bars.min() ?? 0) + 1)
+        guard line.isInstrumental else { return flowing(line, metrics: metrics).width }
         return barEntries(line).reduce(0) { $0 + placed($1, metrics: metrics, gap: metrics.wordGap).width + metrics.barPad * 2 }
     }
 
@@ -640,6 +642,9 @@ public enum ChordProSheet {
         public struct Mark: Equatable {
             public var symbol: String
             public var x: CGFloat
+            /// In the chords' row rather than the words': a repeat that
+            /// starts inside a word, 「뜻𝄆대로」, kept out of the word.
+            public var overChords = false
         }
         public var line: Line
         public var items: [Item] = []
@@ -679,14 +684,21 @@ public enum ChordProSheet {
 
     /// A bar's pieces from its left edge, each chord clear of the one before
     /// and any word clear of a chord over no word. `gap` between words.
-    private static func placed(_ entries: [Entry], metrics: Metrics, gap: CGFloat)
+    /// `hang`: a repeat's start goes in the chords' row, just before its
+    /// chord and over the words before it where there is room, so a word
+    /// it starts inside stays whole.
+    private static func placed(_ entries: [Entry], metrics: Metrics, gap: CGFloat, hang: Bool = false)
         -> (xs: [CGFloat], marks: [Drawn.Mark], width: CGFloat) {
         var xs: [CGFloat] = []
         var marks: [Drawn.Mark] = []
         var lyricEnd: CGFloat = 0, chordEnd: CGFloat = 0
         for (index, entry) in entries.enumerated() {
             var x = lyricEnd + (entry.startsWord && index > 0 ? gap : 0)
-            if entry.repeatStart {
+            if entry.repeatStart, hang {
+                x = max(x, chordEnd + metrics.mark + 4)
+                marks.append(Drawn.Mark(symbol: "𝄆", x: x - metrics.mark - 4, overChords: true))
+                chordEnd = max(chordEnd, x)
+            } else if entry.repeatStart {
                 marks.append(Drawn.Mark(symbol: "𝄆", x: x))
                 x += metrics.mark + 4
             }
@@ -747,33 +759,26 @@ public enum ChordProSheet {
         return (pickup, Array(bars.prefix(drawnBars)))
     }
 
-    /// Parts' lines set out. One set of columns for the whole song, so a bar
-    /// stands under the bar above it; failing that, one for each part, its
-    /// first barline still where the song's is; failing that, a line's own.
+    /// Parts' lines set out. A sung line reads as a sentence: its words one
+    /// after another at their usual spacing, each chord over the syllable it
+    /// is played on, the words pushed apart only where chords need the room
+    /// (user, 2026-11-22, from a chord sheet that "reads naturally, giving
+    /// up a little of the bar-by-bar accuracy"). Bars still decide where a
+    /// line breaks; no barline cuts through the words, and nothing is spread
+    /// to a grid. A line of chords alone — an intro, an interlude — is
+    /// counted in bars, so it keeps them: one set of columns for all of
+    /// them, as wide as the sung lines.
     public static func draw(_ parts: [[Line]], width: CGFloat, barLimit: CGFloat, metrics: Metrics) -> [[Drawn]] {
         let all = parts.flatMap { $0 }
-        // A full line: what the parts of several lines run to — not a last
-        // part's odd three.
-        let full = parts.filter { $0.count > 1 }.flatMap { $0 }.map(\.bars).max() ?? all.map(\.bars).max() ?? 0
-        func set(_ lines: [Line], pickup: CGFloat = 0, count: Int) -> (pickup: CGFloat, bars: [CGFloat])? {
-            columns(lines, pickup: pickup, count: count, width: width, barLimit: barLimit, metrics: metrics)
-        }
-        let pickups = all.filter { $0.firstBar != nil }.compactMap { line -> CGFloat? in
-            let lead = barEntries(line, bars: line.bars)[0]
-            return lead.isEmpty ? nil : placed(lead, metrics: metrics, gap: metrics.wordGap).width + metrics.barPad
-        }
-        let pickup = pickups.max() ?? 0
-        // What a part of several lines has as its line: a part in twos where
-        // the rest are in fours fills the width too. A part of one line — an
-        // intro — keeps the full line's measure.
-        func measureOf(_ lines: [Line]) -> Int { lines.count > 1 ? (lines.map(\.bars).max() ?? full) : full }
-        let song = Set(parts.filter { $0.count > 1 }.map(measureOf)).count <= 1 ? set(all, count: full) : nil
+        let counted = all.filter { $0.isInstrumental && $0.firstBar != nil }
+        let sung = all.filter { !($0.isInstrumental && $0.firstBar != nil) }.map { flowing($0, metrics: metrics).width }
+        let count = counted.map(\.bars).max() ?? 0
+        let grid = columns(counted, count: count, width: min(width, sung.max() ?? width), barLimit: barLimit, metrics: metrics)
+            ?? columns(counted, count: count, width: width, barLimit: barLimit, metrics: metrics)
         return parts.map { lines in
-            let count = measureOf(lines)
-            let part = song ?? set(lines, pickup: pickup, count: count) ?? set(lines, count: count)
-            return lines.map { line in
-                guard line.firstBar != nil,
-                      let grid = part ?? set([line], pickup: pickup, count: count) ?? set([line], count: count) else {
+            lines.map { line in
+                guard line.isInstrumental, line.firstBar != nil,
+                      let grid = grid ?? columns([line], count: line.bars, width: width, barLimit: barLimit, metrics: metrics) else {
                     return flowing(line, metrics: metrics)
                 }
                 return drawn(line, grid: grid, metrics: metrics)
@@ -814,20 +819,16 @@ public enum ChordProSheet {
         return out
     }
 
-    /// A line that is not on bars: its words one after another.
+    /// A line as words one after another, chords over their syllables —
+    /// across its bars as within one, so no chord runs into the next.
     private static func flowing(_ line: Line, metrics: Metrics) -> Drawn {
         var out = Drawn(line: line)
-        var left: CGFloat = 0
-        for (index, bar) in barEntries(line).enumerated() {
-            if index > 0 { left += metrics.wordGap }
-            let tight = placed(bar, metrics: metrics, gap: metrics.wordGap)
-            for (entry, x) in zip(bar, tight.xs) {
-                out.items.append(Drawn.Item(chord: entry.chord, text: entry.text, x: left + x))
-            }
-            out.marks += tight.marks.map { Drawn.Mark(symbol: $0.symbol, x: left + $0.x) }
-            left += tight.width
+        let run = placed(barEntries(line).flatMap { $0 }, metrics: metrics, gap: metrics.wordGap, hang: !line.isInstrumental)
+        for (entry, x) in zip(barEntries(line).flatMap { $0 }, run.xs) {
+            out.items.append(Drawn.Item(chord: entry.chord, text: entry.text, x: x))
         }
-        out.width = left
+        out.marks = run.marks
+        out.width = run.width
         return out
     }
 
