@@ -27,8 +27,8 @@ struct CatalogSpace {
     // MARK: - Axes
 
     enum Axis: String, CaseIterable, Identifiable {
-        /// The earliest anything places the song in: the hymnal, a
-        /// songbook of an era, a team's album.
+        /// The earliest anything places the song in — the hymnal, a
+        /// songbook of an era, a team's album — as an order, oldest left.
         case era
         /// Its themes' mood: 회개·위로·경배 low, 승리·기쁨 high.
         case mood
@@ -76,7 +76,7 @@ struct CatalogSpace {
         /// Where the values come from, in a line.
         var source: String {
             switch self {
-            case .era: return "찬송가, 찬양집의 시대, 팀 앨범의 해"
+            case .era: return "찬송가, 찬양집의 시대, 팀 앨범의 해 — 오래된 순서"
             case .mood: return "곡의 주제 (회개·위로·경배 … 승리·기쁨)"
             case .familiar: return "그 곡이 실린 찬양집·팀·악보 수와 팀이 부른 횟수"
             case .harmony: return "악보에 나오는 코드 수"
@@ -169,33 +169,40 @@ struct CatalogSpace {
         // two axes, or a shared pair would lie on a diagonal.
         func keys(_ salt: String) -> [UInt64] { songs.map { Self.mix(salt + $0.id) } }
 
-        // 익숙함 by rank, not by count: a few songs every book has would
-        // put all the rest in one corner. Equal counts share their ranks,
-        // spread over them.
-        let weights = songs.map { Double($0.sources + 2 * $0.teamSung + ($0.playable ? 1 : 0)) }
-        let tie = keys(Axis.familiar.rawValue)
-        let order = weights.indices.sorted { weights[$0] != weights[$1] ? weights[$0] < weights[$1] : tie[$0] < tie[$1] }
-        var familiar = [Double](repeating: 0, count: songs.count)
-        for (rank, i) in order.enumerated() {
-            familiar[i] = 1 - (Double(rank) + 0.5) / Double(order.count)
+        // 시대 and 익숙함 by order, not by measure. Years and counts bunch
+        // up — 645 hymns of one age, hundreds of songs in one book — and
+        // leave the pad half empty between; the user (2026-11-23) chose
+        // order over true years: 「실제 연도가 아니어도 돼」. Songs of one
+        // year or one count share their ranks, spread over them; the
+        // oldest is at the left, the most familiar at the bottom.
+        func ranks(_ weight: (Song) -> Double?, salt: Axis) -> [Double?] {
+            let tie = keys(salt.rawValue)
+            let known = songs.indices.compactMap { i in weight(songs[i]).map { (i, $0) } }
+            let order = known.sorted { a, b in a.1 != b.1 ? a.1 < b.1 : tie[a.0] < tie[b.0] }
+            var out = [Double?](repeating: nil, count: songs.count)
+            for (rank, item) in order.enumerated() { out[item.0] = (Double(rank) + 0.5) / Double(order.count) }
+            return out
         }
+        let era = ranks({ $0.year.map(Double.init) }, salt: .era)
+        let familiar = ranks({ -Double($0.sources + 2 * $0.teamSung + ($0.playable ? 1 : 0)) }, salt: .familiar)
 
         var values: [[Axis: Double]] = songs.enumerated().map { i, song in
-            var v: [Axis: Double] = [.familiar: familiar[i]]
-            if let year = song.year { v[.era] = Self.era(year) }
+            var v: [Axis: Double] = [:]
+            v[.familiar] = familiar[i]
+            v[.era] = era[i]
             if let mood = SongThemes.mood(song.themes) { v[.mood] = (mood + 1) / 2 }
             if let chords = song.chords { v[.harmony] = min(max(Double(chords - 2) / 12, 0), 1) }
             if let place = song.place { v[.place] = place }
             return v
         }
-        // Many songs share one value — a songbook's year, a single
-        // theme's mood, one count. Left as they are they stand in a line,
+        // On the other axes, too, many songs share one value — a single
+        // theme's mood, one number of chords. Left as they are they stand in a line,
         // and a flow from a point near the line keeps to it (the user,
         // 2026-11-23: 「점들이 밴드처럼 나누어져 있네」). The value itself
-        // is rough — a songbook's year says only that the song was sung
-        // by then — so the songs sharing one are spread around it, the
+        // is rough — a theme read from a few words — so the songs
+        // sharing one are spread around it, the
         // more of them the wider, at most `spread` to a side.
-        for axis in Axis.allCases where axis != .familiar {
+        for axis in Axis.allCases where axis != .familiar && axis != .era {
             let keys = keys(axis.rawValue)
             var groups: [Double: [Int]] = [:]
             for i in values.indices { if let v = values[i][axis] { groups[v, default: []].append(i) } }
@@ -231,17 +238,6 @@ struct CatalogSpace {
         h = (h ^ (h >> 30)) &* 0xbf58476d1ce4e5b9
         h = (h ^ (h >> 27)) &* 0x94d049bb133111eb
         return h ^ (h >> 31)
-    }
-
-    /// A year on the 시대 axis: the hymnal's age at the left, this decade
-    /// at the right, the 80–90s 복음성가 a third of the way.
-    static func era(_ year: Int) -> Double {
-        let marks: [(Int, Double)] = [(1900, 0), (1960, 0.15), (1990, 0.35), (2005, 0.55), (2015, 0.75), (2025, 1)]
-        guard year > marks[0].0 else { return 0 }
-        for (a, b) in zip(marks, marks.dropFirst()) where year <= b.0 {
-            return a.1 + (b.1 - a.1) * Double(year - a.0) / Double(b.0 - a.0)
-        }
-        return 1
     }
 
     func index(of id: String) -> Int? { byID[id] }
