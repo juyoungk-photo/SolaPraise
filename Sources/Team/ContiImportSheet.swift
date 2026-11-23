@@ -181,7 +181,12 @@ struct ContiImportSheet: View {
         if let file = filed() {
             ScoreFileCache.save(job.data, for: file.fileId)
             ContiPages.setManual(map, for: file.fileId, count: job.result.pageCount)
-            if !team.isSample, case .failure = await team.sharePageAssignment(fileId: file.fileId, pages: map) {
+            #if DEBUG
+            let sample = team.isSample
+            #else
+            let sample = false
+            #endif
+            if !sample, case .failure = await team.sharePageAssignment(fileId: file.fileId, pages: map) {
                 note = "순서에는 넣었지만 곡별 페이지를 팀과 나누지 못했습니다. 「곡별 페이지 지정」에서 다시 저장해 주세요."
                 return
             }
