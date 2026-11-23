@@ -237,6 +237,9 @@ struct ServicePrepView: View {
     @State private var importJob: ContiImportJob?
     /// What 「순서 추가 및 조정」 opens with after an import.
     @State private var importArrangement: ContiArrangement?
+    /// A PDF shared to the app, waiting for its service to be chosen.
+    @ObservedObject private var incoming = IncomingConti.shared
+    @State private var incomingFile: IncomingConti.File?
     @State private var readingImport = false
     @State private var importNote: String?
     @State private var confirming = false
@@ -478,6 +481,42 @@ struct ServicePrepView: View {
                 guard let service = importPicking, case .success(let url) = result else { return }
                 importPicking = nil
                 Task { await readImport(url, for: service) }
+            }
+            // An alert, not a confirmation dialog: on iPad that is a
+            // popover anchored to this whole screen, and it came up as an
+            // empty sliver under the title.
+            .alert("받은 콘티로 순서 만들기",
+                   isPresented: Binding(get: { incomingFile != nil }, set: { if !$0 { incomingFile = nil } }),
+                   presenting: incomingFile) { file in
+                ForEach(incomingTargets) { service in
+                    Button(service.date.formatted(.dateTime.month(.defaultDigits).day().weekday(.abbreviated)) + " " + service.title) {
+                        incomingFile = nil
+                        Task { await readImport(file.data, name: file.name, for: service) }
+                    }
+                }
+                Button("취소", role: .cancel) { incomingFile = nil }
+            } message: { file in
+                Text("「\((file.name as NSString).deletingPathExtension)」을(를) 어느 예배의 순서로 만들까요?")
+            }
+            .onChange(of: incoming.pending?.id) { _, _ in takeIncoming() }
+            .onAppear { takeIncoming() }
+            // Reading takes a few seconds, and an error has to be seen
+            // whether the 순서 is empty or not.
+            .overlay(alignment: .bottom) {
+                if readingImport {
+                    Label("받은 콘티를 읽는 중…", systemImage: "doc.text.magnifyingglass")
+                        .font(.footnote.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 90)
+                }
+            }
+            .alert("받은 콘티", isPresented: Binding(get: { importNote != nil && !readingImport },
+                                                   set: { if !$0 { importNote = nil } })) {
+                Button("확인", role: .cancel) { importNote = nil }
+            } message: {
+                Text(importNote ?? "")
             }
             .sheet(item: $importJob, onDismiss: {
                 // Songs read into a 순서 already begun: 「순서 추가 및 조정」
@@ -1864,9 +1903,9 @@ struct ServicePrepView: View {
                         if readingImport { ProgressView().controlSize(.small) }
                         contiMenu(service, contis: contis, built: built, pieces: pieces)
                     }
-                    Text(readingImport ? "받은 콘티를 읽는 중…" : importNote ?? "다른 곳에서 받은 콘티 PDF가 있으면 「콘티」에서 순서를 만들 수 있습니다.")
+                    Text(readingImport ? "받은 콘티를 읽는 중…" : "다른 곳에서 받은 콘티 PDF가 있으면 「콘티」에서 순서를 만들거나, 카톡·메일에서 SolaPraise로 공유하세요.")
                         .font(.caption2)
-                        .foregroundStyle(importNote == nil ? Color.secondary : Color.red)
+                        .foregroundStyle(Color.secondary)
                         .multilineTextAlignment(.trailing)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -2603,6 +2642,12 @@ struct ServicePrepView: View {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url) else { importNote = "파일을 열 수 없습니다."; return }
+        await readImport(data, name: url.lastPathComponent, for: service)
+    }
+
+    /// A 콘티 PDF — picked here, or shared to the app (IncomingConti).
+    private func readImport(_ data: Data, name: String, for service: TeamService) async {
+        importNote = nil
         // The app's own 콘티 is never taken back as charts.
         if ContiPages.isBuilt(data: data) { importNote = "이 앱이 만든 콘티 PDF입니다. 받은 콘티가 아닙니다."; return }
         readingImport = true
@@ -2620,7 +2665,26 @@ struct ServicePrepView: View {
             importNote = "PDF에서 곡을 읽지 못했습니다."
             return
         }
-        importJob = ContiImportJob(service: service, data: data, name: url.lastPathComponent, result: result)
+        importJob = ContiImportJob(service: service, data: data, name: name, result: result)
+    }
+
+    /// The services a shared 콘티 may go to: the coming ones whose 순서
+    /// this account may change, nearest first.
+    private var incomingTargets: [TeamService] {
+        Array(team.services.filter { !$0.isRehearsal && canImportConti($0) }.prefix(4))
+    }
+
+    /// A PDF shared to the app: which service it is for, asked — or, with
+    /// none this account may change, said.
+    private func takeIncoming() {
+        guard let file = incoming.pending else { return }
+        if incomingTargets.isEmpty {
+            incoming.pending = nil
+            importNote = "받은 콘티로 순서를 만들 수 있는 예배가 없습니다. 콘티를 고칠 수 있는 계정으로 연결해 주세요."
+            return
+        }
+        incomingFile = file
+        incoming.pending = nil
     }
 
     /// 「확인 중」 after the title: a song from a 콘티 someone else made.

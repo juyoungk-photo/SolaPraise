@@ -112,6 +112,8 @@ struct SolaPraiseApp: App {
                     await MorningAlarm.reschedule()
                 }
                 .onOpenURL { url in
+                    // A PDF shared to the app: a 콘티 for the 예배 tab.
+                    if IncomingConti.shared.take(url) { return }
                     #if canImport(GoogleSignIn)
                     GIDSignIn.sharedInstance.handle(url)
                     #endif
