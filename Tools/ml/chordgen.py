@@ -38,6 +38,11 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 HEIGHT = 64
 STACKED = 0.2
+# A chart that writes every minor as a dash: 「F#-7」, 「E-」 (r13). A band's
+# scanned charts are set this way, and the model read 「F#-7」 as 「F#7」 —
+# 190 of a band's 2,327 chords, the m of every minor seventh lost
+# (2026-11-22). Labelled with the m, as the chord is.
+DASH_MINOR = 0.12
 
 # MARK: - Fonts
 
@@ -290,11 +295,18 @@ class Style:
         # read as 「B♭」 and 「/C」 until the model had seen it (2026-11-09).
         self.accidental_pad = random.uniform(0.08, 0.35) if random.random() < 0.25 else 0.0
         self.degree_glyph = random.random() < 0.6
+        # The dash for a minor: a hyphen mostly, sometimes a minus or an en
+        # dash; as wide and as high as the face sets it, a little either way.
+        self.dash_minor = random.random() < DASH_MINOR
+        self.dash_glyph = random.choice(["-", "-", "-", "\u2212", "\u2013"])
+        self.dash_scale = random.uniform(0.85, 1.1)
+        self.dash_rise = random.uniform(-0.08, 0.1)
         # STACKED (2026-11-15): a Korean praise print's 「B⁷ₘ」 — the quality
         # small and low (m, maj, add, sus, dim), the number and often the
         # root's ♯ small and high, both at one place after the root. Every
         # such chord read wrong on a chart a team played from (0 of 27).
-        self.stacked = random.random() < STACKED
+        # Of the rest, so that a fifth of all strips stay stacked, as r9b set.
+        self.stacked = not self.dash_minor and random.random() < STACKED / (1 - DASH_MINOR)
         self.low_scale = random.uniform(0.5, 0.75)
         self.low_drop = random.uniform(-0.12, 0.12)      # the low part's baseline, in caps below the root's
         self.high_scale = random.uniform(0.5, 0.75)
@@ -426,7 +438,10 @@ def draw_chord(img, draw, fonts, style, chord, x, baseline, ink):
     accidental(acc)
     if style.spaced and (minor or rest):
         x += cap * random.uniform(0.2, 0.45)
-    text(minor, style.size)
+    if minor and style.dash_minor:
+        text(style.dash_glyph, style.size * style.dash_scale, style.dash_rise)
+    else:
+        text(minor, style.size)
     if rest:
         if style.raised:
             # Digits, sus, add raised; a quality word may stay on the line.
