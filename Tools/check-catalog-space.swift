@@ -40,12 +40,6 @@ enum CheckCatalogSpace {
     }
 
     static func main() {
-        // Era marks.
-        expect(CatalogSpace.era(1850) == 0 && CatalogSpace.era(1900) == 0, "a hymn sits at the left")
-        expect(abs(CatalogSpace.era(1990) - 0.35) < 1e-9, "80–90s 복음성가 a third of the way")
-        expect(CatalogSpace.era(2030) == 1, "this decade at the right")
-        expect(CatalogSpace.era(2010) > CatalogSpace.era(2005), "later is further right")
-
         let space = CatalogSpace(songs: [
             song("옛 찬송", year: 1900, sources: 6, themes: ["회개"], chords: 4, key: "G"),
             song("새벽의 노래", year: 2020, sources: 1, themes: ["기쁨"], chords: 12, key: "C"),
@@ -70,20 +64,32 @@ enum CheckCatalogSpace {
         expect(gc?.text == "G→C 4도 위", "a key reason says the step: \(gc?.text ?? "nil")")
 
         // Flow: knobs off → nearest first.
-        // Songs sharing a value are spread around it, not stacked in a line.
-        let shared = CatalogSpace(songs: (1...400).map { song("같은 해 \($0)", year: 2000) } + [song("혼자", year: 1990)])
-        let eras = shared.songs.indices.compactMap { shared.values[$0][.era] }
-        let book = CatalogSpace.era(2000)
-        expect(Set(eras).count == eras.count, "400 songs of one year: 400 places, not one line")
-        expect(eras.dropLast().allSatisfy { abs($0 - book) <= CatalogSpace.spread + 1e-9 }, "…all within the spread of their year")
-        expect(shared.values[400][.era] == CatalogSpace.era(1990), "a song alone keeps its own value")
-        let ranks = shared.songs.indices.compactMap { shared.values[$0][.familiar] }
+        // 시대 is an order: oldest at the left, newest at the right, the
+        // pad filled evenly however the years bunch up.
+        let years = CatalogSpace(songs: (1...300).map { song("찬송 \($0)", year: 1900) }
+            + (1...100).map { song("책 \($0)", year: 2000) } + [song("새 곡", year: 2024), song("해 모름")])
+        let eras = years.songs.indices.compactMap { years.values[$0][.era] }
+        expect(eras.count == 401 && years.values[401][.era] == nil, "a song with no year has no 시대")
+        expect(Set(eras).count == eras.count, "300 songs of one year: 300 places, not one line")
+        expect(years.songs.indices.prefix(300).allSatisfy { years.values[$0][.era]! < years.values[300][.era]! },
+               "every older song left of every newer one")
+        expect(years.values[400][.era]! > 0.99, "the newest at the right")
+        expect(abs(years.values[0..<300].compactMap { $0[.era] }.max()! - 0.75) < 0.01,
+               "300 hymns of 401 songs take three quarters of the width")
+        let ranks = years.songs.indices.compactMap { years.values[$0][.familiar] }
         expect(Set(ranks).count == ranks.count, "equal 익숙함 shares its ranks, not one value")
+
+        // Other axes: songs sharing a value are spread around it.
+        let chords = CatalogSpace(songs: (1...400).map { song("같은 코드 \($0)", chords: 8) } + [song("혼자", chords: 4)])
+        let harmony = chords.songs.indices.compactMap { chords.values[$0][.harmony] }
+        expect(Set(harmony).count == harmony.count, "400 songs of 8 chords: 400 places")
+        expect(harmony.dropLast().allSatisfy { abs($0 - 0.5) <= CatalogSpace.spread + 1e-9 }, "…all within the spread of their value")
+        expect(abs(chords.values[400][.harmony]! - 2.0 / 12) < 1e-9, "a song alone keeps its own value")
 
         // Songs sharing a value on both axes are a cloud, not a diagonal:
         // ids alike but for a last digit must not keep one order on both.
-        let pair = CatalogSpace(songs: (100...299).map { song("cm-\($0)", year: 1990, themes: ["감사"]) })
-        let xs = pair.songs.indices.map { pair.values[$0][.era]! }, ys = pair.songs.indices.map { pair.values[$0][.mood]! }
+        let pair = CatalogSpace(songs: (100...299).map { song("cm-\($0)", themes: ["감사"], chords: 6) })
+        let xs = pair.songs.indices.map { pair.values[$0][.harmony]! }, ys = pair.songs.indices.map { pair.values[$0][.mood]! }
         let mx = xs.reduce(0, +) / Double(xs.count), my = ys.reduce(0, +) / Double(ys.count)
         let cov = zip(xs, ys).reduce(0) { $0 + ($1.0 - mx) * ($1.1 - my) }
         let r = cov / (xs.reduce(0) { $0 + ($1 - mx) * ($1 - mx) } * ys.reduce(0) { $0 + ($1 - my) * ($1 - my) }).squareRoot()
@@ -96,7 +102,7 @@ enum CheckCatalogSpace {
             song("다", year: 2000, sources: 1, themes: ["감사"]),
             song("라", year: 2024, sources: 4, themes: ["감사"]),
         ])
-        let start = (CatalogSpace.era(1990), flatSpace.values[0][.familiar]!)
+        let start = flatSpace.position(0, x: .era, y: .familiar)!
         let off = flatSpace.flow(x: .era, y: .familiar, at: start, weights: [:], length: 3)
         expect(off.map { flatSpace.songs[$0.song].id } == ["가", "나", "다"], "knobs off: the nearest songs in order — \(off.map { flatSpace.songs[$0.song].id })")
         expect(off.allSatisfy { $0.reasons.isEmpty }, "knobs off: no reasons said")
@@ -108,10 +114,13 @@ enum CheckCatalogSpace {
 
         // A crowd at the point does not keep the flow to itself: a song a
         // little way off that the knobs join better is still in reach.
-        let crowd = CatalogSpace(songs: [song("시작", year: 1990, themes: ["감사"], chords: 6)]
-            + (1...150).map { song("무리 \($0)", year: 1990, themes: ["회개"], chords: 6) }
-            + [song("건너편", year: 2000, themes: ["감사"], chords: 6)])
-        let across = crowd.flow(x: .era, y: .harmony, at: crowd.position(0, x: .era, y: .harmony)!,
+        func placed(_ id: String, _ place: Double, themes: [String]) -> CatalogSpace.Song {
+            var s = song(id, themes: themes, chords: 6); s.place = place; return s
+        }
+        let crowd = CatalogSpace(songs: [placed("시작", 0.5, themes: ["감사"])]
+            + (1...70).map { placed("무리 \($0)", 0.5, themes: ["회개"]) }
+            + [placed("건너편", 0.58, themes: ["감사"])])
+        let across = crowd.flow(x: .place, y: .harmony, at: crowd.position(0, x: .place, y: .harmony)!,
                                 weights: [.theme: 1], length: 2, anchor: 0)
         expect(across.last.map { crowd.songs[$0.song].id } == "건너편",
                "주제 reaches past the crowd at the point — \(across.map { crowd.songs[$0.song].id })")
