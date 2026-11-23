@@ -8,7 +8,7 @@
 //
 //  WHY: songs listed newest-first are connected by nothing but when they
 //  were uploaded. Preparing a 콘티 asks "what else is about 감사?", and
-//  nothing could answer it. Fifteen themes, each with the words that say
+//  nothing could answer it. A score of themes, each with the words that say
 //  it in a Korean worship song and in an English one, and a mood — where
 //  it sits between 선포·축제 and 고백·묵상 — so a set's flow can be drawn.
 //
@@ -89,7 +89,39 @@ enum SongThemes {
               aliases: ["부활", "재림", "부활절"]),
         Theme(name: "성탄", mood: 0,
               words: ["성탄", "탄생", "베들레헴", "구유", "임마누엘", "아기 예수", "christmas", "bethlehem", "emmanuel"],
-              aliases: ["성탄", "성탄절", "크리스마스", "대림"])
+              aliases: ["성탄", "성탄절", "크리스마스", "대림"]),
+        // Added 2026-11-22 (user: 「주제는 늘릴 수 있을 것 같아」), from the
+        // catalog's topics that fitted none of the fifteen — 구원, 선교,
+        // 교회, 천국, 창조, 기도 the most common — and the two a passage
+        // gives that nothing above says: 빌립보서 2장's 겸손 and 성육신.
+        Theme(name: "구원", mood: 0.3,
+              words: ["구원", "건지", "salvation", "savior", "saviour", "saved", "redeemer"],
+              aliases: ["구원", "영접", "거듭남"]),
+        Theme(name: "겸손", mood: -0.7,
+              words: ["겸손", "낮아지", "낮추", "온유", "humble", "humility", "meek"],
+              aliases: ["겸손", "온유"]),
+        Theme(name: "성육신", mood: -0.2,
+              words: ["성육신", "육신이 되", "육신을 입", "종의 형체", "사람이 되", "incarnation", "became flesh"],
+              aliases: ["성육신"]),
+        Theme(name: "선교", mood: 0.6,
+              words: ["선교", "열방", "땅 끝", "땅끝", "복음을 전", "모든 민족", "nations", "mission", "go and tell"],
+              aliases: ["선교", "전도", "열방", "세계선교"]),
+        // Not 「교회」 or 「church」 as words: a video's description names
+        // the church that sang it (「…교회 주일예배」, 「… Church」), and
+        // every such song came out 교회. The topic and the tag still say it.
+        Theme(name: "교회", mood: 0.2,
+              words: ["주의 몸 된", "공동체", "한 몸", "하나 되", "body of christ", "unity"],
+              aliases: ["교회", "공동체", "교제", "연합"]),
+        Theme(name: "천국", mood: 0.4,
+              words: ["천국", "하늘나라", "하나님 나라", "새 하늘", "새 예루살렘", "본향", "heaven", "kingdom come",
+                      "new jerusalem"],
+              aliases: ["천국", "하나님 나라", "본향"]),
+        Theme(name: "창조", mood: 0.6,
+              words: ["창조", "지으신", "만드신", "하늘과 땅", "creation", "creator", "all creation"],
+              aliases: ["창조", "창조주", "자연"]),
+        Theme(name: "기도", mood: -0.7,
+              words: ["기도", "간구", "부르짖", "들으소서", "prayer", "pray", "hear my cry"],
+              aliases: ["기도", "간구", "중보"])
     ]
 
     static let byName: [String: Theme] = Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) })

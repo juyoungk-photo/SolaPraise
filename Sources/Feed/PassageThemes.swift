@@ -202,7 +202,16 @@ extension SongThemes {
             "감사": ["감사의 생활", "축복과 감사", "Gratitude", "Thankfulness", "Thanksgiving"],
             "부활": ["Easter", "Resurrection", "Alive", "Second Coming", "Grave"],
             "성탄": ["탄생", "강림", "Christmas", "Christmas Eve", "Christmas Carol", "Christmas Worship", "Advent",
-                    "Birth", "Incarnation"]
+                    "Birth"],
+            "구원": ["구원", "부르심과 영접", "거듭남", "Salvation", "Savior", "Saviour", "Redeemer", "Redemption",
+                    "Saved", "Born Again"],
+            "겸손": ["겸손", "Humility", "Humble", "Meekness"],
+            "성육신": ["성육신", "Incarnation", "Emmanuel"],
+            "선교": ["전도와 선교", "세계선교", "전도", "Missions", "Mission", "Evangelism", "Nations", "Great Commission"],
+            "교회": ["교회", "성도의 교제", "Church", "Unity", "Community", "Fellowship", "Body Of Christ"],
+            "천국": ["천국", "하나님 나라", "Heaven", "Eternity", "Eternal Life", "Kingdom", "New Jerusalem"],
+            "창조": ["창조주", "창조", "Creation", "Creator", "Nature"],
+            "기도": ["기도와 간구", "영창과 기도송", "Prayer", "Intercession"]
         ]
         for (theme, topics) in groups { for topic in topics { table[topic] = theme } }
         return table

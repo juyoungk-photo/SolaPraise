@@ -449,6 +449,26 @@ expect(!SongIndex.sameSong("새벽의 노래", nil, "바람의 기도", nil), "d
         expect(many.facts.isEmpty && many.read.count == 5, "a song filed under many lends only where another agrees")
         expect(SongThemes.theme(forTopic: "성도의 생애") == nil && SongThemes.theme(forTopic: "Praise") == nil,
                "a topic that says little is no theme")
+        // The themes added from the catalog's topics and a passage's own.
+        expect(SongThemes.theme(forTopic: "Humility")?.name == "겸손"
+               && SongThemes.theme(forTopic: "Incarnation")?.name == "성육신"
+               && SongThemes.theme(forTopic: "전도와 선교")?.name == "선교"
+               && SongThemes.theme(forTopic: "구원")?.name == "구원"
+               && SongThemes.theme(forTopic: "Heaven")?.name == "천국"
+               && SongThemes.theme(forTopic: "창조주")?.name == "창조"
+               && SongThemes.theme(forTopic: "기도와 간구")?.name == "기도"
+               && SongThemes.theme(forTopic: "성도의 교제")?.name == "교회",
+               "the added themes take the topics that say them")
+        expect(SongThemes.theme(forTag: "#겸손")?.name == "겸손" && SongThemes.theme(forTag: "열방")?.name == "선교",
+               "a leader's tag for an added theme")
+        expect(SongThemes.inTitle("낮아지신 주") == ["겸손"] && SongThemes.inTitle("말씀이 육신이 되어") == ["성육신"],
+               "an added theme read from a title")
+        expect(SongThemes.inTitle("구주 예수").isEmpty && SongThemes.inTitle("온 땅이여").isEmpty,
+               "구주 and 온 땅 alone say no theme — too many songs have them")
+        expect(SongThemes.inTitle("새빛교회 주일예배").isEmpty && SongThemes.inTitle("Elevation Church").isEmpty
+               && SongThemes.inTitle("우리 한 몸 되어") == ["교회"],
+               "a church's name is not the theme 교회; the body is")
+        expect(Set(SongThemes.all.map(\.name)).count == SongThemes.all.count, "each theme once")
         var withLent = SongIndex.build(notes: [], services: [
             SongIndex.Service(date: day("2026-03-01"), songs: [.init(title: "새벽의 노래")]),
         ], videos: [])
