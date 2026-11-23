@@ -55,7 +55,9 @@ public enum ScoreRecognition {
     /// looked for above the lyric, not above the fold.
     /// 30: symbols as charts print them — 「E-7」 a minor, 「F7-9」 a ♭9,
     /// 「CΔ7」 「Bø7」 — spelled, no longer guessed into a ♯.
-    public static let version = 30
+    /// 31: the model retrained on dash minors — a scanned 「F♯-7」 is
+    /// F♯m7, not F♯7 (r13).
+    public static let version = 31
 
     /// One chord found on a page.
     public struct Found: Identifiable, Equatable {
