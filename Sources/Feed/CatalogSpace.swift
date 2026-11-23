@@ -164,21 +164,23 @@ struct CatalogSpace {
         let byID = Dictionary(songs.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         self.byID = byID
 
+        // A stable order for songs that share a value, one per axis —
+        // the same each launch (hashValue is not), and not the same on
+        // two axes, or a shared pair would lie on a diagonal.
+        func keys(_ salt: String) -> [UInt64] { songs.map { Self.mix(salt + $0.id) } }
+
         // 익숙함 by rank, not by count: a few songs every book has would
-        // put all the rest in one corner. Equal counts share a rank.
+        // put all the rest in one corner. Equal counts share their ranks,
+        // spread over them.
         let weights = songs.map { Double($0.sources + 2 * $0.teamSung + ($0.playable ? 1 : 0)) }
-        let order = weights.indices.sorted { weights[$0] < weights[$1] }
+        let tie = keys(Axis.familiar.rawValue)
+        let order = weights.indices.sorted { weights[$0] != weights[$1] ? weights[$0] < weights[$1] : tie[$0] < tie[$1] }
         var familiar = [Double](repeating: 0, count: songs.count)
-        var at = 0
-        while at < order.count {
-            var end = at
-            while end + 1 < order.count, weights[order[end + 1]] == weights[order[at]] { end += 1 }
-            let middle = (Double(at + end) / 2 + 0.5) / Double(max(order.count, 1))
-            for k in at...end { familiar[order[k]] = 1 - middle }
-            at = end + 1
+        for (rank, i) in order.enumerated() {
+            familiar[i] = 1 - (Double(rank) + 0.5) / Double(order.count)
         }
 
-        values = songs.enumerated().map { i, song in
+        var values: [[Axis: Double]] = songs.enumerated().map { i, song in
             var v: [Axis: Double] = [.familiar: familiar[i]]
             if let year = song.year { v[.era] = Self.era(year) }
             if let mood = SongThemes.mood(song.themes) { v[.mood] = (mood + 1) / 2 }
@@ -186,6 +188,27 @@ struct CatalogSpace {
             if let place = song.place { v[.place] = place }
             return v
         }
+        // Many songs share one value — a songbook's year, a single
+        // theme's mood, one count. Left as they are they stand in a line,
+        // and a flow from a point near the line keeps to it (the user,
+        // 2026-11-23: 「점들이 밴드처럼 나누어져 있네」). The value itself
+        // is rough — a songbook's year says only that the song was sung
+        // by then — so the songs sharing one are spread around it, the
+        // more of them the wider, at most `spread` to a side.
+        for axis in Axis.allCases where axis != .familiar {
+            let keys = keys(axis.rawValue)
+            var groups: [Double: [Int]] = [:]
+            for i in values.indices { if let v = values[i][axis] { groups[v, default: []].append(i) } }
+            for (value, members) in groups where members.count > 1 {
+                let half = min(Self.spread, 0.006 * Double(members.count).squareRoot())
+                let low = min(max(value - half, 0), 1 - 2 * half), high = low + 2 * half
+                let order = members.sorted { keys[$0] != keys[$1] ? keys[$0] < keys[$1] : $0 < $1 }
+                for (k, i) in order.enumerated() {
+                    values[i][axis] = low + (high - low) * (Double(k) + 0.5) / Double(order.count)
+                }
+            }
+        }
+        self.values = values
 
         var together: [Int: [Int: Int]] = [:]
         for (a, b) in pairs {
@@ -194,6 +217,20 @@ struct CatalogSpace {
             together[y, default: [:]][x, default: 0] += 1
         }
         self.together = together
+    }
+
+    /// The most a shared value is spread to each side.
+    static let spread = 0.12
+
+    /// A well-stirred number for a string (FNV-1a, then SplitMix64's
+    /// finish): ids that differ in a last digit — 「cm-101」, 「cm-102」 —
+    /// must not keep their order on two axes, or they draw a diagonal.
+    static func mix(_ text: String) -> UInt64 {
+        var h: UInt64 = 0xcbf29ce484222325
+        for byte in text.utf8 { h = (h ^ UInt64(byte)) &* 0x100000001b3 }
+        h = (h ^ (h >> 30)) &* 0xbf58476d1ce4e5b9
+        h = (h ^ (h >> 27)) &* 0x94d049bb133111eb
+        return h ^ (h >> 31)
     }
 
     /// A year on the 시대 axis: the hymnal's age at the left, this decade
@@ -263,10 +300,13 @@ struct CatalogSpace {
     /// nearest song first — or `anchor` — then each time the one the knobs
     /// join best to the song before, staying near the point. With every
     /// knob off it is simply the songs nearest the point. Songs in
-    /// `avoiding` are passed over (「다른 흐름」).
+    /// `avoiding` are passed over (「다른 흐름」). The songs it chooses
+    /// from are those within `reach` of the point — at least `fewest` —
+    /// so a strong join may come from across the pad's next region,
+    /// not only from the crowd nearest the point.
     func flow(x: Axis, y: Axis, at point: (x: Double, y: Double), weights: [Link: Double],
               length: Int = 6, anchor: Int? = nil, avoiding: Set<Int> = [],
-              neighbourhood: Int = 60) -> [Step] {
+              reach: Double = 0.22, fewest: Int = 60, most: Int = 500) -> [Step] {
         var all: [(i: Int, d: Double)] = []
         for i in placed(x: x, y: y) where !avoiding.contains(i) || i == anchor {
             guard let p = position(i, x: x, y: y) else { continue }
@@ -274,9 +314,10 @@ struct CatalogSpace {
             all.append((i, d))
         }
         all.sort { a, b in a.d != b.d ? a.d < b.d : a.i < b.i }
-        let near = all.prefix(neighbourhood)
+        let within = all.prefix { $0.d <= reach }.count
+        let near = all.prefix(min(max(within, fewest), most))
         guard !near.isEmpty else { return [] }
-        let far = max(near.last!.d, 0.0001)
+        let far = max(near.last!.d, reach, 0.0001)
         var closeness: [Int: Double] = [:]
         for n in near { closeness[n.i] = 1 - n.d / (far * 1.25) }
 

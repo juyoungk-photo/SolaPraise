@@ -70,24 +70,55 @@ enum CheckCatalogSpace {
         expect(gc?.text == "G→C 4도 위", "a key reason says the step: \(gc?.text ?? "nil")")
 
         // Flow: knobs off → nearest first.
+        // Songs sharing a value are spread around it, not stacked in a line.
+        let shared = CatalogSpace(songs: (1...400).map { song("같은 해 \($0)", year: 2000) } + [song("혼자", year: 1990)])
+        let eras = shared.songs.indices.compactMap { shared.values[$0][.era] }
+        let book = CatalogSpace.era(2000)
+        expect(Set(eras).count == eras.count, "400 songs of one year: 400 places, not one line")
+        expect(eras.dropLast().allSatisfy { abs($0 - book) <= CatalogSpace.spread + 1e-9 }, "…all within the spread of their year")
+        expect(shared.values[400][.era] == CatalogSpace.era(1990), "a song alone keeps its own value")
+        let ranks = shared.songs.indices.compactMap { shared.values[$0][.familiar] }
+        expect(Set(ranks).count == ranks.count, "equal 익숙함 shares its ranks, not one value")
+
+        // Songs sharing a value on both axes are a cloud, not a diagonal:
+        // ids alike but for a last digit must not keep one order on both.
+        let pair = CatalogSpace(songs: (100...299).map { song("cm-\($0)", year: 1990, themes: ["감사"]) })
+        let xs = pair.songs.indices.map { pair.values[$0][.era]! }, ys = pair.songs.indices.map { pair.values[$0][.mood]! }
+        let mx = xs.reduce(0, +) / Double(xs.count), my = ys.reduce(0, +) / Double(ys.count)
+        let cov = zip(xs, ys).reduce(0) { $0 + ($1.0 - mx) * ($1.1 - my) }
+        let r = cov / (xs.reduce(0) { $0 + ($1 - mx) * ($1 - mx) } * ys.reduce(0) { $0 + ($1 - my) * ($1 - my) }).squareRoot()
+        expect(abs(r) < 0.2, "a shared pair spreads as a cloud — correlation \(String(format: "%.2f", r))")
+
+        // 익숙함: 다 is in fewest places, 라 in most — 가 at the point.
         let flatSpace = CatalogSpace(songs: [
-            song("가", year: 1990, themes: ["감사"]),
-            song("나", year: 1992, themes: ["회개"]),
-            song("다", year: 2000, themes: ["감사"]),
-            song("라", year: 2024, themes: ["감사"]),
+            song("가", year: 1990, sources: 3, themes: ["감사"]),
+            song("나", year: 1992, sources: 2, themes: ["회개"]),
+            song("다", year: 2000, sources: 1, themes: ["감사"]),
+            song("라", year: 2024, sources: 4, themes: ["감사"]),
         ])
-        let off = flatSpace.flow(x: .era, y: .familiar, at: (CatalogSpace.era(1990), 0.5), weights: [:], length: 3)
+        let start = (CatalogSpace.era(1990), flatSpace.values[0][.familiar]!)
+        let off = flatSpace.flow(x: .era, y: .familiar, at: start, weights: [:], length: 3)
         expect(off.map { flatSpace.songs[$0.song].id } == ["가", "나", "다"], "knobs off: the nearest songs in order — \(off.map { flatSpace.songs[$0.song].id })")
         expect(off.allSatisfy { $0.reasons.isEmpty }, "knobs off: no reasons said")
 
-        let themed = flatSpace.flow(x: .era, y: .familiar, at: (CatalogSpace.era(1990), 0.5), weights: [.theme: 1], length: 3)
-        expect(themed.map { flatSpace.songs[$0.song].id } == ["가", "다", "라"] || themed.map { flatSpace.songs[$0.song].id }.prefix(2) == ["가", "다"],
+        let themed = flatSpace.flow(x: .era, y: .familiar, at: start, weights: [.theme: 1], length: 3)
+        expect(themed.map { flatSpace.songs[$0.song].id } == ["가", "다", "라"],
                "주제 up: 감사 follows 감사 over a nearer 회개 — \(themed.map { flatSpace.songs[$0.song].id })")
         expect(themed.dropFirst().first?.reasons.first?.link == .theme, "the join says 주제")
 
+        // A crowd at the point does not keep the flow to itself: a song a
+        // little way off that the knobs join better is still in reach.
+        let crowd = CatalogSpace(songs: [song("시작", year: 1990, themes: ["감사"], chords: 6)]
+            + (1...150).map { song("무리 \($0)", year: 1990, themes: ["회개"], chords: 6) }
+            + [song("건너편", year: 2000, themes: ["감사"], chords: 6)])
+        let across = crowd.flow(x: .era, y: .harmony, at: crowd.position(0, x: .era, y: .harmony)!,
+                                weights: [.theme: 1], length: 2, anchor: 0)
+        expect(across.last.map { crowd.songs[$0.song].id } == "건너편",
+               "주제 reaches past the crowd at the point — \(across.map { crowd.songs[$0.song].id })")
+
         let anchored = flatSpace.flow(x: .era, y: .familiar, at: (0, 0), weights: [:], length: 2, anchor: flatSpace.index(of: "라"))
         expect(anchored.first.map { flatSpace.songs[$0.song].id } == "라", "an anchor starts the flow")
-        let other = flatSpace.flow(x: .era, y: .familiar, at: (CatalogSpace.era(1990), 0.5), weights: [:], length: 2,
+        let other = flatSpace.flow(x: .era, y: .familiar, at: start, weights: [:], length: 2,
                                    avoiding: [flatSpace.index(of: "가")!])
         expect(!other.contains { flatSpace.songs[$0.song].id == "가" }, "「다른 흐름」 passes over the songs shown")
 

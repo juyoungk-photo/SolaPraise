@@ -253,13 +253,11 @@ struct CatalogLensView: View {
 
     private func pad(_ space: CatalogSpace, side: CGFloat?) -> some View {
         let placed = space.placed(x: axisX, y: axisY)
+        // Songs sharing a value are already spread by the space itself,
+        // so the dots are where the flow measures from.
         let dots = placed.map { i -> CGPoint in
             let p = space.position(i, x: axisX, y: axisY)!
-            // A little scatter, the same every time, so songs of one year
-            // or one count are not one dot.
-            let h = space.songs[i].id.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 100_003 }
-            let jx = Double(h % 37) / 37 - 0.5, jy = Double(h % 41) / 41 - 0.5
-            return CGPoint(x: min(max(p.x + jx * 0.05, 0), 1), y: min(max(p.y + jy * 0.03, 0), 1))
+            return CGPoint(x: p.x, y: p.y)
         }
         let path = flow.compactMap { step in space.position(step.song, x: axisX, y: axisY) }
             .map { CGPoint(x: $0.x, y: $0.y) }
@@ -273,11 +271,11 @@ struct CatalogLensView: View {
                         .padding(10)
                     CatalogPath(points: path)
                         .padding(10)
-                    // The ends.
-                    Text("\(axisY.high) ↑").padding(12)
-                    Text(axisY.low).frame(maxHeight: .infinity, alignment: .bottom).padding(.leading, 12).padding(.bottom, 24)
-                    Text(axisX.low).frame(maxHeight: .infinity, alignment: .bottom).padding(12)
-                    Text("\(axisX.high) →").frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(12)
+                    // The vertical axis's ends, inside at the left; the
+                    // horizontal one's sit under the pad, where the two
+                    // cannot meet in the corner.
+                    Text("↑ \(axisY.high)").padding(12)
+                    Text("↓ \(axisY.low)").frame(maxHeight: .infinity, alignment: .bottom).padding(12)
                     // The dot. Dragged by itself only: a drag that starts
                     // elsewhere on the pad scrolls the page — on iPhone the
                     // pad is most of the screen. A tap anywhere moves it.
@@ -307,6 +305,17 @@ struct CatalogLensView: View {
                 }
             }
             .aspectRatio(side == nil ? 1.15 : 1, contentMode: .fit)
+            .frame(maxWidth: side)
+            HStack {
+                Text("← \(axisX.low)")
+                Spacer(minLength: 8)
+                Text(axisX.title).foregroundStyle(.tertiary)
+                Spacer(minLength: 8)
+                Text("\(axisX.high) →")
+            }
+            .font(.dense(.caption2).weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
             .frame(maxWidth: side)
             Text("눌러서 점을 옮기거나 점을 끌어 보세요 · \(placed.count)곡 · \(axisX.title): \(axisX.source) · \(axisY.title): \(axisY.source)")
                 .font(.dense(.caption2))
