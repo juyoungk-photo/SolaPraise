@@ -50,6 +50,10 @@ struct SongCatalog {
         /// A blog post's address, with 「{post}」 for its number; a
         /// hymnal's or a publisher's page of one song, the same way.
         let postURL: String?
+        /// About when a songbook's songs were sung — 1990 for one of the
+        /// 80–90s 복음성가, 1900 for the hymnal — the 카탈로그 lens's 시대
+        /// (CatalogSpace). Set in the sources config, not guessed here.
+        let year: Int?
 
         var isBook: Bool { kind == "book" }
         var isHymnal: Bool { kind.hasPrefix("hymnal") }

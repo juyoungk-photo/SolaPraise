@@ -2259,14 +2259,16 @@ def cmd_build(config, out_path):
         sources.append({"id": blog["id"], "kind": "blog", "name": blog["name"],
                         **({"postURL": blog["post_url"]} if blog.get("post_url") else {})})
     for book in config["books"] + config.get("indexes", []):
-        sources.append({"id": book["id"], "kind": "book", "name": book["name"], "short": book.get("short", book["name"])})
+        sources.append({"id": book["id"], "kind": "book", "name": book["name"], "short": book.get("short", book["name"]),
+                        **({"year": book["year"]} if book.get("year") else {})})
 
     for channel in channels.values():
         sources.append({"id": channel["id"], "kind": "channel", "name": channel["name"]})
     if config.get("hymnal"):
         spec = config["hymnal"]
         sources.append({"id": spec["id"], "kind": "hymnal", "name": spec["name"], "short": spec.get("short", spec["name"]),
-                        **({"postURL": spec["post_url"]} if spec.get("post_url") else {})})
+                        **({"postURL": spec["post_url"]} if spec.get("post_url") else {}),
+                        **({"year": spec["year"]} if spec.get("year") else {})})
         if spec.get("unified"):
             older = spec["unified"]
             sources.append({"id": older["id"], "kind": "hymnal-old", "name": older["name"],

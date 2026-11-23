@@ -1,0 +1,110 @@
+//
+//  CatalogSpace+Index.swift
+//  SolaPraise
+//
+//  The 카탈로그 lens's songs as the app knows them: every catalog song,
+//  with what the team's song index adds where it has the song (its themes
+//  read from lyrics, its key, how often the team sang it), and the index's
+//  songs the catalog does not have.
+//
+
+import Foundation
+
+extension CatalogSpace {
+    init(catalog: SongCatalog?, built: SongIndex.Built, canPlay: (SongIndex.Entry) -> Bool, now: Date = Date()) {
+        var songs: [Song] = []
+        var entryPoint: [String: String] = [:]
+
+        // Where in a set each song is sung: the team's 순서 and other
+        // teams' lists, as the old 흐름 지도 placed them — two sets at least.
+        let orders = built.teamSets + built.sets.map { $0.songs.map(\.id) }
+        var spots: [String: [Double]] = [:]
+        var pairs: [(String, String)] = []
+        for order in orders where order.count > 1 {
+            let last = Double(order.count - 1)
+            for (i, id) in order.enumerated() {
+                spots[id, default: []].append(Double(i) / last)
+                if i + 1 < order.count, order[i + 1] != id { pairs.append((id, order[i + 1])) }
+            }
+        }
+        func place(_ entry: SongIndex.Entry?) -> Double? {
+            guard let entry, let at = spots[entry.id], at.count >= SongFlowMap.minimumSets else { return nil }
+            return at.reduce(0, +) / Double(at.count)
+        }
+
+        if let catalog {
+            for song in catalog.songs {
+                let entry = built.entry(catalog: song.id)
+                var point = Song(id: song.id, title: song.title, catalogID: song.id, entryID: entry?.id)
+                // 시대: the earliest anything says — the hymnal, a songbook
+                // of an era, an album, a team's video of it.
+                var years: [Int] = []
+                for place in song.books ?? [] {
+                    guard let source = catalog.sources[place.book] else { continue }
+                    if let year = source.year { years.append(year) } else if source.isHymnal { years.append(1900) }
+                }
+                years += (song.albums ?? []).compactMap(\.year)
+                years += (song.sung ?? []).compactMap(\.year)
+                point.year = years.min()
+
+                var where_ = Set((song.books ?? []).map(\.book))
+                where_.formUnion((song.sung ?? []).map(\.ch))
+                where_.formUnion(song.charts.filter { catalog.sources[$0.src]?.isBook != true }.map { "\($0.src)/\($0.post ?? 0)" })
+                point.sources = where_.count
+                point.teamSung = entry?.timesSung(before: now) ?? 0
+
+                if let entry, !entry.themes.isEmpty {
+                    point.themes = entry.themes
+                } else {
+                    let topics = PassageThemes.themes(fromTopics: song.themes ?? [])
+                    var themes = topics.facts
+                    for tag in song.tags ?? [] {
+                        if let name = SongThemes.theme(forTag: tag)?.name, !themes.contains(name) { themes.append(name) }
+                    }
+                    for name in SongThemes.inTitle(song.title) + topics.read where !themes.contains(name) {
+                        themes.append(name)
+                    }
+                    point.themes = themes
+                }
+                point.chords = song.harmony?.distinct
+                point.key = entry?.key ?? catalog.lentKey(song).flatMap(SongKey.init)
+                point.passages = catalog.passages(song).map { passage in
+                    let chapter = "\(passage.koreanBook) \(passage.chapter)\(passage.isPsalms ? "편" : "장")"
+                    return PassageThemes.Passage(chapter: chapter, verses: passage.verses,
+                                                 display: passage.verses == nil ? chapter : passage.display)
+                }
+                point.people = song.by ?? []
+                point.albums = (song.albums ?? []).map { "\($0.ch)/\($0.list)" }
+                point.place = place(entry)
+                point.playable = entry.map(canPlay) ?? false || catalog.video(song) != nil
+                point.label = catalog.hymnalNumber(song).map { "찬송가 \($0)장" }
+                    ?? catalog.teams(song).first
+                    ?? catalog.bookLabels(song).first
+                if let entry { entryPoint[entry.id] = song.id }
+                songs.append(point)
+                for other in song.medley ?? [] { pairs.append((song.id, other)) }
+            }
+        }
+
+        // The team's songs the catalog does not have.
+        for entry in built.entries where entryPoint[entry.id] == nil {
+            let id = "i:" + entry.id
+            var point = Song(id: id, title: entry.title, entryID: entry.id)
+            point.teamSung = entry.timesSung(before: now)
+            point.sources = entry.videos.isEmpty ? 0 : 1
+            point.themes = entry.themes
+            point.key = entry.key
+            point.place = place(entry)
+            point.playable = canPlay(entry)
+            entryPoint[entry.id] = id
+            songs.append(point)
+        }
+
+        // Sets are of index songs; the space's are by its own ids.
+        let joined = pairs.compactMap { a, b -> (String, String)? in
+            let x = entryPoint[a] ?? a, y = entryPoint[b] ?? b
+            return (x, y)
+        }
+        self.init(songs: songs, together: joined)
+    }
+}

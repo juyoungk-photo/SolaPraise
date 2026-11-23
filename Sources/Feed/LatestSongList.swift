@@ -63,6 +63,9 @@ struct LatestSong: Identifiable {
 /// 「▶ 새 찬양 이어 듣기」: every song of the list, one after another.
 struct LatestPlayBar: View {
     let count: Int
+    /// The 부른 곡 lens's bar says its own (user, 2026-11-23).
+    var title = "새 찬양 이어 듣기"
+    var order = "최신 순으로 계속"
 
     var body: some View {
         HStack(spacing: 10) {
@@ -72,10 +75,10 @@ struct LatestPlayBar: View {
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(Color.accentColor))
             VStack(alignment: .leading, spacing: 1) {
-                Text("새 찬양 이어 듣기")
+                Text(title)
                     .font(.dense(.subheadline).weight(.semibold))
                     .foregroundStyle(.primary)
-                Text("\(count)곡 · 최신 순으로 계속")
+                Text("\(count)곡 · \(order)")
                     .font(.dense(.caption))
                     .foregroundStyle(.secondary)
             }

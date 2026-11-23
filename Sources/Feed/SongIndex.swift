@@ -833,7 +833,10 @@ extension SongIndex.Built {
         /// What the team sings — coming, often, resting, not yet. 「부른
         /// 곡」, not 「팀 기억」 (user, 2026-11-20).
         case memory = "부른 곡"
-        case map = "Song Map"
+        /// The whole catalog: a pad between two axes whose flow the knobs
+        /// join, and the hymnal, songbooks and teams' albums to look up
+        /// (CatalogLensView). In place of Song Map (user, 2026-11-23).
+        case catalog = "카탈로그"
         var id: String { rawValue }
 
         var symbol: String {
@@ -846,7 +849,7 @@ extension SongIndex.Built {
             case .slot:   return "list.number"
             case .hymns:  return "book.closed"
             case .memory: return "calendar"
-            case .map:    return "point.3.connected.trianglepath.dotted"
+            case .catalog: return "point.3.connected.trianglepath.dotted"
             }
         }
     }
@@ -870,9 +873,16 @@ extension SongIndex.Built {
         }
     }
 
+    /// Every song the team sang before now, the latest sung first.
+    func everSung(now: Date = Date()) -> [SongIndex.Entry] {
+        entries.compactMap { entry in entry.lastSung(before: now).map { (entry, $0) } }
+            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.title < $1.0.title }
+            .map(\.0)
+    }
+
     func shelves(_ lens: Lens, now: Date = Date()) -> [Shelf] {
         switch lens {
-        case .latest, .map, .hymns, .scripture:
+        case .latest, .catalog, .hymns, .scripture:
             return []
         case .theme:
             var byTheme: [String: [SongIndex.Entry]] = [:]
@@ -924,6 +934,12 @@ extension SongIndex.Built {
             let often = entries.filter { $0.timesSung(before: now) >= 2 }
                 .sorted { $0.timesSung(before: now) > $1.timesSung(before: now) }
             if !often.isEmpty { shelves.append(Shelf(title: "자주 부른 곡", subtitle: "두 번 이상", entries: Array(often.prefix(30)))) }
+            // Every song sung even once, the latest first — not only the
+            // often sung (user, 2026-11-23).
+            let ever = everSung(now: now)
+            if !ever.isEmpty {
+                shelves.append(Shelf(title: "한 번이라도 부른 곡", subtitle: "\(ever.count)곡 · 최근 부른 순", entries: ever))
+            }
             let resting = entries.filter { entry in
                 guard let last = entry.lastSung(before: now) else { return false }
                 return last < halfYear && !entry.isComing(after: now)
