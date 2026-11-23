@@ -53,7 +53,9 @@ public enum ScoreRecognition {
     /// 29: the strip above an English lyric line is read again, as above a
     /// Korean one, and a chord row Vision folded into the lyric under it is
     /// looked for above the lyric, not above the fold.
-    public static let version = 29
+    /// 30: symbols as charts print them — 「E-7」 a minor, 「F7-9」 a ♭9,
+    /// 「CΔ7」 「Bø7」 — spelled, no longer guessed into a ♯.
+    public static let version = 30
 
     /// One chord found on a page.
     public struct Found: Identifiable, Equatable {
@@ -1439,6 +1441,11 @@ public enum ScoreRecognition {
         if let match = word.range(of: #"^(?:[|Il1]*\d*\.|[-–|])+(?=[A-G])"#, options: .regularExpression) {
             word.removeSubrange(match)
         }
+        // Symbols as charts print them, spelled before anything is
+        // guessed: a dash after the root is a minor and a minus before a
+        // number a flat — the guesses below took both for a ♯, 「E-7」 for
+        // E♯7 (an F7) and 「C7-5」 for C7♯5.
+        word = ScoreChordText.conventional(word)
         // The volta's number with its dot lost — 「11Am」 for 「1.Am」 —
         // when what follows is a chord on its own.
         if let match = word.range(of: #"^(?:[|Il1]{1,3}\d?|\d)\.?(?=[A-G])"#, options: .regularExpression),

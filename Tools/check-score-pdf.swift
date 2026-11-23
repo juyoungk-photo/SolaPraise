@@ -146,7 +146,8 @@ struct CheckScorePDF {
         }
 
         // Spelling: a dash minor, a triangle, and a word left alone.
-        let spellings = ["E-7": "Em7", "Bb-7/F": "Bbm7/F", "(A-)": "(Am)", "CΔ7": "Cmaj7", "A-men": "A-men", "G": "G"]
+        let spellings = ["E-7": "Em7", "Bb-7/F": "Bbm7/F", "(A-)": "(Am)", "CΔ7": "Cmaj7", "A-men": "A-men", "G": "G",
+                         "G7-9": "G7b9", "Bø7": "Bm7b5"]
         for (written, spelled) in spellings {
             expect(ScorePDF.spelledChord(written) == spelled, "\(written) spelled \(ScorePDF.spelledChord(written))")
         }

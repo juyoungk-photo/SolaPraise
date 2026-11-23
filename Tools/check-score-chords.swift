@@ -152,6 +152,23 @@ struct CheckScoreChords {
             check("「\(word)」 is not a chord", ScoreChordText.parse(word) == nil)
         }
 
+        // Symbols as charts print them (ScoreChordText.conventional): a
+        // dash for a minor, a minus or plus for an altered note, a
+        // triangle, ø, °, a publisher's mi and ma. A dash once read as a
+        // ♯ made 「F7-9」 an F7♯9 and 「E-7」 an E♯7.
+        for (written, by, expected) in [("E-7", 2, "F#m7"), ("Bb-7/F", 2, "Cm7/G"), ("A-", 2, "Bm"),
+                                        ("G7-9", 2, "A7b9"), ("C7-5", 2, "D7b5"), ("E7+9/G#", 2, "F#7#9/A#"),
+                                        ("C-7-5", 2, "Dm7b5"), ("C7(13-5)", 2, "D7(13b5)"),
+                                        ("CΔ7", 2, "Dmaj7"), ("CΔ", 2, "Dmaj7"), ("C-Δ7", 2, "Dm(maj7)"),
+                                        ("Cmi7", 2, "Dm7"), ("Cma7", 2, "Dmaj7"), ("Bø7", 2, "C#m7b5"),
+                                        ("C°7", 2, "Ddim7"), ("D+7", 2, "E7#5"), ("C+", 2, "D+")] {
+            let moved = ScoreChordText.transpose(text: written, by: by)
+            check("「\(written)」 +\(by) → \(expected)", moved == expected, "got \(moved ?? "nil")")
+        }
+        for word in ["A-men", "E-ven", "D.C.", "N.C.", "Fine", "Coda", "-7"] {
+            check("「\(word)」 is not a chord", ScoreChordText.parse(word) == nil)
+        }
+
         // A key in the file name: what was printed, so it beats a guess.
         let hints: [(String, Int?, String?)] = [
             ("주의 이름 높이며 | HOLY NAME | LIVE WORSHIP | Album Title (G).pdf", 7, "G"),

@@ -678,19 +678,12 @@ public enum ScorePDF {
     }
 
     /// How jazz charts write a quality, as the grammar spells it: a minor
-    /// as a dash — 「E-7」, as one band sets every chart — and a major
-    /// seventh as a triangle, 「CΔ7」. Read from pixels, the dash was lost
+    /// as a dash — 「E-7」, as one band sets every chart — a major seventh
+    /// as a triangle, 「CΔ7」, an alteration with a plus or minus, 「G7-9」
+    /// (`ScoreChordText.conventional`). Read from pixels, the dash was lost
     /// and 「E-7」 became 「E7」.
     static func spelledChord(_ text: String) -> String {
-        var word = text
-        if let dash = word.range(of: #"^\(?[A-G][#b]?[-–−](?=$|[0-9/)(]|add|sus|maj)"#, options: .regularExpression) {
-            word.replaceSubrange(word.index(before: dash.upperBound)..<dash.upperBound, with: "m")
-        }
-        if let triangle = word.range(of: #"^\(?[A-G][#b]?[Δ△]7?"#, options: .regularExpression) {
-            let root = word[triangle].prefix { $0 != "Δ" && $0 != "△" }
-            word.replaceSubrange(triangle, with: root + "maj7")
-        }
-        return word
+        ScoreChordText.conventional(text)
     }
 
     private static func isPrivateUse(_ scalar: Unicode.Scalar) -> Bool { (0xE000..<0xF900).contains(scalar.value) }

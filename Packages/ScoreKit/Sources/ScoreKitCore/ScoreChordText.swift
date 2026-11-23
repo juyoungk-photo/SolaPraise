@@ -127,15 +127,18 @@ enum ScoreChordText {
         guard text.hasSuffix(")"), let open = text.firstIndex(of: "("), text.filter({ $0 == "(" }).count == 1
         else { return nil }
         let before = String(text[..<open])
-        let inside = text[text.index(after: open)..<text.index(before: text.endIndex)]
-        let items = inside.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        let inside = String(text[text.index(after: open)..<text.index(before: text.endIndex)])
+        // Split at commas, and where an alteration follows a number with
+        // none: 「(13♭5)」 is 13 and ♭5, 「(♭9♯11)」 ♭9 and ♯11.
+        let items = inside.replacingOccurrences(of: #"(?<=[0-9])(?=[b#+-])"#, with: ",", options: .regularExpression)
+            .split(separator: ",", omittingEmptySubsequences: false).map(String.init)
         guard !items.isEmpty, items.allSatisfy({ tensionNames.contains($0) }) else { return nil }
         let quality: String
         if before.isEmpty { quality = "" } else {
             guard let known = knownSuffix(before) else { return nil }
             quality = known
         }
-        return (quality, "(" + items.joined(separator: ",") + ")")
+        return (quality, "(" + inside + ")")
     }
 
     /// The suffix as this vocabulary spells it, accepting how charts print
@@ -183,12 +186,53 @@ enum ScoreChordText {
 
     /// Unicode accidentals and the stray spaces OCR leaves behind.
     private static func normalise(_ raw: String) -> String {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "♯", with: "#")
             .replacingOccurrences(of: "♭", with: "b")
             .replacingOccurrences(of: "∕", with: "/")
             .replacingOccurrences(of: " ", with: "")
-        return optionalMarks(text).bare
+        return conventional(optionalMarks(text).bare)
+    }
+
+    // MARK: - How charts write it
+
+    /// A chord as a chart writes it with symbols, spelled as this
+    /// vocabulary spells it. The symbols are the standard ones — those
+    /// MusicXML names for printing a quality (`use-symbols`) and an
+    /// alteration (`plus-minus`), and publishers' abbreviations:
+    ///
+    /// - a minor as a dash, 「E-7」 「B♭-7/F」 「A-」 → 「Em7」 「B♭m7/F」 「Am」;
+    ///   a lyric's 「A-」 is told from it by where it stands, not here;
+    /// - an alteration with a minus or a plus, 「G7-9」 「C7+5」 「E7+9/G♯」 →
+    ///   ♭9, ♯5, ♯9 — never the other way: 「-」 read as a ♯ turned 「F7-9」
+    ///   into F7♯9;
+    /// - a major seventh as a triangle, 「CΔ」 「CΔ7」 「CΔ9」 「C-Δ7」 →
+    ///   「Cmaj7」 「Cmaj9」 「Cm(maj7)」, and as 「ma7」;
+    /// - 「mi7」 for m7; 「ø7」 for m7♭5; 「°7」, 「o7」 for dim7; 「+7」, 「7+」
+    ///   for 7♯5.
+    ///
+    /// Anything else is left as it was: 「A-men」 is no chord.
+    public static func conventional(_ raw: String) -> String {
+        var word = raw
+        let root = #"^(\(?[A-G](?:#|b|♯|♭)?)"#
+        func spell(_ pattern: String, _ template: String) {
+            word = word.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
+        }
+        spell(root + #"[-–−](?=$|[0-9/)(]|maj|Δ|△|sus|add)"#, "$1m")
+        spell(root + #"mi(?=$|[0-9/)(]|maj|Δ|△)"#, "$1m")
+        spell(root + #"[Mm]a(?=7|9|13)"#, "$1maj")
+        spell(root + #"(m?)[Δ△](9|13)"#, "$1$2maj$3")
+        spell(root + #"m[Δ△]7?"#, "$1m(maj7)")
+        spell(root + #"[Δ△]7?"#, "$1maj7")
+        spell(root + #"[øØ]7"#, "$1m7b5")
+        spell(root + #"[°ºo]7"#, "$1dim7")
+        spell(root + #"º(?=$|[/)])"#, "$1°")
+        spell(root + #"\+7"#, "$17#5")
+        spell(root + #"7\+(?=$|[/)])"#, "$17#5")
+        // An alteration after the number it alters: 「7-9」, 「(13-5)」.
+        spell(#"(?<=[0-9])[-–−](5|9|11|13)"#, "b$1")
+        spell(#"(?<=[0-9])\+(5|9|11|13)"#, "#$1")
+        return word
     }
 
     // MARK: - Optional chords
