@@ -44,7 +44,11 @@ public enum ScoreRecognition {
     /// and its number high at one place (Gmaj7, F♯m7, Cadd9; r9b).
     /// 25: the model's pooling no longer aliases, so a strip moved a pixel
     /// is read more alike — a hymnal's 「Am」 is no longer 「A」 (r10a).
-    public static let version = 25
+    /// 27: a PDF page is read with what the PDF says (ScorePDF) — chords
+    /// set as text taken from the text, each picture read alone, without
+    /// the page round it. (26 was a change to the strip above a staff,
+    /// measured and not adopted.)
+    public static let version = 27
 
     /// One chord found on a page.
     public struct Found: Identifiable, Equatable {

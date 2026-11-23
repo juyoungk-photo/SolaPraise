@@ -95,8 +95,10 @@ enum ScoreTransposer {
                 let pages = indices.compactMap { index -> Page? in
                     guard let page = document.page(at: index) else { return nil }
                     let image = render(page)
+                    // What the PDF says first: chords it sets as text, and
+                    // each picture on it read alone (ScorePDF).
                     var made = Page(image: image,
-                                    found: recognise ? image.cgImage.map(ScoreRecognition.chords(in:)) ?? [] : [],
+                                    found: recognise ? ScorePDF.chords(on: page, shown: image.cgImage, shownScale: 2).found : [],
                                     pointSize: page.bounds(for: .cropBox).size)
                     if recognise { made.staffSpacing = image.cgImage.flatMap { ScoreRecognition.staffSpacing(in: $0) } }
                     return made
@@ -144,8 +146,9 @@ enum ScoreTransposer {
         }.value
     }
 
-    /// PDF pages are vector; rasterise at 2× so small chord symbols survive
-    /// recognition. Below that, superscript 7s and ♯ signs are lost.
+    /// The page as the stand shows it, at 2×. What is read from it is
+    /// ScorePDF's to decide: a picture on it is read alone, a chord set
+    /// as text not read from pixels at all.
     /// The page as a viewer shows it — its crop box. The media box can be
     /// the whole sheet, frames and crop marks round the page included, and a
     /// 콘티 made from it had a border on those pages and not on others.

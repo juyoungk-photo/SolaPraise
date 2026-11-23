@@ -44,7 +44,7 @@
 //  Run:
 //      swiftc -O -o /tmp/benchocr \
 //          Packages/ScoreKit/Sources/ScoreKitCore/ScoreChordText.swift Packages/ScoreKit/Sources/ScoreKitReader/ScoreRecognition.swift Packages/ScoreKit/Sources/ScoreKitReader/ChordReader.swift Packages/ScoreKit/Sources/ScoreKitReader/ChordGlyphs.swift \
-//          Tools/bench-score-ocr.swift
+//          Packages/ScoreKit/Sources/ScoreKitReader/ScorePDF.swift Tools/bench-score-ocr.swift
 //      /tmp/benchocr <dir> [name …] [-v] [--sizes 1000,1500,2000] [--app]
 //
 //  -v lists every miss. --sizes reads each chart again scaled so its
@@ -55,6 +55,9 @@
 //  the stand does (ScoreTransposer.read): one under 1400 px across
 //  enlarged to 1600 first, and the reader told by how much — a small
 //  hymnal page is never read at its own size in the app.
+//
+//  --pdf plain|app reads each chart from its PDF page (see main): the
+//  stand's way before v27, or ScorePDF's.
 //
 //  It reads with the learned reader (ChordReader) — the repository's
 //  model, or CHORDREADER_MODEL=<a compiled .mlmodelc> to judge another;
@@ -81,6 +84,16 @@ struct BenchScoreOCR {
             sizes = args[i + 1].split(separator: ",").compactMap { Double($0).map { CGFloat($0) } }
             args.removeSubrange(i...(i + 1))
         }
+        // --pdf plain|app: read each chart from its PDF, as the stand reads
+        // a PDF page — `plain` drawn at 2× and read, as it was until v27;
+        // `app` by ScorePDF (the text where it sets chords, each picture
+        // read alone). The PDFs are listed in <dir>/pages.tsv (name,
+        // file, kind), and a chart <name>-p<n> is page n of <name>'s file.
+        var pdfMode: String?
+        if let i = args.firstIndex(of: "--pdf"), i + 1 < args.count {
+            pdfMode = args[i + 1]
+            args.removeSubrange(i...(i + 1))
+        }
         var dump: FileHandle?
         if let i = args.firstIndex(of: "--dump"), i + 1 < args.count {
             FileManager.default.createFile(atPath: args[i + 1], contents: nil)
@@ -97,7 +110,57 @@ struct BenchScoreOCR {
         var total = Tally()
         var placed = PlaceTally(), anyPlaced = false
         let started = Date()
-        for name in names {
+        var pdfs: [String: String] = [:], sources: [String: Int] = [:]
+        if pdfMode != nil {
+            for line in ((try? String(contentsOfFile: dir + "/pages.tsv", encoding: .utf8)) ?? "").split(separator: "\n") {
+                let f = line.split(separator: "\t").map(String.init)
+                if f.count >= 2 { pdfs[f[0]] = f[1] }
+            }
+        }
+        for name in names where pdfMode != nil {
+            guard let truth = loadTruth("\(dir)/gt/\(name).txt"),
+                  let match = name.range(of: #"-p(\d+)$"#, options: .regularExpression),
+                  let file = pdfs[String(name[..<match.lowerBound])], file.lowercased().hasSuffix(".pdf"),
+                  let number = Int(name[match].dropFirst(2)),
+                  let doc = PDFDocument(url: URL(fileURLWithPath: file)), let page = doc.page(at: number - 1) else {
+                print("\(name): not a PDF page"); continue
+            }
+            let t0 = Date()
+            let shown = ScorePDF.render(page, scale: 2)
+            var found: [ScoreRecognition.Found] = []
+            var how = "plain"
+            if pdfMode == "app" {
+                let read = ScorePDF.chords(on: page, shown: shown)
+                found = read.found
+                how = read.source.rawValue + (read.readScale.map { String(format: "@%.2f", $0) } ?? "")
+                sources[read.source.rawValue, default: 0] += 1
+            } else if let shown {
+                found = ScoreRecognition.chords(in: shown)
+            }
+            let reads = rows(found)
+            let seconds = Date().timeIntervalSince(t0)
+            for r in reads {
+                let line = String(format: "%@\t%@\t%.4f\t%.4f\t%.4f\t%.4f\n", name, r.text,
+                                  r.box.minX, r.box.minY, r.box.width, r.box.height)
+                dump?.write(line.data(using: .utf8)!)
+            }
+            let (tally, misses) = score(truth: truth, reads: reads)
+            print(String(format: "%-16@ %3d printed  %3d right  %2d wrong  %2d missing  %2d extra   %.1fs  %@",
+                         name as NSString, tally.printed, tally.right, tally.wrong, tally.missing, tally.extra, seconds, how as NSString))
+            if verbose { for line in misses { print("           \(line)") } }
+            if let boxes = loadBoxes("\(dir)/boxes/\(name).json") {
+                let (place, notes) = scorePlaces(truth: boxes.chords, reads: reads)
+                print(String(format: "%-16@ %3d boxed    %3d right  %2d wrong  %2d missing  %2d extra%@",
+                             "  by place" as NSString, place.printed, place.right, place.wrong, place.missing, place.extra,
+                             boxes.reviewed ? "" : "   (draft)"))
+                if verbose { for line in notes { print("           \(line)") } }
+                placed.add(place); anyPlaced = true
+            }
+            total.printed += tally.printed; total.right += tally.right; total.wrong += tally.wrong
+            total.missing += tally.missing; total.extra += tally.extra
+        }
+        if !sources.isEmpty { print("pages read from: " + sources.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")) }
+        for name in names where pdfMode == nil {
             guard let truth = loadTruth("\(dir)/gt/\(name).txt"),
                   let original = loadImage(dir, name) else { print("\(name): cannot load"); continue }
             for size in sizes {
