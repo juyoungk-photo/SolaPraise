@@ -38,6 +38,17 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 HEIGHT = 64
 STACKED = 0.2
+# A chart that writes every minor as a dash: 「F#-7」, 「E-」 (r13). A band's
+# scanned charts are set this way, and the model read 「F#-7」 as 「F#7」 —
+# 190 of a band's 2,327 chords, the m of every minor seventh lost
+# (2026-11-22). Labelled with the m, as the chord is.
+DASH_MINOR = 0.12
+# Strokes beside a major chord that are not its dash (r13b): a line's end
+# hook 「¬」, a triplet's bracket, an ending's line along the chord's top,
+# a long or dashed line after it. Taught the dash, r13 read such majors
+# as minors — 「A ¬」 as Am, 「B♭」 under a triplet as B♭m, 「1. D」 as Dm
+# (2026-11-23). Drawn in this share of strips, labelled as printed.
+DECOY = 0.15
 
 # MARK: - Fonts
 
@@ -290,11 +301,18 @@ class Style:
         # read as 「B♭」 and 「/C」 until the model had seen it (2026-11-09).
         self.accidental_pad = random.uniform(0.08, 0.35) if random.random() < 0.25 else 0.0
         self.degree_glyph = random.random() < 0.6
+        # The dash for a minor: a hyphen mostly, sometimes a minus or an en
+        # dash; as wide and as high as the face sets it, a little either way.
+        self.dash_minor = random.random() < DASH_MINOR
+        self.dash_glyph = random.choice(["-", "-", "-", "\u2212", "\u2013"])
+        self.dash_scale = random.uniform(0.85, 1.1)
+        self.dash_rise = random.uniform(-0.08, 0.1)
         # STACKED (2026-11-15): a Korean praise print's 「B⁷ₘ」 — the quality
         # small and low (m, maj, add, sus, dim), the number and often the
         # root's ♯ small and high, both at one place after the root. Every
         # such chord read wrong on a chart a team played from (0 of 27).
-        self.stacked = random.random() < STACKED
+        # Of the rest, so that a fifth of all strips stay stacked, as r9b set.
+        self.stacked = not self.dash_minor and random.random() < STACKED / (1 - DASH_MINOR)
         self.low_scale = random.uniform(0.5, 0.75)
         self.low_drop = random.uniform(-0.12, 0.12)      # the low part's baseline, in caps below the root's
         self.high_scale = random.uniform(0.5, 0.75)
@@ -426,7 +444,10 @@ def draw_chord(img, draw, fonts, style, chord, x, baseline, ink):
     accidental(acc)
     if style.spaced and (minor or rest):
         x += cap * random.uniform(0.2, 0.45)
-    text(minor, style.size)
+    if minor and style.dash_minor:
+        text(style.dash_glyph, style.size * style.dash_scale, style.dash_rise)
+    else:
+        text(minor, style.size)
     if rest:
         if style.raised:
             # Digits, sus, add raised; a quality word may stay on the line.
@@ -671,6 +692,68 @@ def draw_stray(draw, left, right, baseline, cap, sp, ink):
         draw.line([(x, y - sp * 1.5), (x, y + sp * 1.5)], fill=ink, width=max(1, int(sp * 0.1)))
 
 
+def draw_decoy(draw, fonts, left, right, baseline, cap, sp, ink, room, floor):
+    """A stroke after a chord that is not part of it (DECOY), kept within
+    `room` past its right edge and clear of the chord before (`floor`,
+    its right edge). Each is set apart from where a minor's
+    dash stands — straight after the root, alone — by a gap, a hook, a
+    number, its height or its length."""
+    width = max(1, int(sp * random.uniform(0.08, 0.14)))
+    kind = random.choices(["hook", "tuplet", "ending", "line"], weights=[0.3, 0.25, 0.2, 0.25])[0]
+    if kind == "hook":
+        # The end of a line of text — 「rit.」, a pedal — turned down.
+        x0 = right + cap * random.uniform(0.25, 0.7)
+        x1 = x0 + cap * random.uniform(0.5, 1.5)
+        if x1 - right > room:
+            return
+        y = baseline - cap * random.uniform(0.3, 0.75)
+        draw.line([(x0, y), (x1, y)], fill=ink, width=width)
+        draw.line([(x1, y), (x1, y + cap * random.uniform(0.25, 0.6))], fill=ink, width=width)
+    elif kind == "tuplet":
+        # A triplet's bracket over the notes after the chord: 「⌐— 3 —¬」.
+        x0 = right + cap * random.uniform(0.2, 0.8)
+        x1 = x0 + cap * random.uniform(2.0, 5.0)
+        if x1 - right > room:
+            return
+        y = baseline - cap * random.uniform(-0.1, 0.5)
+        f = fonts.font(fonts.pick(fonts.letters, italic=random.random() < 0.7), cap * random.uniform(0.5, 0.8))
+        mid = (x0 + x1) / 2
+        half = f.getlength("3") / 2 + cap * 0.15
+        tick = cap * random.uniform(0.25, 0.5) * random.choice([1, -1])
+        draw.line([(x0, y + tick), (x0, y), (mid - half, y)], fill=ink, width=width)
+        draw.line([(mid + half, y), (x1, y), (x1, y + tick)], fill=ink, width=width)
+        draw.text((mid - half + cap * 0.15, y + cap * 0.25), "3", font=f, fill=ink, anchor="ls")
+    elif kind == "ending":
+        # An ending's line along the chord's top, from before it to past it.
+        x0 = max(left - cap * random.uniform(0.4, 1.6), floor + cap * 0.15)
+        x1 = right + min(room, cap * random.uniform(1.0, 6.0))
+        if x0 < 0 or x0 > left - cap * 0.1:
+            return
+        y = baseline - cap * random.uniform(0.95, 1.2)
+        draw.line([(x0, y + cap * random.uniform(0.6, 1.2)), (x0, y), (x1, y)], fill=ink, width=width)
+        if left - x0 > cap * 0.9 and random.random() < 0.7:
+            f = fonts.font(fonts.pick(fonts.letters), cap * random.uniform(0.5, 0.7))
+            draw.text((x0 + cap * 0.12, y + cap * 0.65), random.choice(["1.", "2.", "3."]), font=f, fill=ink, anchor="ls")
+    else:
+        # A line held after the chord: solid, or three or more dashes.
+        x0 = right + cap * random.uniform(0.3, 1.0)
+        x1 = x0 + cap * random.uniform(2.0, 8.0)
+        x1 = min(x1, right + room)
+        if x1 - x0 < cap * 2.0:
+            return
+        y = baseline - cap * random.uniform(0.0, 0.6)
+        if random.random() < 0.5:
+            draw.line([(x0, y), (x1, y)], fill=ink, width=width)
+        else:
+            dash, space = cap * random.uniform(0.3, 0.6), cap * random.uniform(0.25, 0.5)
+            if (x1 - x0) < 3 * dash + 2 * space:
+                return
+            x = x0
+            while x + dash <= x1:
+                draw.line([(x, y), (x + dash, y)], fill=ink, width=width)
+                x += dash + space
+
+
 def draw_boxed(draw, fonts, x, y, sp, ink):
     face = fonts.pick(fonts.letters)
     f = fonts.font(face, sp * random.uniform(1.2, 1.8))
@@ -791,6 +874,8 @@ def strip(fonts):
                 x = max(x, tx + sp * 1.4 + f.getlength(text) + sp * random.uniform(1, 4))
     shown = []
     in_run = False
+    decoys = random.random() < DECOY
+    last_right = 0.0
     total = len(chords)
     span = w - x - sp * 3
     for i, chord in enumerate(chords):
@@ -841,6 +926,10 @@ def strip(fonts):
         # (「FsusF」) happens, rarely.
         gap = random.choices([cap * random.uniform(0.0, 0.25), cap * random.uniform(0.5, 1.5),
                               span / max(1, total) * random.uniform(0.4, 1.4)], weights=[0.03, 0.35, 0.62])[0]
+        if decoys and not split_chord(chord)[3] and not chord.startswith("/") and random.random() < 0.5:
+            draw_decoy(draw, fonts, x, right, baseline + jitter * 0.1, cap, sp, ink,
+                       min(gap, w - right) - cap * 0.2, last_right)
+        last_right = right
         x = right + gap
     if random.random() < 0.08 and w > sp * 30:
         x0 = random.uniform(w * 0.3, w * 0.8)

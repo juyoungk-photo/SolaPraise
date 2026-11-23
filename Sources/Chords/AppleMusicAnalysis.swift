@@ -37,6 +37,7 @@ enum AppleMusicAnalysis {
         let result = try await session.analyze(for: wanted)
         return ChordFileAnalysis.Given(rhythm: result.rhythm.flatMap(rhythm(from:)),
                                        key: result.key.flatMap(key(from:)),
+                                       keys: result.key.map(keys(from:)) ?? [],
                                        sections: result.structure.map { $0.sections.compactMap(seconds) } ?? [],
                                        vocals: result.instrumentActivity.map { ($0.ranges[.vocal] ?? []).compactMap(seconds) } ?? [])
     }
@@ -53,7 +54,16 @@ enum AppleMusicAnalysis {
             let n = beats.filter { $0 >= start - 0.03 && $0 < end - 0.03 }.count
             if n > 0 { counts[n, default: 0] += 1 }
         }
-        let perBar = counts.max { $0.value < $1.value }?.key ?? 4
+        // A tie goes to four, the meter most songs here are in and the one
+        // BeatTracker assumes; between two others, to the fewer beats — a
+        // missed bar line joins two bars, so the longer count is the likelier
+        // mistake. Left to the dictionary's order — new each launch — a song
+        // read in 3 one run could read in 6 the next.
+        let perBar = counts.max { a, b in
+            if a.value != b.value { return a.value < b.value }
+            if (a.key == 4) != (b.key == 4) { return b.key == 4 }
+            return a.key > b.key
+        }?.key ?? 4
 
         let gaps = zip(beats.dropFirst(), beats).map { $0 - $1 }.sorted()
         let median = gaps[gaps.count / 2]
@@ -67,16 +77,37 @@ enum AppleMusicAnalysis {
     }
 
     /// The key the song is in most of the time. KeyResult is a run of
-    /// ranges, one key each — a song that steps up has two — and the chord
-    /// prior wants the one key a chart is written in.
+    /// ranges, one key each, and a chart is written in one key.
     static func key(from result: KeyResult) -> (root: Int, isMajor: Bool)? {
-        var held: [KeyResult.KeySignature: Double] = [:]
-        for ranged in result.ranges {
-            let seconds = ranged.range.duration.seconds
-            held[ranged.value, default: 0] += seconds.isFinite ? seconds : 0
+        // In the order first heard, so a tie goes to the key the song
+        // starts in rather than to a dictionary's order, new each launch.
+        var held: [(key: KeyResult.KeySignature, seconds: Double)] = []
+        for ranged in result.ranges.sorted(by: { $0.range.start.seconds < $1.range.start.seconds }) {
+            let seconds = ranged.range.duration.seconds.isFinite ? ranged.range.duration.seconds : 0
+            if let i = held.firstIndex(where: { $0.key == ranged.value }) {
+                held[i].seconds += seconds
+            } else {
+                held.append((ranged.value, seconds))
+            }
         }
-        guard let longest = held.max(by: { $0.value < $1.value })?.key else { return nil }
-        return (pitchClass(of: longest.tonic), longest.mode == .major)
+        guard var longest = held.first else { return nil }
+        for k in held.dropFirst() where k.seconds > longest.seconds { longest = k }
+        return (pitchClass(of: longest.key.tonic), longest.key.mode == .major)
+    }
+
+    /// Every key in the order it is heard, each from where it starts, a
+    /// run of the same key as one.
+    static func keys(from result: KeyResult) -> [BeatChords.KeyFrom] {
+        var out: [BeatChords.KeyFrom] = []
+        for ranged in result.ranges.sorted(by: { $0.range.start.seconds < $1.range.start.seconds }) {
+            let start = ranged.range.start.seconds
+            guard start.isFinite else { continue }
+            let key = BeatChords.KeyFrom(time: start, root: pitchClass(of: ranged.value.tonic),
+                                         isMajor: ranged.value.mode == .major)
+            if let last = out.last, last.root == key.root, last.isMajor == key.isMajor { continue }
+            out.append(key)
+        }
+        return out
     }
 
     static func seconds(_ range: CMTimeRange) -> ClosedRange<TimeInterval>? {

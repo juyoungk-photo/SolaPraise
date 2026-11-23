@@ -51,6 +51,9 @@ struct ContentView: View {
     @State private var selection: Tab = Tab.defaultForNow()
     @State private var showDailyGate = false
     @ObservedObject private var prompter = AccountPrompter.shared
+    /// A PDF shared to the app, on its way to the 예배 tab.
+    @ObservedObject private var incoming = IncomingConti.shared
+    @State private var incomingWithoutTeam = false
 
     /// 작업실 is a tab of its own wherever it fits, and then 보관함 does not
     /// list it again. For everyone, signed in or not: its 악보 — import,
@@ -194,6 +197,22 @@ struct ContentView: View {
         // 음원 찾기 can be opened from four places, none of them 작업실. When
         // it hands over a file, this is what takes you to where it is
         // analysed — on iPhone 작업실 lives inside 보관함, so that is the tab.
+        // A 콘티 PDF shared from 카톡·메일: to the 예배 tab, which asks
+        // which service it is for. Without a team there is no 순서 to make.
+        .onChange(of: incoming.pending?.id) { _, id in
+            guard id != nil else { return }
+            if showsTeamTab {
+                selection = .team
+            } else {
+                incoming.pending = nil
+                incomingWithoutTeam = true
+            }
+        }
+        .alert("받은 콘티", isPresented: $incomingWithoutTeam) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text("받은 콘티 PDF는 예배 탭에서 순서로 만듭니다. 찬양팀 시트에 연결하면 쓸 수 있습니다.")
+        }
         .onChange(of: StudioInbox.shared.wantsStudio) { _, wants in
             guard wants else { return }
             selection = showsStudioTab ? .studio : .library

@@ -17,7 +17,8 @@
 //          Sources/Feed/SongSearchSuggestions.swift Sources/Feed/PlanSongTitle.swift \
 //          Sources/Team/SongTitleTidy.swift Sources/Team/AvailabilityGrid.swift \
 //          Sources/Team/ContiManifest.swift Sources/Team/ActingAccount.swift \
-//          Sources/Team/RecordTabs.swift Sources/Team/SheetAudit.swift Tools/check-sheet-audit.swift
+//          Sources/Team/RecordTabs.swift Sources/Team/ContiImport.swift \
+//          Sources/Team/SheetAudit.swift Tools/check-sheet-audit.swift
 //      /tmp/auditcheck
 //
 
@@ -357,6 +358,21 @@ struct CheckSheetAudit {
         live.accounts = .init()
         check("a sheet-only audit does not report accounts",
               !SheetAudit.run(live).contains { $0.area == "계정" })
+
+        // Songs from a 콘티 received as a PDF, still 「확인 중」.
+        var held = healthy
+        held.songs = [["Date", "Order", "Title", "Key", "Notes"],
+                   ["2026-10-04", "1", "Song A", "G", "확인 중"],
+                   ["2026-10-04", "2", "Song B", "D", "헌신찬양"],
+                   ["2026-10-11", "1", "Song C", "E", "확인 중"]]
+        let unconfirmed = SheetAudit.run(held).filter { $0.id == "songs.unconfirmedPast" }
+        check("a service held with songs still 확인 중 is noted",
+              unconfirmed.count == 1 && unconfirmed[0].title.contains("1곡"), "got \(unconfirmed.map { $0.title })")
+        check("확인 중 for a service to come is no finding, and a note asks no attention",
+              !ids(held).contains("songs.unconfirmedPast") && unconfirmed.first?.detail.contains("Song C") == false,
+              "got \(ids(held))")
+        held.songs = [["Date", "Order", "Title", "Key", "Notes"], ["2026-10-04", "1", "Song A", "G", "헌신찬양"]]
+        check("confirmed songs stay clean", !SheetAudit.run(held).contains { $0.id == "songs.unconfirmedPast" }, "")
 
         print(failures == 0 ? "\nall sheet audit checks passed" : "\n\(failures) failure(s)")
         exit(failures == 0 ? 0 : 1)

@@ -44,7 +44,20 @@ public enum ScoreRecognition {
     /// and its number high at one place (Gmaj7, F♯m7, Cadd9; r9b).
     /// 25: the model's pooling no longer aliases, so a strip moved a pixel
     /// is read more alike — a hymnal's 「Am」 is no longer 「A」 (r10a).
-    public static let version = 25
+    /// 27: a PDF page is read with what the PDF says (ScorePDF) — chords
+    /// set as text taken from the text, each picture read alone, without
+    /// the page round it. (26 was a change to the strip above a staff,
+    /// measured and not adopted.)
+    /// 28: a chord with its tensions in brackets — 「C♯m7(9)」,
+    /// 「E♭7(sus4)」 — is a chord (ScoreChordText), not a word.
+    /// 29: the strip above an English lyric line is read again, as above a
+    /// Korean one, and a chord row Vision folded into the lyric under it is
+    /// looked for above the lyric, not above the fold.
+    /// 30: symbols as charts print them — 「E-7」 a minor, 「F7-9」 a ♭9,
+    /// 「CΔ7」 「Bø7」 — spelled, no longer guessed into a ♯.
+    /// 31: the model retrained on dash minors — a scanned 「F♯-7」 is
+    /// F♯m7, not F♯7 (r13).
+    public static let version = 31
 
     /// One chord found on a page.
     public struct Found: Identifiable, Equatable {
@@ -1364,7 +1377,17 @@ public enum ScoreRecognition {
                     && ScoreChordText.parse(word) == nil
                     && !["intro", "outro", "ending", "verse", "chorus", "bridge", "coda"].contains(word.lowercased())
             }
-            if prose { continue }
+            if prose {
+                // An English lyric line, as a Hangul one is above: the
+                // strip over it is read again (`bands`). Only Hangul lines
+                // were, and on an English lead sheet a chord row Vision
+                // passed over was never looked for.
+                if words.count >= 3 {
+                    let b = observation.boundingBox
+                    lyrics.append(CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height))
+                }
+                continue
+            }
             // A garbled line — 「A ä - d -」, Korean read as Latin — may
             // still contain a token that parses as a lone letter. On such a
             // line a single letter is noise, not a chord.
@@ -1420,6 +1443,11 @@ public enum ScoreRecognition {
         if let match = word.range(of: #"^(?:[|Il1]*\d*\.|[-–|])+(?=[A-G])"#, options: .regularExpression) {
             word.removeSubrange(match)
         }
+        // Symbols as charts print them, spelled before anything is
+        // guessed: a dash after the root is a minor and a minus before a
+        // number a flat — the guesses below took both for a ♯, 「E-7」 for
+        // E♯7 (an F7) and 「C7-5」 for C7♯5.
+        word = ScoreChordText.conventional(word)
         // The volta's number with its dot lost — 「11Am」 for 「1.Am」 —
         // when what follows is a chord on its own.
         if let match = word.range(of: #"^(?:[|Il1]{1,3}\d?|\d)\.?(?=[A-G])"#, options: .regularExpression),
@@ -1494,6 +1522,17 @@ public enum ScoreRecognition {
             let h = chord.box.height
             strips.append(CGRect(x: 0, y: chord.box.minY - h * 0.8,
                                  width: 1, height: h * 2.6))
+        }
+        // A line twice the height of the page's others is a chord row Vision
+        // took into the lyric under it — 「G  D/F#  Em」 set tight above an
+        // English line came back as one line of lyric, twice as tall, and
+        // the strip above it read the blank over the chords. The lyric is
+        // its foot, as tall as the others; the strip goes above that.
+        let heights = lyricLines.map(\.height).sorted()
+        let usual = heights.isEmpty ? 0 : heights[heights.count / 2]
+        let lyricLines = lyricLines.map { line -> CGRect in
+            guard heights.count >= 3, line.height > usual * 1.6 else { return line }
+            return CGRect(x: line.minX, y: line.maxY - usual, width: line.width, height: usual)
         }
         for line in lyricLines {
             let h = line.height

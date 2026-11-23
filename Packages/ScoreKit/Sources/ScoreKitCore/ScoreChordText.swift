@@ -36,13 +36,22 @@ enum ScoreChordText {
         /// Whether the original was written with flats, so the transposed
         /// one can be written the same way.
         public let usesFlats: Bool
+        /// The colour notes written after the quality in brackets — 「(9)」
+        /// of 「C♯m7(9)」 — as written; they end `suffix` too. "" for none.
+        public let tensions: String
 
-        public init(root: Int, suffix: String, bass: Int?, usesFlats: Bool) {
+        public init(root: Int, suffix: String, bass: Int?, usesFlats: Bool, tensions: String = "") {
             self.root = root
             self.suffix = suffix
             self.bass = bass
             self.usesFlats = usesFlats
+            self.tensions = tensions
         }
+
+        /// The chord without its bracketed tensions: what it is, where a
+        /// voicing or a detector has no word for the colour — 「m7」 of
+        /// 「m7(9)」.
+        public var quality: String { String(suffix.dropLast(tensions.count)) }
     }
 
     private static let sharpNames = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"]
@@ -93,9 +102,43 @@ enum ScoreChordText {
         // Whatever is left has to be a suffix this vocabulary knows. An
         // unknown tail means the token was a word that merely began like a
         // chord, which is exactly the case to reject.
-        guard let suffix = knownSuffix(remainder) else { return nil }
+        if let suffix = knownSuffix(remainder) {
+            return Parsed(root: root, suffix: suffix, bass: bass, usesFlats: usesFlats)
+        }
+        // Or a known one with its colour notes in brackets after it.
+        guard let (quality, tensions) = tensioned(remainder) else { return nil }
+        return Parsed(root: root, suffix: quality + tensions, bass: bass, usesFlats: usesFlats, tensions: tensions)
+    }
 
-        return Parsed(root: root, suffix: suffix, bass: bass, usesFlats: usesFlats)
+    /// Colour notes a chart puts in brackets after the quality: 「C♯m7(9)」,
+    /// 「E♭7(sus4)」, 「G7(♭9,13)」, 「Dm7(add11)」 — how Korean and Japanese
+    /// charts write what an American one calls C♯m9 or G13♭9. The chord is
+    /// the quality before the bracket; the tensions colour it, and do not
+    /// move when it is transposed, being counted from its root. Only these:
+    /// 「G(Live)」 and 「A(1)」 are not chords.
+    public static let tensionNames: Set<String> = [
+        "9", "b9", "#9", "-9", "+9", "11", "#11", "+11", "13", "b13", "-13",
+        "b5", "#5", "-5", "+5", "6", "69",
+        "add9", "add11", "add13", "add2", "add4", "sus4", "sus2", "sus", "omit3", "omit5",
+    ]
+
+    /// A known quality and a bracket of tensions after it, or nil.
+    private static func tensioned(_ text: String) -> (quality: String, tensions: String)? {
+        guard text.hasSuffix(")"), let open = text.firstIndex(of: "("), text.filter({ $0 == "(" }).count == 1
+        else { return nil }
+        let before = String(text[..<open])
+        let inside = String(text[text.index(after: open)..<text.index(before: text.endIndex)])
+        // Split at commas, and where an alteration follows a number with
+        // none: 「(13♭5)」 is 13 and ♭5, 「(♭9♯11)」 ♭9 and ♯11.
+        let items = inside.replacingOccurrences(of: #"(?<=[0-9])(?=[b#+-])"#, with: ",", options: .regularExpression)
+            .split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        guard !items.isEmpty, items.allSatisfy({ tensionNames.contains($0) }) else { return nil }
+        let quality: String
+        if before.isEmpty { quality = "" } else {
+            guard let known = knownSuffix(before) else { return nil }
+            quality = known
+        }
+        return (quality, "(" + inside + ")")
     }
 
     /// The suffix as this vocabulary spells it, accepting how charts print
@@ -104,7 +147,11 @@ enum ScoreChordText {
     /// old key, on every chart typeset that way.
     private static func knownSuffix(_ text: String) -> String? {
         var candidates = [text]
-        if text.hasPrefix("("), text.hasSuffix(")"), text.count > 2 {
+        // Not 「C(9)」: a 9 alone in brackets is a colour added to the
+        // triad — C add 9 — and 「C9」 is a seventh chord. It stays as
+        // printed (`tensioned`); it was moved as 「F9」.
+        if text.hasPrefix("("), text.hasSuffix(")"), text.count > 2,
+           !["(9)", "(11)", "(13)"].contains(text) {
             candidates.append(String(text.dropFirst().dropLast()))
         }
         for candidate in candidates {
@@ -139,12 +186,53 @@ enum ScoreChordText {
 
     /// Unicode accidentals and the stray spaces OCR leaves behind.
     private static func normalise(_ raw: String) -> String {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "♯", with: "#")
             .replacingOccurrences(of: "♭", with: "b")
             .replacingOccurrences(of: "∕", with: "/")
             .replacingOccurrences(of: " ", with: "")
-        return optionalMarks(text).bare
+        return conventional(optionalMarks(text).bare)
+    }
+
+    // MARK: - How charts write it
+
+    /// A chord as a chart writes it with symbols, spelled as this
+    /// vocabulary spells it. The symbols are the standard ones — those
+    /// MusicXML names for printing a quality (`use-symbols`) and an
+    /// alteration (`plus-minus`), and publishers' abbreviations:
+    ///
+    /// - a minor as a dash, 「E-7」 「B♭-7/F」 「A-」 → 「Em7」 「B♭m7/F」 「Am」;
+    ///   a lyric's 「A-」 is told from it by where it stands, not here;
+    /// - an alteration with a minus or a plus, 「G7-9」 「C7+5」 「E7+9/G♯」 →
+    ///   ♭9, ♯5, ♯9 — never the other way: 「-」 read as a ♯ turned 「F7-9」
+    ///   into F7♯9;
+    /// - a major seventh as a triangle, 「CΔ」 「CΔ7」 「CΔ9」 「C-Δ7」 →
+    ///   「Cmaj7」 「Cmaj9」 「Cm(maj7)」, and as 「ma7」;
+    /// - 「mi7」 for m7; 「ø7」 for m7♭5; 「°7」, 「o7」 for dim7; 「+7」, 「7+」
+    ///   for 7♯5.
+    ///
+    /// Anything else is left as it was: 「A-men」 is no chord.
+    public static func conventional(_ raw: String) -> String {
+        var word = raw
+        let root = #"^(\(?[A-G](?:#|b|♯|♭)?)"#
+        func spell(_ pattern: String, _ template: String) {
+            word = word.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
+        }
+        spell(root + #"[-–−](?=$|[0-9/)(]|maj|Δ|△|sus|add)"#, "$1m")
+        spell(root + #"mi(?=$|[0-9/)(]|maj|Δ|△)"#, "$1m")
+        spell(root + #"[Mm]a(?=7|9|13)"#, "$1maj")
+        spell(root + #"(m?)[Δ△](9|13)"#, "$1$2maj$3")
+        spell(root + #"m[Δ△]7?"#, "$1m(maj7)")
+        spell(root + #"[Δ△]7?"#, "$1maj7")
+        spell(root + #"[øØ]7"#, "$1m7b5")
+        spell(root + #"[°ºo]7"#, "$1dim7")
+        spell(root + #"º(?=$|[/)])"#, "$1°")
+        spell(root + #"\+7"#, "$17#5")
+        spell(root + #"7\+(?=$|[/)])"#, "$17#5")
+        // An alteration after the number it alters: 「7-9」, 「(13-5)」.
+        spell(#"(?<=[0-9])[-–−](5|9|11|13)"#, "b$1")
+        spell(#"(?<=[0-9])\+(5|9|11|13)"#, "#$1")
+        return word
     }
 
     // MARK: - Optional chords

@@ -50,6 +50,10 @@ struct SongCatalog {
         /// A blog post's address, with 「{post}」 for its number; a
         /// hymnal's or a publisher's page of one song, the same way.
         let postURL: String?
+        /// About when a songbook's songs were sung — 1990 for one of the
+        /// 80–90s 복음성가, 1900 for the hymnal — the 카탈로그 lens's 시대
+        /// (CatalogSpace). Set in the sources config, not guessed here.
+        let year: Int?
 
         var isBook: Bool { kind == "book" }
         var isHymnal: Bool { kind.hasPrefix("hymnal") }
@@ -117,6 +121,47 @@ struct SongCatalog {
         let level: String
     }
 
+    /// A passage a song is built on, and how that is known
+    /// (build-song-catalog.py apply_bible; every one is a passage the
+    /// bundled 개역한글 has).
+    struct BibleLink: Decodable, Equatable {
+        /// The book's code: 「PSA」.
+        let b: String
+        let c: Int
+        /// 「1-6」「11,14」; nil for the whole chapter.
+        let v: String?
+        /// 「printed」 over the song, 「quote」 — its words take the verse's
+        /// — or 「motif」, written around it.
+        let how: String
+        /// 「chart」 (a page printed it), 「index」 (an index of the
+        /// originals), 「claude」 (Claude's judgement of the song).
+        let from: String
+        /// A quote of Claude's whose words the verse has.
+        let sure: Bool?
+        /// Claude was fairly sure, not sure.
+        let medium: Bool?
+
+        var passage: ScriptureReference.Passage? {
+            ScriptureReference.passage(code: b, chapter: c, verses: v)
+        }
+
+        /// A judgement Claude was only fairly sure of, its words not found
+        /// in the verse: said on the song's page, marked 「추정」, but not
+        /// enough to file the song under the passage or join it to others.
+        var isGuess: Bool { from == "claude" && medium == true && sure != true }
+
+        /// What the song page says beside the passage; nil for one printed
+        /// over the song, said as it always was.
+        var label: String? {
+            switch (from, how) {
+            case ("chart", _): return nil
+            case ("index", _): return "원곡"
+            case (_, "quote"): return sure == true ? "가사" : "가사 · 추정"
+            default: return "모티브 · 추정"
+            }
+        }
+    }
+
     struct Song: Decodable, Identifiable, Equatable {
         let id: String
         let title: String
@@ -133,7 +178,9 @@ struct SongCatalog {
         let keys: [String]?
         let originalKey: String?
         let books: [BookPlace]?
+        /// Printed lines, as catalogs before `bible` carried them.
         let scripture: [String]?
+        let bible: [BibleLink]?
         let charts: [Chart]
         let harmony: Harmony?
         /// Songs a chart or a video joined to this one as a medley.
@@ -538,12 +585,30 @@ struct SongCatalog {
         return out
     }
 
+    /// The passages a song is filed under — the 「말씀」 lens, 「같은
+    /// 말씀」 — leaving out guesses (BibleLink.isGuess), which only its own
+    /// page shows (passageLines).
     func passages(_ song: Song) -> [ScriptureReference.Passage] {
         var out: [ScriptureReference.Passage] = []
+        if let bible = song.bible {
+            for passage in bible.filter({ !$0.isGuess }).compactMap(\.passage) where !out.contains(passage) {
+                out.append(passage)
+            }
+            return out
+        }
         for line in song.scripture ?? [] {
             for passage in Self.passages(line) where !out.contains(passage) { out.append(passage) }
         }
         return out
+    }
+
+    /// 「시편 23:1-6 · 가사」: each passage with how it is known — nothing
+    /// beside one printed over the song, 「추정」 beside Claude's judgement.
+    func passageLines(_ song: Song) -> [String] {
+        guard let bible = song.bible else { return passages(song).map(\.display) }
+        return bible.compactMap { link in
+            link.passage.map { passage in [passage.display, link.label].compactMap { $0 }.joined(separator: " · ") }
+        }
     }
 
     /// Songs printed over a passage of this chapter.

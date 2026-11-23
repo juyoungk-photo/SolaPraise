@@ -40,6 +40,10 @@ struct ReorderPlanSheet: View {
     var canFill = true
     /// 재생목록에서 찬양 채우기: closes this, and the picker comes up.
     var onFill: (() -> Void)?
+    /// After a 콘티 PDF was read in (ContiImportSheet): the 순서 opens in
+    /// the file's order, not yet saved, and the songs the file does not
+    /// have are marked, for the leader to delete what is to go.
+    var arrangement: ContiArrangement?
 
     /// Identity by position at open, not by order-and-title: two rows can
     /// share both (a song sung twice, or rows a broken append numbered
@@ -59,6 +63,8 @@ struct ReorderPlanSheet: View {
     @State private var addingSong: AddPlanItemSheet.Mode?
     /// The song open in 곡 정보: title, key, 헌금송 / 헌신찬양.
     @State private var editingSong: Line?
+    /// The arrangement taken once: a later reload is the 순서 as it is.
+    @State private var arranged = false
 
     var body: some View {
         NavigationStack {
@@ -80,6 +86,9 @@ struct ReorderPlanSheet: View {
                                     case .dedication: return "헌신찬양"
                                     }
                                 }()
+                                if notInConti.contains(line.id) {
+                                    Text("콘티에 없음").font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                                }
                                 if line.item.key != nil || role != nil {
                                     Text("\(Text(line.item.key ?? "").foregroundStyle(.secondary))\(Text(role.map { (line.item.key == nil ? "" : "   ") + $0 } ?? "").foregroundStyle(Color.accentColor))")
                                         .font(.caption)
@@ -101,7 +110,11 @@ struct ReorderPlanSheet: View {
                         lines.remove(atOffsets: offsets)
                     }
                 } footer: {
-                    Text(removed.isEmpty
+                    Text(removed.isEmpty && arrangement != nil
+                         ? (arrangement?.reordered == true ? "받은 콘티 순서로 놓았습니다. " : "")
+                            + (notInConti.isEmpty ? "" : "「콘티에 없음」 곡 가운데 지울 곡은 ⊖로 지우고, ")
+                            + "끌어서 순서를 고친 뒤 저장하세요. 저장하기 전까지는 시트가 바뀌지 않습니다."
+                         : removed.isEmpty
                          ? "끌어서 순서를 바꾸고, 왼쪽으로 밀어 지우세요. 곡을 누르면 제목·키·헌금/헌신 찬양을 고칩니다. 저장하기 전까지는 시트가 바뀌지 않습니다. 아래 「순서 추가」로 더한 줄은 바로 시트 맨 뒤에 들어갑니다."
                          : "\(removed.count)개를 지웁니다. 저장하기 전까지는 시트가 바뀌지 않습니다.")
                 }
@@ -197,8 +210,22 @@ struct ReorderPlanSheet: View {
         return nil
     }
 
+    /// The songs a received 콘티 did not have, by their place at open.
+    private var notInConti: Set<Int> {
+        arrangement?.service.id == service.id ? arrangement?.notInConti ?? [] : []
+    }
+
     private func load() {
-        lines = team.plan(for: service).enumerated().map { Line(id: $0.offset, item: $0.element) }
+        let plan = team.plan(for: service)
+        // The order offered after an import, while it still fits the 순서
+        // it was worked out on.
+        if let arrangement, arrangement.service.id == service.id, !arranged,
+           arrangement.order.sorted() == Array(plan.indices) {
+            arranged = true
+            lines = arrangement.order.map { Line(id: $0, item: plan[$0]) }
+            return
+        }
+        lines = plan.enumerated().map { Line(id: $0.offset, item: $0.element) }
     }
 
     /// The new line at the end, without losing a drag not yet saved.

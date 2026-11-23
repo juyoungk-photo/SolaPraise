@@ -162,8 +162,8 @@ struct WorshipFeedView: View {
                     // -uiTestLens 찬송가: that lens.
                     if let i = DebugHarness.args.firstIndex(of: "-uiTestLens"), i + 1 < DebugHarness.args.count,
                        let chosen = SongIndex.Built.Lens(rawValue: DebugHarness.args[i + 1]) { lens = chosen }
-                    // -uiTestSongMap: the Song Map lens.
-                    if DebugHarness.args.contains("-uiTestSongMap") { lens = .map }
+                    // -uiTestSongMap: the 카탈로그 lens (Song Map's place).
+                    if DebugHarness.args.contains("-uiTestSongMap") { lens = .catalog }
                     // -uiTestSettle: 「주제·빠르기 정하기」 open.
                     if DebugHarness.args.contains("-uiTestSettle") { showSettle = true }
                 }
@@ -385,6 +385,55 @@ struct WorshipFeedView: View {
         }
     }
 
+    /// A worship playlist: plays on tap; its invite, pin and move on a long
+    /// press.
+    private func playlistRow(_ playlist: CachedPlaylist) -> some View {
+        Button {
+            Task { await playPlaylist(playlist) }
+        } label: {
+            PlaylistBar(playlist: playlist)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if let invite = playlist.inviteURL {
+                // The invite, not the plain link: a teammate needs the
+                // token to join as a collaborator, not just to read.
+                ShareLink(item: invite) {
+                    Label("팀원 초대 링크 공유", systemImage: "person.2.badge.plus")
+                }
+            }
+            PlaylistPinButton(playlist: playlist, purpose: .worship) {
+                try? modelContext.save()
+            }
+            PlaylistMoveButton(playlist: playlist, to: .word) {
+                try? modelContext.save()
+            }
+        }
+    }
+
+    /// 「부른 곡」's head: every song the team sang, latest first, as one
+    /// queue — each song's first version, the feed's or a team's — and the
+    /// worship playlists the team keeps.
+    @ViewBuilder
+    private var sungHead: some View {
+        let ever = songIndex.built.everSung()
+        let queue = ever.compactMap { entry in
+            songIndex.versions(entry).first.map { songIndex.playable($0.id, title: entry.title) }
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            if !queue.isEmpty {
+                Button {
+                    host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
+                } label: {
+                    LatestPlayBar(count: queue.count, title: "부른 찬양 이어 듣기", order: "최근 부른 순으로 계속")
+                }
+                .buttonStyle(.plain)
+            }
+            ForEach(pinnedPlaylists) { playlist in playlistRow(playlist) }
+        }
+        .padding(.horizontal, 16)
+    }
+
     private func playSet(_ songs: [PlanItem], from index: Int) {
         host.play(queue: songs.compactMap { item in
                       item.videoId.map { PlayableVideo(id: $0, title: item.title) }
@@ -408,38 +457,14 @@ struct WorshipFeedView: View {
                     Section {
                     thisWeek
 
-                    if !pinnedPlaylists.isEmpty || !pinnedVideos.isEmpty {
+                    // Pinned sets only. The worship playlists — what the
+                    // team sang, kept on YouTube — are in 「부른 곡」, under
+                    // its own 「부른 찬양 이어 듣기」 (user, 2026-11-23).
+                    if !pinnedVideos.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Label("고정됨", systemImage: "pin.fill")
                                 .font(.dense(.footnote).weight(.semibold))
                                 .foregroundStyle(.secondary)
-
-                            ForEach(pinnedPlaylists) { playlist in
-                                Button {
-                                    Task { await playPlaylist(playlist) }
-                                } label: {
-                                    PlaylistBar(playlist: playlist)
-                                }
-                                .buttonStyle(.plain)
-                                .contextMenu {
-                                    if let invite = playlist.inviteURL {
-                                        // The invite, not the plain link: a
-                                        // teammate needs the token to join
-                                        // as a collaborator, not just to
-                                        // read.
-                                        ShareLink(item: invite) {
-                                            Label("팀원 초대 링크 공유",
-                                                  systemImage: "person.2.badge.plus")
-                                        }
-                                    }
-                                    PlaylistPinButton(playlist: playlist, purpose: .worship) {
-                                        try? modelContext.save()
-                                    }
-                                    PlaylistMoveButton(playlist: playlist, to: .word) {
-                                        try? modelContext.save()
-                                    }
-                                }
-                            }
 
                             ForEach(pinnedVideos) { video in
                                 // Swipe to unpin, as well as the long press.
@@ -749,29 +774,54 @@ struct WorshipFeedView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
             }
-        case .map:
-            // In place, like every lens — no window of its own (user,
-            // 2026-11-20). Theme × key, which the old map was, is the
-            // 주제·키 chips' second row now.
-            SongFlowMapView(built: songIndex.built,
-                            onOpen: { openedSong = $0 },
-                            onPlay: { entries in
-                                // Each song's first version: the feed's, else
-                                // a team's in the catalog — but not a medley
-                                // the song before is in too, which would sing
-                                // that one again.
-                                var previous: Set<String> = []
-                                let queue = entries.compactMap { entry -> PlayableVideo? in
-                                    let versions = songIndex.versions(entry)
-                                    let pick = versions.first { !previous.contains($0.id) } ?? versions.first
-                                    previous = Set(versions.map(\.id))
-                                    return pick.map { songIndex.playable($0.id, title: entry.title) }
-                                }
+        case .scripture:
+            if let catalog = SongCatalog.bundled, let scripture = SongScripture.bundled {
+                ScriptureLensView(scripture: scripture, catalog: catalog, built: songIndex.built,
+                                  video: { song in
+                                      songIndex.built.entry(catalog: song.id)
+                                          .flatMap { songIndex.versions($0).first?.id } ?? catalog.video(song)
+                                  },
+                                  onOpen: { openedSong = $0 }, onCatalog: { catalogHymn = $0 },
+                                  onPlay: { songs in
+                                      let queue = songs.map { songIndex.playable($0.video, title: $0.title) }
+                                      guard !queue.isEmpty else { return }
+                                      host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
+                                  })
+            } else {
+                Text("이 빌드에는 찬양집 목록이 없습니다.")
+                    .font(.dense(.footnote))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+            }
+        case .catalog:
+            // In place, like every lens. Song Map's 「함께 부른 곡」 is one of
+            // its knobs now, and 자리 (여는 곡 ↔ 마무리) one of its axes.
+            CatalogLensView(catalog: SongCatalog.bundled, built: songIndex.built,
+                            canPlay: { !songIndex.versions($0).isEmpty },
+                            video: { song in
+                                if let id = song.entryID, let entry = songIndex.built.entry(id),
+                                   let first = songIndex.versions(entry).first?.id { return first }
+                                return song.catalogID.flatMap { SongCatalog.bundled?.song($0) }
+                                    .flatMap { SongCatalog.bundled?.video($0) }
+                            },
+                            onOpen: { openedSong = $0 }, onCatalog: { catalogHymn = $0 },
+                            onPlay: { songs in
+                                let queue = songs.map { songIndex.playable($0.video, title: $0.title) }
                                 guard !queue.isEmpty else { return }
                                 host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
-                            },
-                            canPlay: { !songIndex.versions($0).isEmpty })
+                            })
+        case .memory:
+            VStack(alignment: .leading, spacing: 22) {
+                sungHead
+                shelvesContent
+            }
         default:
+            shelvesContent
+        }
+    }
+
+    @ViewBuilder
+    private var shelvesContent: some View {
             let shelves = songIndex.built.shelves(lens)
             let picked = shelfPicks[lens.rawValue].flatMap { pick in shelves.first { $0.title == pick } }
                 .map(narrowed)
@@ -786,7 +836,6 @@ struct WorshipFeedView: View {
                             onListen: listen,
                             showsWhole: picked != nil)
         }
-    }
 
     /// The theme or key picked in this lens's chips; nil for all. Picking
     /// another clears the second row's pick.

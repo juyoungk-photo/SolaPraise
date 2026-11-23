@@ -169,6 +169,23 @@ enum TeamSampleData {
             let past = service.date < calendar.startOfDay(for: Date())
             plans[calendar.startOfDay(for: service.date)] = past ? plan + [carried] : plan
         }
+        // A 콘티 received as a PDF: the services to come have no 순서 yet —
+        // or one begun (-uiTestImportPlan), a prayer after its first song.
+        if DebugHarness.importContiPath != nil {
+            let begun = (DebugHarness.importPlanTitles ?? []).enumerated().map { index, title in
+                PlanItem(order: index + 1, kind: .song, title: title, minutes: 5, person: "주영",
+                         key: ["G", "D", "A", "E"][index % 4], url: nil, notes: nil, row: index + 2)
+            }
+            var plan = begun
+            if !plan.isEmpty {
+                plan.insert(PlanItem(order: 0, kind: .prayer, title: "대표기도", minutes: 4, person: "민수",
+                                     key: nil, url: nil, notes: nil, row: begun.count + 2), at: 1)
+                plan = plan.enumerated().map { index, item in var copy = item; copy.order = index + 1; return copy }
+            }
+            for service in services where service.date >= calendar.startOfDay(for: Date()) {
+                plans[calendar.startOfDay(for: service.date)] = plan
+            }
+        }
 
         // What the church office has filled in so far. Deliberately partial:
         // the nearest Sunday has both, the next has only a 설교제목, and the
@@ -233,6 +250,19 @@ enum TeamSampleData {
                     Attachment(date: day, song: "주의 약속하신 말씀 위에 서", name: "주의 약속하신 말씀 위에 서 (A).pdf",
                                fileId: "sample-0a-\(day.timeIntervalSince1970)",
                                url: URL(fileURLWithPath: path), addedBy: "", addedAt: Date()))
+            }
+        }
+
+        // The 순서 begun for an import: its first song's own chart.
+        if DebugHarness.importContiPath != nil, let first = DebugHarness.importPlanTitles?.first,
+           let path = DebugHarness.sampleScorePath {
+            let today = calendar.startOfDay(for: Date())
+            for service in services where !service.isRehearsal && service.date >= today {
+                let day = calendar.startOfDay(for: service.date)
+                attachments[day] = [Attachment(date: day, song: first, name: "\(first) (G).pdf",
+                                               fileId: "sample-own-\(day.timeIntervalSince1970)",
+                                               url: URL(fileURLWithPath: path), addedBy: "",
+                                               addedAt: Date().addingTimeInterval(-86_400))]
             }
         }
 

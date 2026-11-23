@@ -49,7 +49,8 @@ enum RecordingForm {
     /// triad where it has no word for it (G13 is G).
     static func chord(_ symbol: String) -> Chord? {
         guard let parsed = ScoreChordText.parse(symbol) else { return nil }
-        let suffix = parsed.suffix
+        // 「C♯m7(9)」 is a C♯m7 to the detector: the colour has no word there.
+        let suffix = parsed.quality
         let quality: ChordQuality
         switch suffix {
         case "", "maj", "M": quality = .major

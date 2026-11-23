@@ -154,6 +154,13 @@ enum SongIndex {
         var suggestedThemes: [String] = []
         /// 태그 that are neither a theme nor a place: 「찬송가」.
         var otherTags: [String] = []
+        /// Themes lent by songs made from the same verses (PassageThemes),
+        /// not already its own — a suggestion, said with where it came from.
+        var passageThemes: [PassageThemes.Lent] = []
+        /// Its own hymnal topics as themes — 「평안과 위로」 is 위로 — for a
+        /// hymn the catalog knows (SongIndexStore.lend). The hymnal's word,
+        /// not the leader's: shown plainly, said to be the hymnal's.
+        var hymnThemes: [String] = []
         var slots: Set<Slot> = []
         /// The days of the services it was in, oldest first.
         var sung: [Date] = []
@@ -170,7 +177,11 @@ enum SongIndex {
         /// knows it under any of its titles.
         var catalogID: String?
 
-        var themes: [String] { confirmedThemes + suggestedThemes }
+        var themes: [String] { confirmedThemes + hymnThemes + suggestedThemes + passageThemes.map(\.theme) }
+        /// Themes said by someone — the leader or the hymnal — not read.
+        var statedThemes: [String] { confirmedThemes + hymnThemes }
+        /// Every theme not confirmed: read from it, or lent by its passage.
+        var unconfirmedThemes: [String] { suggestedThemes + passageThemes.map(\.theme) }
         /// The key to choose it by: the team's, else the song's own, else
         /// the most trusted one anything else has said.
         var key: SongKey? { keyFact?.key }
@@ -810,6 +821,9 @@ extension SongIndex.Built {
     enum Lens: String, CaseIterable, Identifiable {
         case latest = "최신"
         case theme = "주제"
+        /// Songs made from a passage, by book and chapter — the catalog's,
+        /// sung by the team or not (SongScripture, ScriptureLensView).
+        case scripture = "말씀"
         case key = "키"
         case tempo = "빠르기"
         case slot = "자리"
@@ -819,19 +833,23 @@ extension SongIndex.Built {
         /// What the team sings — coming, often, resting, not yet. 「부른
         /// 곡」, not 「팀 기억」 (user, 2026-11-20).
         case memory = "부른 곡"
-        case map = "Song Map"
+        /// The whole catalog: a pad between two axes whose flow the knobs
+        /// join, and the hymnal, songbooks and teams' albums to look up
+        /// (CatalogLensView). In place of Song Map (user, 2026-11-23).
+        case catalog = "카탈로그"
         var id: String { rawValue }
 
         var symbol: String {
             switch self {
             case .latest: return "square.grid.2x2"
             case .theme:  return "tag"
+            case .scripture: return "text.book.closed"
             case .key:    return "music.quarternote.3"
             case .tempo:  return "metronome"
             case .slot:   return "list.number"
             case .hymns:  return "book.closed"
             case .memory: return "calendar"
-            case .map:    return "point.3.connected.trianglepath.dotted"
+            case .catalog: return "point.3.connected.trianglepath.dotted"
             }
         }
     }
@@ -855,9 +873,16 @@ extension SongIndex.Built {
         }
     }
 
+    /// Every song the team sang before now, the latest sung first.
+    func everSung(now: Date = Date()) -> [SongIndex.Entry] {
+        entries.compactMap { entry in entry.lastSung(before: now).map { (entry, $0) } }
+            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.title < $1.0.title }
+            .map(\.0)
+    }
+
     func shelves(_ lens: Lens, now: Date = Date()) -> [Shelf] {
         switch lens {
-        case .latest, .map, .hymns:
+        case .latest, .catalog, .hymns, .scripture:
             return []
         case .theme:
             var byTheme: [String: [SongIndex.Entry]] = [:]
@@ -869,8 +894,12 @@ extension SongIndex.Built {
                 .sorted { $0.value.count != $1.value.count ? $0.value.count > $1.value.count : $0.key < $1.key }
                 .map { name, list in
                     let confirmed = list.filter { $0.confirmedThemes.contains(name) || $0.otherTags.contains(name) }.count
-                    return Shelf(title: name, subtitle: confirmed > 0 ? "\(list.count)곡 · 확정 \(confirmed)" : "\(list.count)곡 · 제안",
-                                 entries: ranked(list, now: now))
+                    let lent = list.filter { $0.passageThemes.contains { $0.theme == name } }.count
+                    let hymnal = list.filter { $0.hymnThemes.contains(name) }.count
+                    var subtitle = confirmed > 0 ? "\(list.count)곡 · 확정 \(confirmed)" : "\(list.count)곡 · 제안"
+                    if hymnal > 0 { subtitle += " · 찬송가 \(hymnal)" }
+                    if lent > 0 { subtitle += " · 말씀으로 \(lent)" }
+                    return Shelf(title: name, subtitle: subtitle, entries: ranked(list, now: now))
                 }
         case .key:
             let byKey = Dictionary(grouping: entries.filter { $0.key != nil }, by: { $0.key! })
@@ -905,6 +934,12 @@ extension SongIndex.Built {
             let often = entries.filter { $0.timesSung(before: now) >= 2 }
                 .sorted { $0.timesSung(before: now) > $1.timesSung(before: now) }
             if !often.isEmpty { shelves.append(Shelf(title: "자주 부른 곡", subtitle: "두 번 이상", entries: Array(often.prefix(30)))) }
+            // Every song sung even once, the latest first — not only the
+            // often sung (user, 2026-11-23).
+            let ever = everSung(now: now)
+            if !ever.isEmpty {
+                shelves.append(Shelf(title: "한 번이라도 부른 곡", subtitle: "\(ever.count)곡 · 최근 부른 순", entries: ever))
+            }
             let resting = entries.filter { entry in
                 guard let last = entry.lastSung(before: now) else { return false }
                 return last < halfYear && !entry.isComing(after: now)

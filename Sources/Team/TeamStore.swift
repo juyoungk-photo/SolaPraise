@@ -691,7 +691,8 @@ final class TeamStore: ObservableObject {
     /// place back there. `role` nil leaves the notes as they are.
     /// - form: the 진행 to write — `.some(nil)` clears it, `nil` leaves it.
     func editPlanSong(_ item: PlanItem, in service: TeamService, title: String, key: String?,
-                      role: SongRole? = nil, form: SongForm?? = nil, sheetId: String) async -> String? {
+                      role: SongRole? = nil, form: SongForm?? = nil, confirming: Bool = false,
+                      sheetId: String) async -> String? {
         guard ensureAccount("곡을 고치려면") else { return Self.accountMessage }
         // The same rule as adding and removing: a key or a title in the
         // 콘티 is changed only by those playing in it (audit 2026-11-20 —
@@ -704,6 +705,8 @@ final class TeamStore: ObservableObject {
         defer { endWrite() }
         var notes = role.map { $0.notes(from: item.notes) } ?? item.notes
         if let form { notes = SongForm.notes(form, in: notes) }
+        // A song from a 콘티 someone else made, confirmed by the leader.
+        if confirming { notes = ToConfirm.without(notes) }
         // Was 헌금찬양 by its Order cell, and is no longer the offering song.
         var unlabel = false
         if item.orderLabel != nil, let role {
@@ -3919,9 +3922,19 @@ final class TeamStore: ObservableObject {
         // driven in a simulator without a sheet.
         if isSample {
             let day = Calendar.current.startOfDay(for: service.date)
-            if (plans[day] ?? []).contains(where: { item in
+            if plan(for: service).contains(where: { item in
                 (videoId != nil && item.videoId == videoId) || (item.kind == .song && PlanSongTitle.sameSong(item.title, title))
             }) { return .alreadyThere }
+            // A day the Songs tab orders, as on a sheet: the song goes onto
+            // the Songs tab, under the songs already there, not into an
+            // empty Plan that would hide them.
+            if !usesPlanTab(service), let rows = songs[day], !rows.isEmpty {
+                let order = (rows.map(\.order).max() ?? 0) + 1
+                songs[day]?.append(TeamSong(order: order, title: title, url: videoId.flatMap(YouTubeID.watchURL),
+                                            key: key, transpose: 0, notes: notes,
+                                            row: (rows.compactMap(\.row).max() ?? 1) + 1))
+                return .added
+            }
             let order = ((plans[day] ?? []).map(\.order).max() ?? 0) + 1
             plans[day, default: []].append(PlanItem(
                 order: order, kind: .song, title: title, minutes: nil, person: nil,

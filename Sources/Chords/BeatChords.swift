@@ -39,6 +39,15 @@ enum BeatChords {
         let position: Int
     }
 
+    /// A key and the time it starts: a song that steps up for its last
+    /// chorus has two, and the chords after the step are the new key's.
+    struct KeyFrom: Equatable {
+        let time: TimeInterval
+        let root: Int
+        let isMajor: Bool
+        var key: (root: Int, isMajor: Bool) { (root, isMajor) }
+    }
+
     /// Chosen on six recorded songs against their charts (2026-11-03,
     /// Tools/bench-chord-audio.swift --tune): a change costs about 0.3 of
     /// template fit, a colour 0.12–0.24, an off-key chord 0.2.
@@ -69,15 +78,31 @@ enum BeatChords {
                        space: [Chord],
                        key: (root: Int, isMajor: Bool)?,
                        tuning: Tuning = Tuning()) -> [SessionChord] {
+        decode(beats: beats, space: space,
+               keys: key.map { [KeyFrom(time: 0, root: $0.root, isMajor: $0.isMajor)] } ?? [],
+               tuning: tuning)
+    }
+
+    /// The same, each beat judged against the key in force when it sounds;
+    /// a beat before the first key takes the first.
+    static func decode(beats: [Beat],
+                       space: [Chord],
+                       keys: [KeyFrom],
+                       tuning: Tuning = Tuning()) -> [SessionChord] {
         guard !beats.isEmpty, !space.isEmpty else { return [] }
         let templates = space.map { template(for: $0) }
-        let prior = space.map { priorCost(of: $0, key: key, tuning: tuning) }
+        let priors: [[Double]] = keys.isEmpty
+            ? [space.map { priorCost(of: $0, key: nil, tuning: tuning) }]
+            : keys.map { k in space.map { priorCost(of: $0, key: k.key, tuning: tuning) } }
 
         // Emission: log-likelihood up to a constant.
         var emissions: [[Double]] = []
         emissions.reserveCapacity(beats.count)
         var silent: [Bool] = []
+        var k = 0
         for beat in beats {
+            while k + 1 < keys.count, keys[k + 1].time <= beat.time { k += 1 }
+            let prior = priors[k]
             let norm = sqrt(beat.chroma.reduce(0) { $0 + Double($1 * $1) })
             silent.append(norm <= 1e-9)
             emissions.append(templates.indices.map { j in

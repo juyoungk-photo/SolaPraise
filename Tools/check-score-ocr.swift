@@ -790,6 +790,17 @@ struct CheckScoreOCR {
               ("F", 560), ("Dm", 620), ("Bb", 690), ("C", 760)], "내 영혼아 찬양하라 주님의 높고 위대하심을"),
         ], chordSize: 20, lyricSize: 22, spacing: 120, tolerance: 22)
 
+        // English lyrics in syllables that begin like chords — 「A-」 「E-」
+        // 「Em-」 「Am-」 「Ab-」 — under ordinary chord rows: no syllable is
+        // a chord, now that a dash after a root is read as a minor.
+        audit("hyphenated lyrics", rows: [
+            ([("G", 120), ("D/F#", 420), ("Em7", 700)], "A-bove the hill a-gain we stand"),
+            ([("Am7", 120), ("D", 480), ("G", 760)], "E-ven when the night is long"),
+            ([("C", 120), ("G/B", 400), ("Am", 680)], "Em-brace the day, a-way we go"),
+            ([("Bm", 120), ("E7", 420), ("A", 700)], "Am-ber light on e-ver-y road"),
+            ([("Eb", 120), ("Bb/D", 420), ("Cm", 700)], "Ab-sent friends come home, A-men"),
+        ], chordSize: 30, lyricSize: 34, spacing: 190, tolerance: 30)
+
         // The key: these chords are mostly G-family on rows 1, 2 and 4.
         staffPage()
         hymnPage()
@@ -802,6 +813,10 @@ struct CheckScoreOCR {
         check("a ♯ read as t, ‡ or ＃ is a sharp",
               ScoreRecognition.repairedChordWord("Gt") == "G#" && ScoreRecognition.repairedChordWord("C‡m") == "C#m"
                 && ScoreRecognition.repairedChordWord("F＃7") == "F#7")
+        check("a dash is a minor or a flat, never a sharp: 「E-7」 「A-」 「C7-5」 「F7-9」",
+              ScoreRecognition.repairedChordWord("E-7") == "Em7" && ScoreRecognition.repairedChordWord("A-") == "Am"
+                && ScoreRecognition.repairedChordWord("C7-5") == "C7b5" && ScoreRecognition.repairedChordWord("F7-9") == "F7b9"
+                && ScoreRecognition.repairedChordWord("A-men") == "A-men")
         check("a word that merely starts with a letter is left alone",
               ScoreRecognition.repairedChordWord("Go") == "Go" && ScoreRecognition.repairedChordWord("Ate") == "Ate")
         check("score in G, team plays in A → +2",

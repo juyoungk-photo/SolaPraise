@@ -23,7 +23,8 @@
 //  Run:
 //      swiftc -O -o /tmp/songcatalog \
 //          Sources/Feed/SongSearchSuggestions.swift Sources/Bible/ScriptureReference.swift \
-//          Sources/Feed/SongCatalog.swift Tools/check-song-catalog.swift
+//          Sources/Feed/SongCatalog.swift Sources/Feed/SongScripture.swift \
+//          Tools/check-song-catalog.swift
 //      /tmp/songcatalog
 //
 
@@ -43,6 +44,20 @@ enum CheckSongCatalog {
             print("FAIL: \(what)")
         }
     }
+
+    static let bibleFixture = #"""
+    {"version":1,"made":"2026-01-01","sources":[{"id":"b","kind":"blog","name":"블로그"}],
+     "songs":[
+      {"id":"c0101","title":"일어나 노래","scripture":["창 1:1"],"charts":[{"src":"b","post":1}],
+       "bible":[{"b":"PSA","c":19,"v":"1","how":"printed","from":"chart"},
+                {"b":"ISA","c":60,"v":"1-3","how":"quote","from":"claude","sure":true},
+                {"b":"REV","c":4,"how":"motif","from":"index"},
+                {"b":"EPH","c":2,"v":"21-22","how":"motif","from":"claude","medium":true}]},
+      {"id":"c0102","title":"목자의 노래","charts":[],
+       "bible":[{"b":"PSA","c":23,"v":"1","how":"quote","from":"claude"}]},
+      {"id":"c0103","title":"옛 카탈로그 노래","scripture":["요 3:16"],"charts":[]}
+     ]}
+    """#
 
     static let fixture = #"""
     {"version":1,"made":"2026-01-01",
@@ -190,6 +205,47 @@ enum CheckSongCatalog {
         expect(catalog.passages(catalog.song("c0008")!).count == 3, "every line of a song's scripture")
         expect(catalog.songs(onChapter: "Psalm", 19).map(\.id) == ["c0001", "c0002"], "songs over one psalm")
 
+        // The 「말씀」 lens: songs by passage, in the Bible's order.
+        let lens = SongScripture(catalog: catalog)
+        expect(lens.items.map(\.id) == ["c0002", "c0001", "c0008"],
+               "by first passage — a whole psalm before its verses, then the next psalm: \(lens.items.map(\.id))")
+        expect(lens.items.last?.passages.map(\.display) == ["시편 123:1", "요한복음 10:11", "요한일서 1:5"],
+               "a song's passages in the Bible's order: \(lens.items.last?.passages.map(\.display) ?? [])")
+        expect(lens.books.map(\.code) == ["PSA", "JHN", "1JN"] && lens.books.map(\.songs) == [3, 1, 1],
+               "books in order, each song once a book: \(lens.books.map { "\($0.code) \($0.songs)" })")
+        expect(lens.chapters(of: "PSA").map(\.number) == [19, 123] && lens.chapters(of: "PSA").map(\.songs) == [2, 1],
+               "a book's chapters, with their songs")
+        expect(lens.songs(book: "PSA", chapter: 19).map(\.item.id) == ["c0002", "c0001"], "one psalm's songs")
+        let john = lens.songs(book: "JHN", chapter: nil)
+        expect(john.map(\.item.id) == ["c0008"] && john.first?.passage.display == "요한복음 10:11",
+               "a song under the book asked for, not its first passage")
+        expect(lens.songs(book: "REV", chapter: nil).isEmpty, "a book no song sings: nothing")
+        expect(lens.songs(book: nil, chapter: nil).count == 3, "no book: all of them")
+        let misprint = ScriptureReference.passage(code: "1CO", chapter: 28, verses: "20")!
+        expect(!SongScripture.exists(misprint), "a chapter past the book's last is not a passage")
+        expect(SongScripture.exists(ScriptureReference.passage(code: "PSA", chapter: 150, verses: nil)!)
+               && !SongScripture.exists(ScriptureReference.passage(code: "PSA", chapter: 151, verses: nil)!),
+               "the last psalm is, the one after it is not")
+        expect(lens.items.map { SongScripture.short($0.passages[0]) } == ["시 19편", "시 19:1", "시 123:1"],
+               "short names: \(lens.items.map { SongScripture.short($0.passages[0]) })")
+        expect(SongScripture.short(SongCatalog.passages("요일 1:5")[0]) == "요일 1:5", "a two-letter short name")
+
+        // Passages with how they are known (`bible`), over the printed lines.
+        let withBible = try! SongCatalog(data: Data(bibleFixture.utf8))
+        let built = withBible.song("c0101")!
+        expect(withBible.passages(built).map(\.display) == ["시편 19:1", "이사야 60:1-3", "요한계시록 4장"],
+               "the bible entries, not the printed lines, and no guess: \(withBible.passages(built).map(\.display))")
+        expect(withBible.passageLines(built) == ["시편 19:1", "이사야 60:1-3 · 가사", "요한계시록 4장 · 원곡", "에베소서 2:21-22 · 모티브 · 추정"],
+               "each with how it is known: \(withBible.passageLines(built))")
+        expect(withBible.passageLines(withBible.song("c0102")!) == ["시편 23:1 · 가사 · 추정"], "a quote not found in the words is a judgement")
+        expect(withBible.songs(onChapter: "Ephesians", 2).isEmpty, "a guess files no song under its passage")
+        expect(withBible.songs(onChapter: "Isaiah", 60).map(\.id) == ["c0101"], "a judged passage finds its song")
+        let judgedLens = SongScripture(catalog: withBible)
+        expect(judgedLens.items.map(\.id) == ["c0101", "c0102", "c0103"]
+               && judgedLens.books.map(\.code) == ["PSA", "ISA", "JHN", "REV"],
+               "the lens has songs with only judged passages: \(judgedLens.items.map(\.id)) \(judgedLens.books.map(\.code))")
+        expect(withBible.passageLines(withBible.song("c0103")!) == ["요한복음 3:16"], "an older catalog's printed line still reads")
+
         // What goes with what: each song once, under its strongest link.
         let related = catalog.related(to: first)
         expect(related.map(\.song.id) == ["c0002", "c0003"], "medley, then another translation: \(related.map(\.song.id))")
@@ -240,7 +296,7 @@ enum CheckSongCatalog {
             if catalog.lentKey(found.song) != nil { withKey += 1 }
             if found.song.books?.isEmpty == false { withBook += 1 }
             if found.song.english?.isEmpty == false { withEnglish += 1 }
-            if found.song.scripture?.isEmpty == false { withScripture += 1 }
+            if !catalog.passages(found.song).isEmpty { withScripture += 1 }
             if !catalog.related(to: found.song).isEmpty { withLinks += 1 }
             if list { print("  \(found.how.rawValue.prefix(1))  \(title)  →  \(found.song.title)") }
         }

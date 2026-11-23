@@ -72,7 +72,7 @@ struct WorshipFilterRow: View {
             HStack(spacing: 4) {
                 Image(systemName: option.symbol)
                 Text(option.rawValue)
-                if option == .map { BetaChip() }
+                if option == .catalog { BetaChip() }
             }
             .font(.dense(.caption2).weight(.medium))
             .foregroundStyle(on ? Color.white : Color.primary)

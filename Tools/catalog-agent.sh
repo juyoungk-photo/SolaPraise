@@ -100,6 +100,11 @@ if [ "$NETWORK" = 1 ]; then
         done
     fi
 
+    # The scripture index: a chapter an earlier sweep failed to get (one
+    # timeout keeps the whole index unused) is asked again — seconds when
+    # none is; a sweep never started is left to be started by hand (hours).
+    python3 -I Tools/collect-song-facts.py "$CONFIG" scripture --resume-only || failures+=("scripture index")
+
     # 3. Chart sources: the kept data's own hook.
     if [ -x "$DATA/catalog/tools/agent-charts.sh" ]; then
         echo "== chart sources"
@@ -108,9 +113,24 @@ if [ "$NETWORK" = 1 ]; then
     fi
 fi
 
-# 4. The catalog.
+# Claude's judgement of which passages a song is built on: last run's
+# batch collected before the build, this run's new songs sent after it
+# (a batch takes up to an hour, at half price).
+JUDGE_PYTHON="$DATA/ml/.venv-claude/bin/python"
+if [ "$NETWORK" = 1 ] && [ -x "$JUDGE_PYTHON" ]; then
+    echo "== scripture judgements: collect"
+    "$JUDGE_PYTHON" -I Tools/judge-song-scripture.py collect || failures+=("scripture collect")
+fi
+
+# 4. The catalog — its passage rules checked first (they fail quietly).
 echo "== catalog"
+python3 -I Tools/build-song-catalog.py check-bible || failures+=("bible check")
 python3 -I Tools/build-song-catalog.py build "$CONFIG" Resources/song-catalog.json || failures+=("catalog build")
+
+if [ "$NETWORK" = 1 ] && [ -x "$JUDGE_PYTHON" ]; then
+    echo "== scripture judgements: new songs"
+    "$JUDGE_PYTHON" -I Tools/judge-song-scripture.py submit || failures+=("scripture submit")
+fi
 
 # 5. The archive.
 if [ -f "$DATA/catalog/tools/make-personal-copies.py" ]; then
