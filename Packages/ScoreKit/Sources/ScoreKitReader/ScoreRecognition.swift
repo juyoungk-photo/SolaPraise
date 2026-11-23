@@ -48,7 +48,9 @@ public enum ScoreRecognition {
     /// set as text taken from the text, each picture read alone, without
     /// the page round it. (26 was a change to the strip above a staff,
     /// measured and not adopted.)
-    public static let version = 27
+    /// 28: a chord with its tensions in brackets — 「C♯m7(9)」,
+    /// 「E♭7(sus4)」 — is a chord (ScoreChordText), not a word.
+    public static let version = 28
 
     /// One chord found on a page.
     public struct Found: Identifiable, Equatable {

@@ -36,13 +36,22 @@ enum ScoreChordText {
         /// Whether the original was written with flats, so the transposed
         /// one can be written the same way.
         public let usesFlats: Bool
+        /// The colour notes written after the quality in brackets — 「(9)」
+        /// of 「C♯m7(9)」 — as written; they end `suffix` too. "" for none.
+        public let tensions: String
 
-        public init(root: Int, suffix: String, bass: Int?, usesFlats: Bool) {
+        public init(root: Int, suffix: String, bass: Int?, usesFlats: Bool, tensions: String = "") {
             self.root = root
             self.suffix = suffix
             self.bass = bass
             self.usesFlats = usesFlats
+            self.tensions = tensions
         }
+
+        /// The chord without its bracketed tensions: what it is, where a
+        /// voicing or a detector has no word for the colour — 「m7」 of
+        /// 「m7(9)」.
+        public var quality: String { String(suffix.dropLast(tensions.count)) }
     }
 
     private static let sharpNames = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"]
@@ -93,9 +102,40 @@ enum ScoreChordText {
         // Whatever is left has to be a suffix this vocabulary knows. An
         // unknown tail means the token was a word that merely began like a
         // chord, which is exactly the case to reject.
-        guard let suffix = knownSuffix(remainder) else { return nil }
+        if let suffix = knownSuffix(remainder) {
+            return Parsed(root: root, suffix: suffix, bass: bass, usesFlats: usesFlats)
+        }
+        // Or a known one with its colour notes in brackets after it.
+        guard let (quality, tensions) = tensioned(remainder) else { return nil }
+        return Parsed(root: root, suffix: quality + tensions, bass: bass, usesFlats: usesFlats, tensions: tensions)
+    }
 
-        return Parsed(root: root, suffix: suffix, bass: bass, usesFlats: usesFlats)
+    /// Colour notes a chart puts in brackets after the quality: 「C♯m7(9)」,
+    /// 「E♭7(sus4)」, 「G7(♭9,13)」, 「Dm7(add11)」 — how Korean and Japanese
+    /// charts write what an American one calls C♯m9 or G13♭9. The chord is
+    /// the quality before the bracket; the tensions colour it, and do not
+    /// move when it is transposed, being counted from its root. Only these:
+    /// 「G(Live)」 and 「A(1)」 are not chords.
+    public static let tensionNames: Set<String> = [
+        "9", "b9", "#9", "-9", "+9", "11", "#11", "+11", "13", "b13", "-13",
+        "b5", "#5", "-5", "+5", "6", "69",
+        "add9", "add11", "add13", "add2", "add4", "sus4", "sus2", "sus", "omit3", "omit5",
+    ]
+
+    /// A known quality and a bracket of tensions after it, or nil.
+    private static func tensioned(_ text: String) -> (quality: String, tensions: String)? {
+        guard text.hasSuffix(")"), let open = text.firstIndex(of: "("), text.filter({ $0 == "(" }).count == 1
+        else { return nil }
+        let before = String(text[..<open])
+        let inside = text[text.index(after: open)..<text.index(before: text.endIndex)]
+        let items = inside.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        guard !items.isEmpty, items.allSatisfy({ tensionNames.contains($0) }) else { return nil }
+        let quality: String
+        if before.isEmpty { quality = "" } else {
+            guard let known = knownSuffix(before) else { return nil }
+            quality = known
+        }
+        return (quality, "(" + items.joined(separator: ",") + ")")
     }
 
     /// The suffix as this vocabulary spells it, accepting how charts print
@@ -104,7 +144,11 @@ enum ScoreChordText {
     /// old key, on every chart typeset that way.
     private static func knownSuffix(_ text: String) -> String? {
         var candidates = [text]
-        if text.hasPrefix("("), text.hasSuffix(")"), text.count > 2 {
+        // Not 「C(9)」: a 9 alone in brackets is a colour added to the
+        // triad — C add 9 — and 「C9」 is a seventh chord. It stays as
+        // printed (`tensioned`); it was moved as 「F9」.
+        if text.hasPrefix("("), text.hasSuffix(")"), text.count > 2,
+           !["(9)", "(11)", "(13)"].contains(text) {
             candidates.append(String(text.dropFirst().dropLast()))
         }
         for candidate in candidates {

@@ -294,7 +294,7 @@ enum ScoreTransposer {
         }
         let styled = useFlats.map {
             ScoreChordText.Parsed(root: parsed.root, suffix: parsed.suffix,
-                                  bass: parsed.bass, usesFlats: $0)
+                                  bass: parsed.bass, usesFlats: $0, tensions: parsed.tensions)
         } ?? parsed
         // 「(E7)」, an optional chord, keeps its brackets in any key.
         return ScoreChordText.marked(ScoreChordText.transpose(styled, by: semitones), like: original)

@@ -133,6 +133,25 @@ struct CheckScoreChords {
         }
         check("「G(Live)」 is not a chord", ScoreChordText.parse("G(Live)") == nil)
 
+        // Tensions in brackets after the quality, as Korean charts write
+        // them: the chord moves, the colour does not — it is counted from
+        // the root. Left out, 「C♯m7(9)」 stayed in the old key on a
+        // transposed page.
+        for (written, by, expected) in [("C#m7(9)", 2, "D#m7(9)"), ("E♭7(sus4)", 2, "F7(sus4)"),
+                                        ("Bbm7(9)", 2, "Cm7(9)"), ("G7(♭9,13)", 1, "G#7(b9,13)"),
+                                        ("Dm7(add11)", 2, "Em7(add11)"), ("F#m7(11)", -1, "Fm7(11)"),
+                                        ("A7(9)/C#", 2, "B7(9)/D#"), ("C(9)", 5, "F(9)"),
+                                        ("(A7(9))", 2, "(B7(9))"), ("Cmaj7(#11)", 2, "Dmaj7(#11)")] {
+            let moved = ScoreChordText.transpose(text: written, by: by)
+            check("「\(written)」 +\(by) → \(expected)", moved == expected, "got \(moved ?? "nil")")
+        }
+        check("「C♯m7(9)」 is a C♯m7 underneath", ScoreChordText.parse("C#m7(9)")?.quality == "m7")
+        check("「A7(b9)」 keeps the quality it always had", ScoreChordText.parse("A7(b9)")?.suffix == "7(b9)"
+              && ScoreChordText.parse("A7(b9)")?.quality == "7(b9)")
+        for word in ["A(1)", "C(Cb2)", "E(9", "Am(I)", "D(9)(11)", "G7()", "B(x2)"] {
+            check("「\(word)」 is not a chord", ScoreChordText.parse(word) == nil)
+        }
+
         // A key in the file name: what was printed, so it beats a guess.
         let hints: [(String, Int?, String?)] = [
             ("주의 이름 높이며 | HOLY NAME | LIVE WORSHIP | Album Title (G).pdf", 7, "G"),
