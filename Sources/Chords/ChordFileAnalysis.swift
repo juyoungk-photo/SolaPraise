@@ -52,6 +52,9 @@ enum ChordFileAnalysis {
     struct Given {
         var rhythm: Rhythm?
         var key: (root: Int, isMajor: Bool)?
+        /// Every key heard, in order, each from where it starts. `key` is
+        /// the one held longest, the key a chart is written in.
+        var keys: [BeatChords.KeyFrom] = []
         /// Where the song's parts begin and end, as Music Understanding
         /// hears them — the boundaries the 진행 is suggested within.
         var sections: [ClosedRange<TimeInterval>] = []
@@ -216,9 +219,18 @@ enum ChordFileAnalysis {
         let hopSeconds = Double(hop) / sampleRate
         let rhythm = given.rhythm ?? BeatTracker.track(flux: flux, hopSeconds: hopSeconds)
         let key = given.key ?? key(of: keyEstimator)
+        // A song that steps up for its last chorus is judged in the new key
+        // from the step on, not in the key it spent longest in — when the
+        // step is heard. Music Understanding heard one key in both step-ups
+        // made from bench recordings (2026-11-22). Told the step, their
+        // chords after it matched the original's, raised, 92% and 80% of
+        // the time, against 71% and 25% in the one key.
+        let keys = given.keys.count > 1
+            ? given.keys
+            : key.map { [BeatChords.KeyFrom(time: 0, root: $0.root, isMajor: $0.isMajor)] } ?? []
         let beatEvidence = rhythm.map { beats(frames: frames, basses: basses, rhythm: $0) } ?? []
         let beatChords: [SessionChord]? = {
-            let chords = BeatChords.decode(beats: beatEvidence, space: detector.chordSpace, key: key)
+            let chords = BeatChords.decode(beats: beatEvidence, space: detector.chordSpace, keys: keys)
             return chords.isEmpty ? nil : chords
         }()
         let perBar = rhythm.flatMap {

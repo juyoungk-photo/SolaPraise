@@ -11,7 +11,8 @@
 //     must still read C.
 //  2. The beat decoder (BeatChords) on beats made here — two chords to a
 //     bar, a slash bass, a melody note that would make a triad read as a
-//     ninth, a one-beat wobble that is not a change.
+//     ninth, a one-beat wobble that is not a change, and a song that
+//     steps up a key for its last chorus.
 //
 //  Run:
 //      swiftc -O -o /tmp/beatchords \
@@ -122,5 +123,31 @@ struct CheckBeatChords {
         let inC = BeatChords.decode(beats: ambiguous, space: space(), key: (root: 0, isMajor: true))
         expect(!inC.isEmpty && BeatChords.fit(of: inC[0].asChord, key: (0, true)) == .diatonic,
                "an ambiguous beat in C reads as one of C's chords (\(inC.first?.asChord.symbol() ?? "—"))")
+
+        steppedUp()
+    }
+
+    /// A song in G that steps up to A for its last chorus: after the step,
+    /// A's vi with the melody on D is F#m — in G it would be off the key,
+    /// and the Dmaj7 it half sounds like would win.
+    static func steppedUp() {
+        let G = [7, 11, 2], C = [0, 4, 7], D = [2, 6, 9], A = [9, 1, 4], Fsm = [6, 9, 1]
+        let plan: [([Int], Int, [Int: Float])] = [
+            (G, 7, [:]), (G, 7, [:]), (G, 7, [:]), (G, 7, [:]),
+            (C, 0, [:]), (C, 0, [:]), (D, 2, [:]), (D, 2, [:]),
+            (A, 9, [:]), (A, 9, [:]), (A, 9, [:]), (A, 9, [:]),
+            (Fsm, 6, [2: 0.5]), (Fsm, 6, [2: 0.5]), (Fsm, 6, [2: 0.5]), (Fsm, 6, [2: 0.5]),
+        ]
+        let beats = plan.enumerated().map { i, p in
+            BeatChords.Beat(time: Double(i) * 0.5, chroma: chroma(p.0, extra: p.2),
+                            bass: bass(p.1), position: i % 4)
+        }
+        let keys = [BeatChords.KeyFrom(time: 0, root: 7, isMajor: true),
+                    BeatChords.KeyFrom(time: 4, root: 9, isMajor: true)]
+        let stepped = BeatChords.decode(beats: beats, space: space(), keys: keys).map { $0.asChord.symbol() }
+        let inG = BeatChords.decode(beats: beats, space: space(), key: (root: 7, isMajor: true)).map { $0.asChord.symbol() }
+        print("  → stepped up \(stepped.joined(separator: " "))  ·  all in G \(inG.joined(separator: " "))")
+        expect(stepped == ["G", "C", "D", "A", "F#m"], "after the step to A, A's vi reads as F#m")
+        expect(inG.last != "F#m", "the same bar judged in G does not (so the step is what decided it)")
     }
 }

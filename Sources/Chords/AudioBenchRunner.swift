@@ -30,6 +30,9 @@ enum AudioBenchRunner {
         var beats: [Double] = []
         var bars: [Double] = []
         var key: String?
+        /// Every key Music Understanding heard, from where each starts.
+        var keys: [Key] = []
+        struct Key: Codable { let time: Double; let key: String }
         var chords: [Chord] = []
         var sections: [[Double]] = []
         var vocals: [[Double]] = []
@@ -111,6 +114,7 @@ enum AudioBenchRunner {
             out.bars = rhythm.downbeats
         }
         out.key = analysis.key.map { "\(Chord.sharpNames[$0.root]) \($0.isMajor ? "major" : "minor")" }
+        out.keys = given.keys.map { .init(time: $0.time, key: "\(Chord.sharpNames[$0.root]) \($0.isMajor ? "major" : "minor")") }
         out.chords = analysis.session.chords.map {
             .init(time: $0.timestamp, root: $0.root, quality: $0.quality.rawValue, bass: $0.bass)
         }
