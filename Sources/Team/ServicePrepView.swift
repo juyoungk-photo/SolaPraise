@@ -235,6 +235,8 @@ struct ServicePrepView: View {
     /// the file read into songs, and whether it is being read.
     @State private var importPicking: TeamService?
     @State private var importJob: ContiImportJob?
+    /// What 「순서 추가 및 조정」 opens with after an import.
+    @State private var importArrangement: ContiArrangement?
     @State private var readingImport = false
     @State private var importNote: String?
     @State private var confirming = false
@@ -477,9 +479,13 @@ struct ServicePrepView: View {
                 importPicking = nil
                 Task { await readImport(url, for: service) }
             }
-            .sheet(item: $importJob) { job in
+            .sheet(item: $importJob, onDismiss: {
+                // Songs read into a 순서 already begun: 「순서 추가 및 조정」
+                // next, in the file's order, to delete what is to go.
+                if let arrangement = importArrangement { reordering = arrangement.service }
+            }) { job in
                 if let sheetId {
-                    ContiImportSheet(job: job, sheetId: sheetId)
+                    ContiImportSheet(job: job, sheetId: sheetId, onArranged: { importArrangement = $0 })
                         .environmentObject(team)
                         .environmentObject(auth)
                         .environmentObject(planning)
@@ -493,6 +499,7 @@ struct ServicePrepView: View {
             .fullScreenCover(item: $standSong) { songCover($0) }
             .sheet(item: $responding) { ResponseSheet(service: $0) }
             .sheet(item: $reordering, onDismiss: {
+                importArrangement = nil
                 // 「재생목록에서 찬양 채우기」 chosen inside it: the picker
                 // comes up once it has gone — two sheets cannot be up at once.
                 guard let service = fillAfterReorder else { return }
@@ -501,7 +508,8 @@ struct ServicePrepView: View {
             }) { service in
                 ReorderPlanSheet(service: service, sheetId: sheetId,
                                  canFill: !isPushing,
-                                 onFill: { fillAfterReorder = service; reordering = nil })
+                                 onFill: { fillAfterReorder = service; reordering = nil },
+                                 arrangement: importArrangement)
                     .environmentObject(team)
             }
             .sheet(item: $summary) { ContiSummarySheet(draft: $0) }
@@ -2600,11 +2608,14 @@ struct ServicePrepView: View {
         readingImport = true
         defer { readingImport = false }
         // The team's names for its songs, so a page's title is written the
-        // way the team writes it.
-        var titles: [String] = []
+        // way the team writes it — this service's 순서 first: a 콘티 that
+        // comes while the 순서 is being made names its songs as they are
+        // there (ContiImportReader.identify takes the first that fits).
+        var titles = team.plan(for: service).filter { $0.kind == .song }.map(\.title)
         for list in team.plans.values { for item in list where item.kind == .song { titles.append(item.title) } }
         for list in team.songs.values { for song in list { titles.append(song.title) } }
-        let known = Array(Set(titles))
+        var seen = Set<String>()
+        let known = titles.filter { seen.insert($0).inserted }
         guard let result = await ContiImportReader.read(data: data, teamTitles: known), !result.songs.isEmpty else {
             importNote = "PDF에서 곡을 읽지 못했습니다."
             return

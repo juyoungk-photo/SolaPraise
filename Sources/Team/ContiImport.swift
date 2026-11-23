@@ -90,6 +90,75 @@ enum ContiImport {
         return out
     }
 
+    // MARK: - Into a 순서 already begun
+
+    /// A song already in the 순서, as the file is set against it.
+    struct Existing: Equatable {
+        let title: String
+        let catalogID: String?
+    }
+
+    /// The file's songs set against the 순서's: which song of the 순서 each
+    /// one is, and which songs of the 순서 the file does not have.
+    struct Merge: Equatable {
+        /// For each song of the file, the song of the 순서 it is (an index
+        /// into `existing`), or nil: a song the 순서 does not have yet.
+        var pairs: [Int?]
+        /// The 순서's songs no song of the file is, in their order.
+        var absent: [Int]
+    }
+
+    /// A 콘티 often arrives finished while the leader is still putting the
+    /// 순서 together (user, 2026-11-22): some of its songs are there
+    /// already, with their keys and charts, some are new, and some of the
+    /// 순서's are not in it. A song of the file is a song of the 순서 when
+    /// the catalog says they are one song, or their titles do; each song
+    /// of the 순서 is paired once, the earliest first.
+    static func merge(found: [Song], existing: [Existing], same: (String, String) -> Bool) -> Merge {
+        var taken = Set<Int>()
+        var pairs: [Int?] = []
+        for song in found {
+            let at = existing.indices.first { index in
+                guard !taken.contains(index) else { return false }
+                if let a = song.catalogID, let b = existing[index].catalogID, a == b { return true }
+                return same(song.title, existing[index].title)
+            }
+            if let at { taken.insert(at) }
+            pairs.append(at)
+        }
+        return Merge(pairs: pairs, absent: existing.indices.filter { !taken.contains($0) })
+    }
+
+    /// The 순서 in the file's order, as offered to the leader before it is
+    /// saved. `plan` is the 순서 with the new songs already at its end (as
+    /// the sheet takes them); `order` the file's songs as indices into it,
+    /// in the file's order; `added` which of those are new.
+    ///
+    /// The songs that were there take, in the file's order, the places they
+    /// held, so a 순서 with prayers and readings between its songs keeps its
+    /// shape; a new song goes straight after the file's song before it
+    /// (before the first, when it opens the file). Everything else — the
+    /// songs the file does not have, the lines that are not songs — stays
+    /// where it was.
+    static func arranged(count: Int, order: [Int], added: Set<Int>) -> [Int] {
+        let kept = order.filter { !added.contains($0) }
+        var out = Array(0..<count).filter { !added.contains($0) }
+        let places = kept.compactMap { out.firstIndex(of: $0) }.sorted()
+        for (place, index) in zip(places, kept) { out[place] = index }
+        for (position, index) in order.enumerated() where added.contains(index) {
+            if let before = order[..<position].last, let at = out.firstIndex(of: before) {
+                out.insert(index, at: at + 1)
+            } else if let first = kept.first, let at = out.firstIndex(of: first) {
+                out.insert(index, at: at)
+            } else {
+                out.append(index)
+            }
+        }
+        // Anything not placed — none, unless `order` named an index twice.
+        for index in 0..<count where !out.contains(index) { out.append(index) }
+        return out
+    }
+
     private static func same(_ song: Song, _ known: Known) -> Bool {
         if let a = song.catalogID, let b = known.catalogID { return a == b }
         return song.title == known.title

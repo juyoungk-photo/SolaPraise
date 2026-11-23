@@ -3922,9 +3922,19 @@ final class TeamStore: ObservableObject {
         // driven in a simulator without a sheet.
         if isSample {
             let day = Calendar.current.startOfDay(for: service.date)
-            if (plans[day] ?? []).contains(where: { item in
+            if plan(for: service).contains(where: { item in
                 (videoId != nil && item.videoId == videoId) || (item.kind == .song && PlanSongTitle.sameSong(item.title, title))
             }) { return .alreadyThere }
+            // A day the Songs tab orders, as on a sheet: the song goes onto
+            // the Songs tab, under the songs already there, not into an
+            // empty Plan that would hide them.
+            if !usesPlanTab(service), let rows = songs[day], !rows.isEmpty {
+                let order = (rows.map(\.order).max() ?? 0) + 1
+                songs[day]?.append(TeamSong(order: order, title: title, url: videoId.flatMap(YouTubeID.watchURL),
+                                            key: key, transpose: 0, notes: notes,
+                                            row: (rows.compactMap(\.row).max() ?? 1) + 1))
+                return .added
+            }
             let order = ((plans[day] ?? []).map(\.order).max() ?? 0) + 1
             plans[day, default: []].append(PlanItem(
                 order: order, kind: .song, title: title, minutes: nil, person: nil,

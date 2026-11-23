@@ -29,7 +29,7 @@
 #  verse). Resumes where a stopped run stopped.
 #
 #  Usage:
-#      python3 -I Tools/collect-song-facts.py <sources.json> translations|hymnal|scripture [--again]
+#      python3 -I Tools/collect-song-facts.py <sources.json> translations|hymnal|scripture [--again] [--resume-only]
 #
 
 import html
@@ -352,6 +352,11 @@ def main():
     if args[1] == "translations":
         collect_translations(spec, out_path, again)
     elif args[1] == "scripture":
+        # --resume-only: ask again what an earlier sweep failed to get (a
+        # timed-out chapter keeps the whole index unused), never start one.
+        if "--resume-only" in sys.argv and not os.path.exists(out_path):
+            print("no scripture index started; nothing to resume", file=sys.stderr)
+            return
         collect_scripture(spec, out_path, again)
     else:
         collect_hymnal(spec, out_path, again)

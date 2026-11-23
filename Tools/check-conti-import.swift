@@ -85,6 +85,43 @@ enum CheckContiImport {
                && ToConfirm.without("확인 중") == nil && ToConfirm.without(nil) == nil,
                "confirming takes the mark off and leaves the rest")
 
-        if failures == 0 { print("ok — conti import: songs, pages, doubts") } else { print("\(failures) failed"); exit(1) }
+        // A 콘티 arriving while the 순서 is half made: two of its songs are
+        // there (one under its other name), one is new, and the 순서 has a
+        // song the 콘티 does not.
+        let found = [
+            ContiImport.Song(title: "푸른 언덕", catalogID: "c02", read: nil, pages: [0], sure: true, doubt: nil),
+            ContiImport.Song(title: "바람의 기도", catalogID: "c03", read: nil, pages: [1], sure: true, doubt: nil),
+            ContiImport.Song(title: "Dawn Song", catalogID: "c01", read: nil, pages: [2], sure: true, doubt: nil),
+        ]
+        let existing = [
+            ContiImport.Existing(title: "새벽의 노래", catalogID: "c01"),
+            ContiImport.Existing(title: "저녁 노래", catalogID: nil),
+            ContiImport.Existing(title: "푸른 언덕 (G)", catalogID: nil),
+        ]
+        let merged = ContiImport.merge(found: found, existing: existing) { a, b in
+            a.replacingOccurrences(of: " (G)", with: "") == b.replacingOccurrences(of: " (G)", with: "")
+        }
+        expect(merged.pairs == [2, nil, 0], "paired by title and by the catalog: \(merged.pairs)")
+        expect(merged.absent == [1], "the 순서's song the 콘티 lacks: \(merged.absent)")
+        let twice = ContiImport.merge(found: [found[0], found[0]], existing: existing) { a, b in
+            b.hasPrefix(a)
+        }
+        expect(twice.pairs == [2, nil], "a song of the 순서 is paired once: \(twice.pairs)")
+
+        // The order offered. 순서: 0 새벽 · 1 기도 · 2 저녁 · 3 푸른 언덕, then
+        // the new 4 바람 at the end; the 콘티 reads 푸른 언덕, 바람, 새벽.
+        expect(ContiImport.arranged(count: 5, order: [3, 4, 0], added: [4]) == [3, 4, 1, 2, 0],
+               "the 콘티's songs in its order, in the places they held; the rest stays")
+        // A new song opening the 콘티 goes before its first song.
+        expect(ContiImport.arranged(count: 3, order: [2, 0, 1], added: [2]) == [2, 0, 1],
+               "a new first song before the first")
+        // Nothing there before: the file's order as appended.
+        expect(ContiImport.arranged(count: 2, order: [0, 1], added: [0, 1]) == [0, 1],
+               "an empty 순서 takes the file as it comes")
+        // A prayer between songs keeps its place.
+        expect(ContiImport.arranged(count: 3, order: [2, 0], added: []) == [2, 1, 0],
+               "a prayer between two songs stays between them")
+
+        if failures == 0 { print("ok — conti import: songs, pages, doubts, merge, order") } else { print("\(failures) failed"); exit(1) }
     }
 }

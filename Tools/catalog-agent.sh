@@ -100,6 +100,11 @@ if [ "$NETWORK" = 1 ]; then
         done
     fi
 
+    # The scripture index: a chapter an earlier sweep failed to get (one
+    # timeout keeps the whole index unused) is asked again — seconds when
+    # none is; a sweep never started is left to be started by hand (hours).
+    python3 -I Tools/collect-song-facts.py "$CONFIG" scripture --resume-only || failures+=("scripture index")
+
     # 3. Chart sources: the kept data's own hook.
     if [ -x "$DATA/catalog/tools/agent-charts.sh" ]; then
         echo "== chart sources"

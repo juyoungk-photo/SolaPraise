@@ -135,6 +135,15 @@ enum DebugHarness {
         return args[i + 1]
     }
 
+    /// With -uiTestImportConti: the 순서 already begun, as titles split by
+    /// 「|」 — a 콘티 arriving while the leader is still adding songs.
+    /// The first song gets a chart of its own when -uiTestSampleScore is
+    /// given. -uiTestImportPlan "Song A|Song B"
+    static var importPlanTitles: [String]? {
+        guard let i = args.firstIndex(of: "-uiTestImportPlan"), i + 1 < args.count else { return nil }
+        return args[i + 1].split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
     /// Open 곡별 페이지 지정 for a local 콘티 file: -uiTestContiPages /path.pdf
     static var contiPagesPath: String? {
         guard let i = args.firstIndex(of: "-uiTestContiPages"), i + 1 < args.count else { return nil }
