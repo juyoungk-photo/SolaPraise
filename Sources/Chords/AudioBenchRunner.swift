@@ -32,6 +32,9 @@ enum AudioBenchRunner {
         var key: String?
         /// Every key Music Understanding heard, from where each starts.
         var keys: [Key] = []
+        /// The keys the chords were judged in: Apple's where it heard a
+        /// change, else the steps KeySteps heard.
+        var judgedIn: [Key] = []
         struct Key: Codable { let time: Double; let key: String }
         var chords: [Chord] = []
         var sections: [[Double]] = []
@@ -73,7 +76,7 @@ enum AudioBenchRunner {
                 let url = dir.appendingPathComponent("\(name).ios.json")
                 do {
                     try JSONEncoder().encode(out).write(to: url)
-                    print("[AudioBench] \(name): \(out.source) \(out.bpm.map { String(format: "%.1f", $0) } ?? "—") BPM, key \(out.key ?? "—"), \(out.chords.count) chords, \(String(format: "%.1f", out.seconds))s \(out.error ?? "")")
+                    print("[AudioBench] \(name): \(out.source) \(out.bpm.map { String(format: "%.1f", $0) } ?? "—") BPM, key \(out.key ?? "—")\(out.judgedIn.count > 1 ? " (" + out.judgedIn.map { String(format: "%@ @%.0fs", $0.key, $0.time) }.joined(separator: " → ") + ")" : ""), \(out.chords.count) chords, \(String(format: "%.1f", out.seconds))s \(out.error ?? "")")
                 } catch {
                     print("[AudioBench] \(name): could not write \(url.path): \(error)")
                 }
@@ -115,6 +118,7 @@ enum AudioBenchRunner {
         }
         out.key = analysis.key.map { "\(Chord.sharpNames[$0.root]) \($0.isMajor ? "major" : "minor")" }
         out.keys = given.keys.map { .init(time: $0.time, key: "\(Chord.sharpNames[$0.root]) \($0.isMajor ? "major" : "minor")") }
+        out.judgedIn = analysis.keys.map { .init(time: $0.time, key: "\(Chord.sharpNames[$0.root]) \($0.isMajor ? "major" : "minor")") }
         out.chords = analysis.session.chords.map {
             .init(time: $0.timestamp, root: $0.root, quality: $0.quality.rawValue, bass: $0.bass)
         }

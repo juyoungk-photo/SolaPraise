@@ -34,7 +34,7 @@
 //        Sources/Chords/BassDetector.swift Sources/Chords/OnsetDetector.swift \
 //        Sources/Chords/BeatTracker.swift Sources/Chords/KeyEstimator.swift \
 //        Packages/ScoreKit/Sources/ScoreKitCore/ScoreChordText.swift Sources/Chords/BeatChords.swift \
-//        Sources/Chords/SteadyChord.swift Sources/Chords/ChordFileAnalysis.swift \
+//        Sources/Chords/SteadyChord.swift Sources/Chords/KeySteps.swift Sources/Chords/ChordFileAnalysis.swift \
 //        Sources/Chords/FormSuggestion.swift Sources/Team/SongForm.swift \
 //        Packages/ScoreKit/Sources/ScoreKitReader/ScoreRecognition.swift Packages/ScoreKit/Sources/ScoreKitReader/ChordReader.swift Packages/ScoreKit/Sources/ScoreKitReader/ChordGlyphs.swift Packages/ScoreKit/Sources/ScoreKitReader/ScoreChart.swift \
 //        Packages/ScoreKit/Sources/ScoreKitCore/LyricSpacing.swift Packages/ScoreKit/Sources/ScoreKitReader/ChordProSheet.swift Sources/Chords/RecordingForm.swift \
@@ -44,8 +44,9 @@
 //  --apple scores what the app found in the iOS 27 simulator on Music
 //  Understanding's beats, bars and key (`<name>.ios.json`, written by
 //  AudioBenchRunner with -uiTestAudioBench <this folder>), beside ours,
-//  and decides the chords again here on those beats and bars, in the
-//  song's one key and then in each key Apple heard from where it starts.
+//  and decides the chords again here on those beats and bars: the app's
+//  path ("mac" — Apple's keys where it heard a change, else the steps
+//  KeySteps hears), and the same beats in the song's one key ("mac 1키").
 //
 //  --form prints the 진행 suggested each way and, where the form actually
 //  sung is known (`<name>.form.txt`, "I@0:00 V1@0:23 …", read from the
@@ -345,13 +346,14 @@ struct BenchChordAudio {
                 let v = appleSums[k]!
                 print("  apple.\(k.padding(toLength: 7, withPad: " ", startingAt: 0)) \(pct(v.reduce(0, +) / Double(v.count)))")
             }
-            // Decided again on the Mac from the same beats: one key, then keys.
-            for label in ["1키", "키들"] {
+            // Decided again on the Mac from the same beats: the app's path,
+            // then the song's one key.
+            for label in ["mac", "1키"] {
                 let line = ["in", "exact", "moves", "slash"].compactMap { k -> String? in
                     guard let v = appleSums["\(label).\(k)"], !v.isEmpty else { return nil }
                     return "\(k) \(pct(v.reduce(0, +) / Double(v.count)))"
                 }
-                if !line.isEmpty { print("  mac \(label)  " + line.joined(separator: "  ")) }
+                if !line.isEmpty { print("  \(label == "mac" ? "mac   " : "mac 1키")  " + line.joined(separator: "  ")) }
             }
         }
 
@@ -447,8 +449,8 @@ struct BenchChordAudio {
         appleSums["slash", default: []].append(s.slash ?? 0)
 
         // The app's path again here, on Apple's beats, bars and keys as the
-        // simulator heard them: the song in its one key, then in each key
-        // from where it starts — no second simulator run to compare them.
+        // simulator heard them — no second simulator run to compare a
+        // change — and the same beats decided in the song's one key.
         func key(_ text: String) -> (root: Int, isMajor: Bool)? {
             let parts = text.split(separator: " ")
             guard parts.count == 2, let root = names.firstIndex(of: String(parts[0])) else { return nil }
@@ -457,12 +459,16 @@ struct BenchChordAudio {
         guard let bpm = out.bpm, let perBar = out.beatsPerBar, let beats = out.beats, !beats.isEmpty, !out.bars.isEmpty else { return }
         let rhythm = Rhythm(bpm: bpm, beats: beats, downbeats: out.bars, beatsPerBar: perBar, confidence: 1)
         let keys = (out.keys ?? []).compactMap { k in key(k.key).map { BeatChords.KeyFrom(time: k.time, root: $0.root, isMajor: $0.isMajor) } }
-        print("  Apple 키  " + (keys.isEmpty ? "—" : keys.map { "\(names[$0.root])\($0.isMajor ? "" : "m")@\(ChordFileAnalysis.clock($0.time))" }.joined(separator: " → ")))
-        for (label, given) in [("1키", ChordFileAnalysis.Given(rhythm: rhythm, key: out.key.flatMap(key))),
-                               ("키들", ChordFileAnalysis.Given(rhythm: rhythm, key: out.key.flatMap(key), keys: keys))] {
-            guard case .success(let again) = ChordFileAnalysis.run(url: file, title: name, given: given) else { continue }
-            let r = score(again.session.chords, end: again.duration, chart: chart, shift: shift, bar: bar)
-            print("  mac \(label) in chart \(pct(r.inChart))  exact \(pct(r.exact))  found \(pct(r.found))  moves \(pct(r.moves))  slash \(r.slash.map(pct) ?? "  —")")
+        func line(_ keys: [BeatChords.KeyFrom]) -> String {
+            keys.isEmpty ? "—" : keys.map { "\(names[$0.root])\($0.isMajor ? "" : "m")@\(ChordFileAnalysis.clock($0.time))" }.joined(separator: " → ")
+        }
+        let given = ChordFileAnalysis.Given(rhythm: rhythm, key: out.key.flatMap(key), keys: keys)
+        guard case .success(let again) = ChordFileAnalysis.run(url: file, title: name, given: given) else { return }
+        print("  Apple 키  \(line(keys))   판단한 키  \(line(again.keys))")
+        let oneKey = BeatChords.decode(beats: again.beats, space: ChordDetector(includeSevenths: true).chordSpace, key: again.key)
+        for (label, chords) in [("mac", again.session.chords), ("1키", oneKey)] {
+            let r = score(chords, end: again.duration, chart: chart, shift: shift, bar: bar)
+            print("  \(label == "mac" ? "mac    " : "mac 1키") in chart \(pct(r.inChart))  exact \(pct(r.exact))  found \(pct(r.found))  moves \(pct(r.moves))  slash \(r.slash.map(pct) ?? "  —")")
             for (k, v) in [("in", r.inChart), ("exact", r.exact), ("moves", r.moves), ("slash", r.slash ?? 0)] {
                 appleSums["\(label).\(k)", default: []].append(v)
             }
