@@ -978,7 +978,11 @@ TRACK_NOISE = re.compile(r"\s*[\(\[](?:[^)\]]*\b(?:live|ver\.?|version|feat\.?|f
                          r"radio|edit|reprise|demo|session|bonus|original|korean|kor|eng|english)\b[^)\]]*|"
                          r"[^)\]]*(?:버전|라이브|실황|편곡|어쿠스틱|리마스터)[^)\]]*)[\)\]]", re.I)
 TRACK_MR = re.compile(r"(?i)\b(?:mr|inst\.?|instrumental|accompaniment|karaoke|반주|연주곡?)\b|\(mr\)|반주|연주곡")
-COMPILATION = re.compile(r"(?i)\bbest\b|베스트|모음|collection|컬렉션|anthology|essential|greatest|hits\b|선곡")
+COMPILATION = re.compile(r"(?i)\bbest\b|베스트|모음|collection|컬렉션|anthology|essential|greatest|hits\b|선곡|"
+                         r"repackage|리패키지|remaster|anniversary|주년|클래식|\bclassics?\b|재발매|reissue")
+# An album of others' songs — hymns, a team singing older songs — is a
+# later recording, never where a song came from.
+COVERS = re.compile(r"(?i)찬송가|\bhymns?\b|리메이크|remake|tribute|트리뷰트|다시 부르는")
 
 
 def release_parts(title):
@@ -987,7 +991,7 @@ def release_parts(title):
     if TRACK_MR.search(title):
         return []
     bare = tidy(TRACK_NOISE.sub("", title))
-    parts = [tidy(p) for p in re.split(r"\s+[+/]\s+|\s*\+\s*", bare) if tidy(p)]
+    parts = [tidy(p) for p in re.split(r"\s+[+/&]\s+|\s*\+\s*", bare) if tidy(p)]
     return parts if all(not NOT_A_SONG.search(p) for p in parts) else []
 
 
@@ -1000,11 +1004,21 @@ def release_mentions(record, source_id, artist):
             break
     kind = record.get("kind") or "album"
     compilation = kind == "compilation" or bool(COMPILATION.search(record.get("album", "")))
+    if not compilation and (record.get("covers") or COVERS.search(record.get("album", ""))):
+        kind = "covers"
     out = []
     for track in record.get("tracks", []):
         if track.get("mr"):
             continue
-        parts = release_parts(track.get("title", ""))
+        # A Korean team's track under an English title is mostly the store's
+        # translation of a Korean one (「새벽의 노래」 as 「Song of the
+        # Dawn」): it makes no song of its own — it only joins a
+        # song already known by that English title (`weak`).
+        name = track.get("title", "")
+        weak = not hangul(name)
+        if weak and hangul(track.get("titleAlt") or ""):
+            name, weak = track["titleAlt"], False
+        parts = release_parts(name)
         for part in parts:
             title, beside = split_scripts(part)
             m = re.match(r"^(.*?[가-힣].*?)\s*\(([A-Za-z][^)]*)\)$", title)
@@ -1021,7 +1035,9 @@ def release_mentions(record, source_id, artist):
                         "english": [beside] if beside and not NOT_A_TITLE.search(beside) else [],
                         "by": [], "translated": [], "scripture": [], "medley": len(parts) > 1,
                         "draft_key": None, "signature": None, "number": None,
-                        "release": release, "collection": compilation})
+                        "release": release, "collection": compilation,
+                        "medley_key": f"{record.get('collectionId') or record.get('album')}#{track.get('disc', 1)}-{track.get('no')}",
+                        **({"weak": True, "english": [title]} if weak else {})})
     return out
 
 
@@ -1084,6 +1100,34 @@ def load_releases(config, review, known_artists):
     return mentions, sources
 
 
+def attach_weak_releases(weak, mentions, clusters, review):
+    """English-titled tracks of Korean teams: each joins the one song that
+    already goes by that English title — the same team's first, if two
+    do — and is dropped otherwise, never a song of its own."""
+    by_english = defaultdict(set)
+    teams = {}
+    for root, ids in clusters.items():
+        group = [mentions[i] for i in ids]
+        for m in group:
+            for e in m["english"] + ([m["title"]] if latin(m["title"]) >= 3 and not hangul(m["title"]) else []):
+                if len(norm(e)) >= 4:
+                    by_english[norm(e)].add(root)
+        teams[root] = {norm(a) for m in group for a in m["artists"]}
+    joined = dropped = 0
+    for m in weak:
+        roots = by_english.get(norm(m["title"]), set())
+        if len(roots) > 1:
+            same_team = {r for r in roots if norm(m["artists"][0]) in teams[r]}
+            roots = same_team if len(same_team) == 1 else set()
+        if len(roots) != 1:
+            dropped += 1
+            continue
+        mentions.append(m)
+        clusters[next(iter(roots))].append(len(mentions) - 1)
+        joined += 1
+    review.append(f"english-titled tracks: {joined} joined a song known by that title, {dropped} left out")
+
+
 def release_facts(group):
     """A song's releases, oldest first, and where it first appeared: the
     earliest that is not a compilation."""
@@ -1098,7 +1142,7 @@ def release_facts(group):
         seen.add(key)
         releases.append({k: v for k, v in r.items() if k != "artist"} | ({"artist": r["artist"]} if r.get("artist") else {}))
     releases.sort(key=lambda r: (r.get("year") or 9999, r["src"]))
-    first = next((r for r in releases if r.get("year") and r.get("kind") != "compilation"), None)
+    first = next((r for r in releases if r.get("year") and r.get("kind") not in ("compilation", "covers")), None)
     origin = None
     if first:
         origin = {"year": first["year"], "album": first.get("album")}
@@ -2220,7 +2264,8 @@ def cmd_build(config, out_path):
 
     # --- Releases: the teams' discographies and the classics.
     release_list, release_sources = load_releases(config, review, known_artists)
-    mentions += release_list
+    mentions += [m for m in release_list if not m.get("weak")]
+    weak_releases = [m for m in release_list if m.get("weak")]
 
     book_srcs = {b["id"] for b in config["books"] + config.get("indexes", [])}
 
@@ -2315,11 +2360,13 @@ def cmd_build(config, out_path):
     # --- The hymnal, then a publisher's translated songs.
     references = load_hymnal(config, review) + load_translations(config, review)
     attach_references(references, mentions, clusters, review, merges)
+    attach_weak_releases(weak_releases, mentions, clusters, review)
     reference_srcs = {m["src"] for m in references}
     hymnal_numbers = {m["hymn"]: m["title"] for m in references if m["hymn"]}
 
     # --- Songs
     names = {s["id"]: s for s in config["blogs"] + config["books"]}
+    published = {b["id"]: b["published"] for b in config["books"] + config.get("indexes", []) if b.get("published")}
     songs = []
     for root, ids in clusters.items():
         group = [mentions[i] for i in ids]
@@ -2449,6 +2496,19 @@ def cmd_build(config, out_path):
         if albums: song["albums"] = albums
         if sung: song["sung"] = list(sung.values())
         releases, origin = release_facts(group)
+        # A hymn, or a song translated from another language, came from
+        # its hymnal or its original: a Korean team's recording of it is a
+        # later one, whatever its year.
+        # Writers all in Latin letters: a translation, whoever recorded it here.
+        foreign = bool(by) and all(latin(b) >= 3 and not hangul(b) for b in by)
+        if origin and not any(m.get("canon") for m in group) and \
+                (hymn is not None or ccli or translated or foreign or any(m.get("reference") for m in group)):
+            origin = None
+        # A songbook printed in 2000 had the song by then: a release after
+        # the earliest such book is a later recording, the first unknown.
+        printed = [published[m["src"]] for m in group if m["src"] in published]
+        if origin and printed and origin["year"] > min(printed):
+            origin = None
         if releases:
             # The artist is the source's, said once there; a classic's
             # release carries its own.
@@ -2479,7 +2539,12 @@ def cmd_build(config, out_path):
     by_post = defaultdict(list)
     for i, m in enumerate(mentions):
         if m["medley"] and i in song_of:
-            by_post[(m["src"], m["post"] or m.get("video"))].append(song_of[i])
+            # One post, one video, or one album track is one medley; a
+            # mention with none of them names no medley — else every album
+            # track of a team's medleys would be one.
+            where = m["post"] or m.get("video") or m.get("medley_key")
+            if where:
+                by_post[(m["src"], where)].append(song_of[i])
     for parts in by_post.values():
         for a in parts:
             for b in parts:
@@ -2668,6 +2733,10 @@ def cmd_check_releases():
     expect(release_parts("새벽의 노래 (feat. 홍길동)") == ["새벽의 노래"], "nor 「(feat. …)」")
     expect(release_parts("새벽의 노래 (MR)") == [] and release_parts("새벽의 노래 (Inst.)") == [], "an MR is no song")
     expect(release_parts("새벽의 노래 + 은혜의 강") == ["새벽의 노래", "은혜의 강"], "「A + B」 is a medley of two")
+    expect(release_parts("새벽의 노래 & 은혜의 강") == ["새벽의 노래", "은혜의 강"], "…and so is 「A & B」")
+    two = release_mentions({"album": "넷째", "collectionId": 9, "tracks": [{"no": 1, "title": "가나 + 다라"}, {"no": 2, "title": "마바 + 사아"}]},
+                           "d1", "가나워십")
+    expect(len({m["medley_key"] for m in two}) == 2, "two medley tracks of one album are two medleys, not one")
     expect(release_parts("은혜의 강 (2015 Ver.)") == ["은혜의 강"], "a version is the same song")
     record = {"album": "첫 앨범", "released": "2012-03-01", "officialDate": "2004-05-01", "kind": "album",
               "tracks": [{"no": 1, "title": "새벽의 노래 (Morning Song)"}, {"no": 2, "title": "은혜의 강", "mr": True}]}
@@ -2681,6 +2750,19 @@ def cmd_check_releases():
     expect(origin == {"year": 2004, "album": "첫 앨범"}, f"a compilation is never the origin, though older — {origin}")
     expect([r["year"] for r in releases] == [2001, 2004], "releases oldest first")
     expect(best[0]["collection"], "a best-of is a collection: alone, it does not make a song")
+    hymns = release_mentions({"album": "찬송가 모음 첫 번째", "released": "1999-01-01", "tracks": [{"no": 1, "title": "새벽의 노래"}]},
+                             "d1", "가나워십")
+    expect(release_facts(ms + hymns)[1]["year"] == 2004, "an album of hymns, though older, is not where a song came from")
+    english = release_mentions({"album": "둘째", "released": "2010-01-01", "tracks": [{"no": 1, "title": "Morning Song"}]},
+                               "d1", "가나워십")
+    expect(english and english[0].get("weak"), "a Korean team's English-titled track makes no song of its own")
+    clusters = {0: [0]}
+    pool = list(ms)
+    attach_weak_releases(english, pool, clusters, [])
+    expect(len(clusters[0]) == 2, "…but joins the song already known by that English title")
+    stray = release_mentions({"album": "셋째", "released": "2011-01-01", "tracks": [{"no": 1, "title": "Unknown Light"}]}, "d1", "가나워십")
+    attach_weak_releases(stray, pool, clusters, [])
+    expect(len(clusters[0]) == 2 and len(pool) == 2, "…and is left out when no song is")
     print("\nall passed" if not failures else f"\n{failures} FAILED")
     sys.exit(1 if failures else 0)
 

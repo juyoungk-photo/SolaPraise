@@ -185,8 +185,10 @@ struct SongCatalogPanel: View {
                 row("작사·작곡", by.prefix(4).joined(separator: ", "))
             }
             if let translated = song.translated, !translated.isEmpty { row("번역", translated.joined(separator: ", ")) }
-            // Where it came from before any book gathered it.
-            if let origin = catalog.originLine(song) { row("처음 나온 곳", origin) }
+            // Where it came from before any book gathered it — as far as
+            // the albums known say: the earliest of them, not surely the
+            // first (old albums carry their re-release dates).
+            if let origin = catalog.originLine(song) { row("가장 이른 음반", origin) }
             let hymn = catalog.inHymnal(song) ? [] : (song.hymn.map { $0 > 0 ? ["찬송가 \($0)장"] : ["찬송가"] } ?? [])
             let books = catalog.bookLabels(song) + hymn
             if !books.isEmpty { row("찬양집", books.joined(separator: " · ")) }
