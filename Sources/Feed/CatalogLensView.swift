@@ -807,7 +807,11 @@ struct CatalogSongRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(song.title).font(.dense(.body)).foregroundStyle(Color.primary).lineLimit(1)
                     let key = entry?.key?.name ?? catalog.lentKey(song)
-                    let line = ([key] + [song.by?.first]).compactMap { $0 }.joined(separator: " · ")
+                    // In several books: a song many congregations sang
+                    // (user, 2026-11-23).
+                    let books = catalog.bookCount(song)
+                    let line = ([key] + [song.by?.first, books >= 2 ? "찬양집 \(books)권" : nil])
+                        .compactMap { $0 }.joined(separator: " · ")
                     if !line.isEmpty {
                         Text(line).font(.dense(.caption)).foregroundStyle(.secondary).lineLimit(1)
                     }

@@ -504,6 +504,15 @@ struct SongCatalog {
         return out
     }
 
+    /// How many songbooks and hymnals print it — one book's charts and its
+    /// index counted once (they share a short name). A song in many is one
+    /// many congregations sang.
+    func bookCount(_ song: Song) -> Int {
+        Set((song.books ?? []).compactMap { place in
+            sources[place.book].flatMap { $0.isOlderHymnal ? nil : ($0.short ?? $0.name) }
+        }).count
+    }
+
     /// Its number in the 새찬송가, if the hymnal prints it.
     func hymnalNumber(_ song: Song) -> Int? {
         (song.books ?? []).first { sources[$0.book].map { $0.isHymnal && !$0.isOlderHymnal } == true }?.no

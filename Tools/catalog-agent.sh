@@ -126,11 +126,16 @@ fi
 echo "== catalog"
 python3 -I Tools/build-song-catalog.py check-bible || failures+=("bible check")
 python3 -I Tools/build-song-catalog.py check-releases || failures+=("releases check")
+python3 -I Tools/build-song-catalog.py check-joins || failures+=("joins check")
 python3 -I Tools/build-song-catalog.py build "$CONFIG" Resources/song-catalog.json || failures+=("catalog build")
 
 if [ "$NETWORK" = 1 ] && [ -x "$JUDGE_PYTHON" ]; then
     echo "== scripture judgements: new songs"
     "$JUDGE_PYTHON" -I Tools/judge-song-scripture.py submit || failures+=("scripture submit")
+    # Close titles across songbooks the build could not settle: judged now,
+    # joined by next run's build.
+    echo "== same-song judgements"
+    "$JUDGE_PYTHON" -I Tools/judge-same-songs.py || failures+=("same-song judgements")
 fi
 
 # 5. The archive.

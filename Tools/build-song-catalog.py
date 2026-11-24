@@ -707,6 +707,7 @@ def split_names(by):
 class Union:
     def __init__(self):
         self.parent = {}
+        self.members = {}
 
     def find(self, a):
         self.parent.setdefault(a, a)
@@ -718,7 +719,23 @@ class Union:
     def join(self, a, b):
         a, b = self.find(a), self.find(b)
         if a != b:
-            self.parent[max(a, b)] = min(a, b)
+            keep, gone = min(a, b), max(a, b)
+            self.parent[gone] = keep
+            self.members[keep] = self.members.get(keep, [keep]) + self.members.pop(gone, [gone])
+
+    def group(self, a):
+        root = self.find(a)
+        return self.members.get(root, [root])
+
+
+def two_numbers(union, mentions, a, b, books):
+    """Joining a's song and b's would give one book two numbers in one
+    song — two songs, whatever their titles say."""
+    def numbered(i):
+        return {(mentions[j]["src"], mentions[j]["number"]) for j in union.group(i)
+                if mentions[j]["number"] and mentions[j]["src"] in books}
+    left, right = numbered(a), numbered(b)
+    return any(src == other_src and no != other_no for src, no in left for other_src, other_no in right)
 
 
 def edit_distance(a, b, limit=2):
@@ -750,6 +767,78 @@ def witnessed(left, right):
     if by & set(split_names([b for m in right for b in m["by"]])):
         return "composer"
     return None
+
+
+def close_titles(mentions, union, books, judged):
+    """Songs whose titles are close — one the start of the other, or a
+    letter apart — across the songbooks: each book prints a song's title
+    its own way (「새벽 별 노래」, 「새벽 별 노래 부르며」),
+    and a song in several books is one many congregations sang. But a
+    close title is as often another song (「은혜의 강」 and 「은혜의 강가에
+    서서」), so two are joined only when something says so: a
+    composer, an English title, a song group, or a judgement kept in
+    `judged` (Tools/judge-same-songs.py). Two numbers of one book are two
+    songs. Returns what was joined and the pairs still to judge."""
+    by_key = defaultdict(list)
+    for i, m in enumerate(mentions):
+        by_key[norm(m["title"])].append(i)
+    # 「사랑합니다 (노래책 206)」: a title its own book gives several songs
+    # names none of them — no title can be close to it.
+    numbered_title = re.compile(r"\(\S+ \d+\)$")
+    booked = {k for k, ids in by_key.items() if any(mentions[i]["src"] in books for i in ids)
+              and not any(numbered_title.search(mentions[i]["title"]) for i in ids)}
+    starts = defaultdict(list)
+    for k in booked:
+        if len(k) >= 5:
+            starts[k[:3]].append(k)
+    merges, ask, seen = [], [], set()
+    for keys in starts.values():
+        keys.sort(key=len)
+        for x_index, a in enumerate(keys):
+            for b in keys[x_index + 1:]:
+                near = len(a) >= 6 and len(b) - len(a) <= 1 and a[:2] == b[:2] and edit_distance(a, b, 1) <= 1
+                prefix = b.startswith(a) and len(b) - len(a) <= 8
+                if not (near or prefix):
+                    continue
+                left_root, right_root = union.find(by_key[a][0]), union.find(by_key[b][0])
+                if left_root == right_root or (left_root, right_root) in seen:
+                    continue
+                seen.add((left_root, right_root))
+                if two_numbers(union, mentions, by_key[a][0], by_key[b][0], books):
+                    continue  # two numbers of one book
+                # What each song as joined so far knows, not the title's
+                # own mentions alone.
+                left = [mentions[i] for i in union.group(by_key[a][0])]
+                right = [mentions[i] for i in union.group(by_key[b][0])]
+                said = f"{mentions[by_key[a][0]]['title']} = {mentions[by_key[b][0]]['title']}"
+                witness = witnessed(left, right)
+                verdict = judged.get(tuple(sorted((a, b))))
+                if witness or verdict == "same":
+                    union.join(by_key[a][0], by_key[b][0])
+                    merges.append(f"close title ({witness or 'judged'}): {said}")
+                elif verdict is None:
+                    def side(ms):
+                        return {"title": ms[0]["title"],
+                                "other titles": sorted({t for m in ms for t in m["alts"]})[:4],
+                                "books": sorted({f"{m['src']} {m['number']}" if m["number"] else m["src"] for m in ms})[:6],
+                                "writers": sorted({w for m in ms for w in m["by"]})[:3],
+                                "english": sorted({e for m in ms for e in m["english"]})[:2],
+                                "keys": sorted({k for m in ms for k in m["keys"]})[:3]}
+                    ask.append({"pair": [a, b], "a": side([mentions[i] for i in by_key[a]] + left),
+                                "b": side([mentions[i] for i in by_key[b]] + right)})
+    return merges, ask
+
+
+def load_same_judged(path):
+    """(title key, title key) → 「same」, 「different」 or 「unsure」."""
+    out = {}
+    if path and os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    r = json.loads(line)
+                    out[tuple(sorted(r["pair"]))] = r["verdict"]
+    return out
 
 
 def load_heads(path):
@@ -2133,6 +2222,8 @@ def cmd_build(config, out_path):
     release_list, release_sources = load_releases(config, review, known_artists)
     mentions += release_list
 
+    book_srcs = {b["id"] for b in config["books"] + config.get("indexes", [])}
+
     # --- One song, many mentions: the same title, or one's second title
     # being another's title.
     union = Union()
@@ -2140,10 +2231,17 @@ def cmd_build(config, out_path):
     for i, mention in enumerate(mentions):
         union.find(i)
         by_key[norm(mention["title"])].append(i)
+    merges = []
     for key, ids in by_key.items():
         for other in ids[1:]:
+            # One book's two numbers under one title are two songs: the
+            # second stays apart, and other books' same title goes with
+            # the first.
+            if two_numbers(union, mentions, ids[0], other, book_srcs):
+                merges.append(f"same title, two numbers of one book: {mentions[other]['title']} "
+                              f"({mentions[other]['src']} {mentions[other]['number']})")
+                continue
             union.join(ids[0], other)
-    merges = []
     # A 「second title」 that many songs carry is a note — 「가나버전」,
     # 「누구 인도」 — and joining by it chains hundreds of songs into one.
     carried = defaultdict(set)
@@ -2165,6 +2263,9 @@ def cmd_build(config, out_path):
         for alt in mention["alts"]:
             k = norm(alt)
             if len(k) >= 3 and k in by_key and k != norm(mention["title"]) and one_claimant(alt):
+                if two_numbers(union, mentions, i, by_key[k][0], book_srcs):
+                    review.append(f"second title kept apart, two numbers of one book: {mention['title']} ({alt})")
+                    continue
                 union.join(i, by_key[k][0])
                 merges.append(f"second title: {mention['title']} ({alt}) = {mentions[by_key[k][0]]['title']}")
     # One letter apart in a long title: a spelling (노래할찌라, 노래할지라).
@@ -2182,11 +2283,23 @@ def cmd_build(config, out_path):
                 right = [mentions[i] for i in by_key[b]]
                 witness = witnessed(left, right)
                 said = f"{left[0]['title']} = {right[0]['title']}"
-                if witness:
+                if witness and not two_numbers(union, mentions, by_key[a][0], by_key[b][0], book_srcs):
                     union.join(by_key[a][0], by_key[b][0])
                     merges.append(f"one letter ({witness}): {said}")
                 else:
                     merges.append(f"one letter, kept apart: {said}")
+
+    # Close titles across the songbooks: joined on evidence or a kept
+    # judgement; the rest written out to be judged.
+    judged_path = at(config, config.get("same_songs", {}).get("judged", "catalog/same-song-judged.jsonl"))
+    close_merges, to_judge = close_titles(mentions, union, book_srcs, load_same_judged(judged_path))
+    merges += close_merges
+    ask_path = at(config, config.get("same_songs", {}).get("ask", "catalog/same-song-candidates.jsonl"))
+    with open(ask_path + ".part", "w", encoding="utf-8") as f:
+        for item in to_judge:
+            f.write(json.dumps(item, ensure_ascii=False) + "\n")
+    os.replace(ask_path + ".part", ask_path)
+    review.append(f"close titles: {len(close_merges)} joined, {len(to_judge)} to judge (Tools/judge-same-songs.py)")
 
     clusters = defaultdict(list)
     for i in range(len(mentions)):
@@ -2572,7 +2685,55 @@ def cmd_check_releases():
     sys.exit(1 if failures else 0)
 
 
+def cmd_check_joins():
+    """Close titles across songbooks: joined only on evidence or a kept
+    judgement, never into two numbers of one book. Made-up titles."""
+    failures = 0
+    def expect(ok, what):
+        nonlocal failures
+        print(("ok   " if ok else "FAIL ") + what)
+        failures += 0 if ok else 1
+    def mention(src, no, title, by=(), english=()):
+        return {"src": src, "number": no, "title": title, "alts": [], "by": list(by), "english": list(english),
+                "group": None, "keys": []}
+    books = {"ba", "bb"}
+    def run(ms, judged=None):
+        union = Union()
+        for i in range(len(ms)):
+            union.find(i)
+        merges, ask = close_titles(ms, union, books, judged or {})
+        return union, merges, ask
+
+    ms = [mention("ba", 1, "새벽 새벽 새벽"), mention("bb", 5, "새벽 새벽 새벽하신 주")]
+    union, merges, ask = run(ms)
+    expect(union.find(0) != union.find(1) and len(ask) == 1, "a title that starts another is asked about, not joined")
+    pair = tuple(sorted(ask[0]["pair"]))
+    union, merges, ask = run(ms, {pair: "different"})
+    expect(union.find(0) != union.find(1) and not ask, "judged different: kept apart, not asked again")
+    union, merges, ask = run(ms, {pair: "same"})
+    expect(union.find(0) == union.find(1), "judged same: one song")
+    ms = [mention("ba", 7, "은혜의 강가로", by=["홍길동"]), mention("bb", 9, "은혜의 강가로 나아가", by=["홍길동"])]
+    union, merges, ask = run(ms)
+    expect(union.find(0) == union.find(1) and not ask, "the same composer joins them without asking")
+    ms = [mention("ba", 1, "새벽 새벽 새벽"), mention("ba", 2, "새벽 새벽 새벽하신 주")]
+    union, merges, ask = run(ms, {tuple(sorted(("새벽새벽새벽", "새벽새벽새벽하신주"))): "same"})
+    expect(union.find(0) != union.find(1), "never two numbers of one book in one song, judged or not")
+    # The whole song is checked, not the title alone: 「가」 is already one
+    # song with book ba's 3; 「가나다라」 is ba's 4.
+    ms = [mention("ba", 3, "주의 날개 아래"), mention("bb", 8, "주의 날개 아래서"), mention("ba", 4, "주의 날개 아래서 쉬리")]
+    union = Union()
+    for i in range(3):
+        union.find(i)
+    union.join(0, 1)
+    expect(two_numbers(union, ms, 1, 2, books), "a song joined so far brings its numbers along")
+    print("\nall passed" if not failures else f"\n{failures} FAILED")
+    sys.exit(1 if failures else 0)
+
+
 def main():
+    if len(sys.argv) == 2 and sys.argv[1] == "check-joins":
+        cmd_check_joins()
+        return
     if len(sys.argv) == 2 and sys.argv[1] == "check-releases":
         cmd_check_releases()
         return
