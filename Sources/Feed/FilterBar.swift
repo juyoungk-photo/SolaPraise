@@ -246,17 +246,14 @@ enum WorshipLength: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 20 minutes: longer than any single worship song, shorter than any
-    /// compilation worth calling one.
-    func matches(seconds: Int?) -> Bool {
+    /// A song, a set, or anything, by the video's length — and for a
+    /// song by its title too: a clip that says 「#shorts」 is not a song to
+    /// sing, a minute long or two (FeedFilter.isSongLength).
+    func matches(seconds: Int?, title: String) -> Bool {
         switch self {
         case .all:  return true
-        // Unknown length counts as a song: a missing duration usually means
-        // the metadata fetch has not caught up, and hiding it would make the
-        // feed look emptier than it is. A minute or less is a clip — a
-        // Short cut from a song, an invitation — not a song to sing.
-        case .song: return (seconds ?? 61) > FeedFilter.shortsSeconds && (seconds ?? 0) <= 20 * 60
-        case .set:  return (seconds ?? 0) > 20 * 60
+        case .song: return FeedFilter.isSongLength(seconds: seconds, title: title)
+        case .set:  return (seconds ?? 0) > FeedFilter.longestSongSeconds
         }
     }
 }

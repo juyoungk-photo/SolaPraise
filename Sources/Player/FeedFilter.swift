@@ -28,8 +28,12 @@ enum FeedFilter {
 
     /// Matched in a title in any case.
     static let noticeWords = ["안내", "공지", "예고", "teaser", "trailer"]
-    /// A Short is a minute or less, or says so in its title.
-    static let shortsSeconds = 60
+    /// A Short is a minute or less, or says so in its title. Sixty-one,
+    /// not sixty: YouTube gives a Short of the full minute as 1:01. Of nine
+    /// worship channels' 1,606 uploads (2026-11-24), 96 were 60 s and 26
+    /// were 61 s — every one of the 26 a clip, an invitation or a notice,
+    /// and all of them were standing in 최신 as songs.
+    static let shortsSeconds = 61
 
     static var skipsNotices: Bool {
         UserDefaults.standard.object(forKey: noticesKey) as? Bool ?? true
@@ -53,8 +57,28 @@ enum FeedFilter {
 
     static func isShort(_ item: Item) -> Bool {
         if let seconds = item.seconds, seconds <= shortsSeconds { return true }
-        return item.title.lowercased().contains("#shorts")
+        return saysShort(item.title)
     }
+
+    /// 「곡 #Shorts」: the channel's own word that this is a clip, whatever
+    /// its length — a Short may run to three minutes now.
+    static func saysShort(_ title: String) -> Bool {
+        title.lowercased().contains("#shorts")
+    }
+
+    /// A song's length for the 찬양 tab (WorshipLength.song): over a
+    /// Short's, twenty minutes at most, and not a clip by its own title.
+    /// Unknown counts as a song: a missing length usually means the
+    /// metadata has not caught up, and hiding it would empty the feed.
+    static func isSongLength(seconds: Int?, title: String) -> Bool {
+        guard !saysShort(title) else { return false }
+        guard let seconds else { return true }
+        return seconds > shortsSeconds && seconds <= longestSongSeconds
+    }
+
+    /// 20 minutes: longer than any single worship song, shorter than any
+    /// compilation worth calling one.
+    static let longestSongSeconds = 20 * 60
 
     /// The full-length upload a Short was cut from: the same song, from the
     /// same channel, not itself a Short.

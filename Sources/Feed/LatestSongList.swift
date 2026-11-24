@@ -29,35 +29,68 @@ struct LatestSong: Identifiable {
     var id: String { video.videoId }
 
     /// The feed's videos as songs, newest first: one row per song, and only
-    /// what the index reads as a song — unless the index is not there yet,
-    /// when every video stands as its own song rather than an empty list.
-    static func from(_ videos: [CachedVideo], index: SongIndex.Built, ready: Bool) -> (songs: [LatestSong], left: Int) {
+    /// what is a song (SongIndex.feedPlace) — by the index once there is
+    /// one, by the title alone until then, so the same talks and notices
+    /// are out from the first draw. A set, when the length chip lets sets
+    /// in, stands as itself.
+    @MainActor
+    static func from(_ videos: [CachedVideo], index: SongIndex.Built) -> (songs: [LatestSong], left: Int) {
         var byVideo: [String: SongIndex.Entry] = [:]
         for entry in index.entries { for id in entry.videos { byVideo[id] = entry } }
-        let judges = ready && !byVideo.isEmpty
+        let hasIndex = !byVideo.isEmpty
         var order: [String] = []
-        var groups: [String: (video: CachedVideo, entry: SongIndex.Entry?, count: Int)] = [:]
+        var groups: [String: (video: CachedVideo, entry: SongIndex.Entry?, title: String?, count: Int)] = [:]
         var left = 0
         for video in videos {
             let entry = byVideo[video.videoId]
-            if judges && entry == nil { left += 1; continue }
-            let group = entry?.id ?? "v:" + video.videoId
+            let group: String
+            var read: String?
+            switch place(video, entry: entry, hasIndex: hasIndex) {
+            case .left: left += 1; continue
+            case .song(let id): group = id
+            case .set: group = "v:" + video.videoId
+            case .read(let title):
+                // One row for a song's uploads here too, by its letters.
+                group = "t:" + SongIndex.identity(title)
+                read = title
+            }
             if let seen = groups[group] {
-                groups[group] = (seen.video, seen.entry, seen.count + 1)
+                groups[group] = (seen.video, seen.entry, seen.title, seen.count + 1)
             } else {
-                groups[group] = (video, entry, 1)
+                groups[group] = (video, entry, read, 1)
                 order.append(group)
             }
         }
         let songs = order.compactMap { id -> LatestSong? in
             guard let g = groups[id] else { return nil }
-            let title = g.entry?.title
+            let title = g.entry?.title ?? g.title
                 ?? PlanSongTitle.forSheet(g.video.title, channel: g.video.channelTitle).title
             return LatestSong(video: g.video, title: title.isEmpty ? g.video.title : title,
                               key: g.entry?.key?.name, uploads: g.count)
         }
         return (songs, left)
     }
+
+    /// Where a video stands, remembered while there is no index: the list
+    /// is drawn again with every row the refresh saves, and reading a
+    /// title is several patterns.
+    @MainActor
+    private static func place(_ video: CachedVideo, entry: SongIndex.Entry?, hasIndex: Bool) -> SongIndex.FeedPlace {
+        let isSet = WorshipLength.set.matches(seconds: video.durationSeconds, title: video.title)
+        if entry != nil || isSet || hasIndex {
+            return SongIndex.feedPlace(entry: entry?.id, hasIndex: hasIndex, isSet: isSet,
+                                       title: video.title, channel: video.channelTitle)
+        }
+        let key = video.title + "\u{1F}" + (video.channelTitle ?? "")
+        if let known = readPlaces[key] { return known }
+        let place = SongIndex.feedPlace(entry: nil, hasIndex: false, isSet: false,
+                                        title: video.title, channel: video.channelTitle)
+        if readPlaces.count > 2_000 { readPlaces.removeAll() }
+        readPlaces[key] = place
+        return place
+    }
+
+    @MainActor private static var readPlaces: [String: SongIndex.FeedPlace] = [:]
 }
 
 /// 「▶ 새 찬양 이어 듣기」: every song of the list, one after another.

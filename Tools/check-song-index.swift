@@ -295,6 +295,52 @@ enum CheckSongIndex {
                      "여호수아가 실패한 이유", "영광이란 무엇일까", "분위기 너무 좋아~~"] {
             expect(SongIndex.songParts(line, channel: nil).isEmpty, "「\(line)」 is not a song")
         }
+        // MARK: A video about the ministry is not a song
+        //
+        // Each of these shapes stood in 최신 as a song on real feeds: a
+        // sermon clip as 「항상」, a camp's page as 「자주 묻는 질문」.
+
+        for title in ["🗣️\"낙심하지 마세요\" - 겨울 캠프 김예시 목사 설교中",
+                      "2027 겨울 캠프 - 자주 묻는 질문",
+                      "LINE UP | 2026 여름 컨퍼런스 | 2026.07.20-07.22",
+                      "함께 걷는 까닭 | Conference Behind Story 🎬 | Part2",
+                      "어느 팀 미주 예배인도자리트릿 Day02",
+                      "Thank You & Creditㅣ여름캠프2026",
+                      "📢 어느 팀 청소년 찬양 집회 - 새벽",
+                      "🎹 어느 팀 연주곡 시리즈 Vol.3 - 소망 전곡",
+                      "[SONG STORY] 새벽의 노래 | 어느 팀",
+                      "예배를 다시 배우는 자리 | 온라인 워십 교육 플랫폼",
+                      "하늘의 영광, 구별된 예배자 | 2025 예배 세미나",
+                      "#새벽의노래 커버챌린지 함께해요!",
+                      "2월 11일 발매되는 새 앨범의 첫 곡 ‘새벽의 노래’",
+                      "살면서 낙심하지 않는 방법"] {
+            expect(SongIndex.songParts(title, channel: "어느 팀").isEmpty,
+                   "「\(title)」 is not a song: \(SongIndex.songParts(title, channel: "어느 팀"))")
+        }
+        // An event's name beside a song, and words that only look alike.
+        for (title, song) in [("새벽의 노래 | Morning Song | 2026 여름 Conference", "새벽의 노래"),
+                              ("01 바람의 기도 | 새노래배우기ㅣ여름캠프2026", "바람의 기도"),
+                              ("요단강의 노래", "요단강의 노래"),
+                              ("목자 이야기 | The Story of a Shepherd | 어느 팀", "목자 이야기")] {
+            let read = SongIndex.songParts(title, channel: "어느 팀")
+            expect(read == [song], "「\(title)」 is 「\(song)」: \(read)")
+        }
+
+        // MARK: Where a video stands in the 최신 list
+
+        expect(SongIndex.feedPlace(entry: "새벽의노래", hasIndex: true, isSet: false, title: "새벽의 노래", channel: nil)
+                   == .song("새벽의노래"), "a video the index has a song for is that song")
+        expect(SongIndex.feedPlace(entry: nil, hasIndex: true, isSet: false, title: "새벽의 노래", channel: nil) == .left,
+               "with an index, a song-length video it has no song for is left out")
+        expect(SongIndex.feedPlace(entry: nil, hasIndex: true, isSet: true, title: "금요 예배 실황", channel: nil) == .set,
+               "a set is not a song the index should have had: it stands as itself")
+        expect(SongIndex.feedPlace(entry: nil, hasIndex: false, isSet: false, title: "새벽의 노래 | Morning Song | 어느 팀",
+                                   channel: "어느 팀") == .read("새벽의 노래"),
+               "before there is an index, a song is read from its title")
+        expect(SongIndex.feedPlace(entry: nil, hasIndex: false, isSet: false, title: "2027 겨울 캠프 - 자주 묻는 질문",
+                                   channel: nil) == .left,
+               "and a notice is left out from the first draw, not shown until the index comes")
+
         expect(SongIndex.songParts("새벽의 노래+바람의 기도", channel: nil) == ["새벽의 노래", "바람의 기도"],
                "a medley joined with no spaces is two songs: \(SongIndex.songParts("새벽의 노래+바람의 기도", channel: nil))")
         expect(SongIndex.songParts("새벽의 노래 & 바람의 기도", channel: nil) == ["새벽의 노래", "바람의 기도"],

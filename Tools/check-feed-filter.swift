@@ -63,6 +63,18 @@ struct CheckFeedFilter {
               FeedFilter.isShort(Item(id: "a", title: "곡 #Shorts", seconds: nil, channel: nil)))
         check("a song over a minute is not",
               !FeedFilter.isShort(Item(id: "b", title: "곡", seconds: 75, channel: nil)))
+        // A Short of the full minute comes from YouTube as 1:01.
+        check("61 seconds is a Short", FeedFilter.isShort(Item(id: "c", title: "곡", seconds: 61, channel: nil)))
+        check("62 seconds is not", !FeedFilter.isShort(Item(id: "d", title: "곡", seconds: 62, channel: nil)))
+
+        // A song's length for the 찬양 tab.
+        check("a clip of the full minute is not a song", !FeedFilter.isSongLength(seconds: 61, title: "곡"))
+        check("a short hymn of 62 seconds is", FeedFilter.isSongLength(seconds: 62, title: "찬송가 1장 곡 (가사포함)"))
+        check("a clip that says #shorts is not, at any length",
+              !FeedFilter.isSongLength(seconds: 95, title: "곡 #Shorts #찬송가"))
+        check("twenty minutes is a song, a second more is a set",
+              FeedFilter.isSongLength(seconds: 1200, title: "곡") && !FeedFilter.isSongLength(seconds: 1201, title: "곡"))
+        check("a video whose length is not known yet counts as a song", FeedFilter.isSongLength(seconds: nil, title: "곡"))
 
         print(failures == 0 ? "\nall feed filter checks passed" : "\n\(failures) failure(s)")
         exit(failures == 0 ? 0 : 1)

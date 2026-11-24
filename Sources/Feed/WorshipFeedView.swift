@@ -545,8 +545,7 @@ struct WorshipFeedView: View {
                     } else if !feedVideos.isEmpty {
                         // Songs, not thumbnails, and one bar that plays
                         // them all — LatestSongList.
-                        let latest = LatestSong.from(feedVideos, index: songIndex.built,
-                                                     ready: !songIndex.isBuilding)
+                        let latest = LatestSong.from(feedVideos, index: songIndex.built)
                         VStack(alignment: .leading, spacing: 14) {
                             if !latest.songs.isEmpty {
                                 Button { playLatest(latest.songs, from: 0) } label: {
@@ -1036,7 +1035,7 @@ struct WorshipFeedView: View {
                 guard inFeed else { return false }
                 if let topic, !video.title.lowercased().contains(topic) { return false }
             }
-            guard length.matches(seconds: video.durationSeconds) else { return false }
+            guard length.matches(seconds: video.durationSeconds, title: video.title) else { return false }
             // A stream not yet aired has no length and is not a song; one
             // live now is a set, not a song.
             switch length {
@@ -1116,7 +1115,7 @@ struct WorshipFeedView: View {
                     let title = v.snippet?.title ?? ""
                     return (video: SongIndex.Video(videoId: v.id, title: title, channel: v.snippet?.channelTitle,
                                                    channelId: v.snippet?.channelId, description: v.snippet?.description,
-                                                   isSong: WorshipLength.song.matches(seconds: v.durationSeconds)),
+                                                   isSong: WorshipLength.song.matches(seconds: v.durationSeconds, title: title)),
                             facts: .init(title: title, channel: v.snippet?.channelTitle,
                                          thumbnail: v.snippet?.thumbnails?.best,
                                          seconds: v.durationSeconds, published: v.snippet?.publishedAt))

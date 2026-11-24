@@ -275,6 +275,7 @@ enum SongIndex {
     /// a part of the service (「광고」「축도」「곽○○ 목사」), a caption or a
     /// question, a dated meeting.
     static func songParts(_ raw: String, channel: String?) -> [String] {
+        guard !isAboutTheMinistry(raw) else { return [] }
         var line = String(String.UnicodeScalarView(raw.unicodeScalars.filter { !(0xFE00...0xFE0F).contains($0.value) }))
         // A place in the service before the song: 「결단찬양 : 곡」「Ending. 곡」
         // 「축복. 곡」「결단찬양 곡」.
@@ -306,6 +307,36 @@ enum SongIndex {
         return parts
     }
 
+    /// A video about the ministry, not a song of it: a clip of a sermon, a
+    /// seminar, a camp's questions and line-up, a retreat's sketch, the
+    /// story behind a conference or behind a song, the credits, a
+    /// challenge, a release's announcement — and a whole album in one
+    /// video, which is many songs and so no one song.
+    ///
+    /// By the words and marks such a title carries and a song's does not.
+    /// Each is here because real feeds had it read as a song — 「자주 묻는
+    /// 질문」, 「LINE UP」 and 「Thank You & Credit」 stood in 최신 as
+    /// titles (2026-11-24) — or says the same thing in the other language.
+    /// An event's name is not one: 「곡 | 2026 Conference」 and 「곡 |
+    /// 새노래배우기ㅣ예배캠프」 are songs sung there. Nor is 「이야기」 or
+    /// 「story」 alone (「요셉 이야기」, 「We've a Story to Tell」), nor
+    /// 「강의」 (「요단강의」).
+    static func isAboutTheMinistry(_ title: String) -> Bool {
+        if title.unicodeScalars.contains(where: { ministryMarks.contains($0.value) }) { return true }
+        let lower = title.lowercased()
+        return ministryWords.contains { lower.contains($0) }
+    }
+
+    /// 📢 📣 a notice, 🗣 someone speaking, 🎬 🎥 a film of the making.
+    private static let ministryMarks: Set<UInt32> = [0x1F4E2, 0x1F4E3, 0x1F5E3, 0x1F3AC, 0x1F3A5]
+
+    private static let ministryWords = [
+        "설교", "세미나", "교육", "리트릿", "자주 묻는 질문", "q&a", "인터뷰", "interview",
+        "line up", "lineup", "라인업", "speaker", "credit", "크레딧",
+        "behind story", "behind the scene", "비하인드", "메이킹", "song story",
+        "브이로그", "vlog", "챌린지", "전곡", "발매"
+    ]
+
     /// What a set list names that is the service, not a song in it.
     private static let serviceParts: Set<String> = [
         "광고", "기도", "축도", "헌금", "말씀", "설교", "폐회", "개회", "중보기도", "결단기도", "마무리기도",
@@ -333,8 +364,39 @@ enum SongIndex {
             return part.count > 30 || part.contains(" : ") || part.contains(": ") || part.contains("~~")
                 || part.count > 20 && part.rangeOfCharacter(from: CharacterSet(charactersIn: ",?!…~.")) != nil
                 || part.range(of: #"(?:일까|나요|는가|까요)$"#, options: .regularExpression) != nil
-                || part.count >= 10 && part.hasSuffix("이유")
+                || part.count >= 10 && (part.hasSuffix("이유") || part.hasSuffix("방법"))
         }
+    }
+
+    // MARK: - The 최신 list
+
+    /// Where one feed video stands in the 최신 list (LatestSong).
+    enum FeedPlace: Equatable {
+        /// A song the index has: one row with its other uploads.
+        case song(String)
+        /// No index yet: the song its title names, by the same reading.
+        case read(String)
+        /// Longer than a song — a service, a set: as itself.
+        case set
+        /// Not a song: a talk, a notice, a clip of the ministry's news.
+        case left
+    }
+
+    /// `entry` is the index's song for the video, when it has one;
+    /// `hasIndex`, whether an index is built at all.
+    ///
+    /// A set is never judged as a song: the index reads it only for its
+    /// set list, so it has no song of its own — and choosing 「긴 묶음」
+    /// once showed nothing but 「곡이 아닌 영상 120개는 뺐습니다」. And
+    /// before the index is there, a video is judged by its title alone
+    /// rather than shown raw: the notices and talks stood in the list for
+    /// the seconds the index took, then vanished.
+    static func feedPlace(entry: String?, hasIndex: Bool, isSet: Bool, title: String, channel: String?) -> FeedPlace {
+        if let entry { return .song(entry) }
+        if isSet { return .set }
+        if hasIndex { return .left }
+        let parts = songParts(title, channel: channel)
+        return parts.isEmpty ? .left : .read(parts.joined(separator: " + "))
     }
 
     /// A title is not a song when it is empty or far too long to be one.

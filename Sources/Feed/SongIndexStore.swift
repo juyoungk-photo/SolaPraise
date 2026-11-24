@@ -96,7 +96,7 @@ final class SongIndexStore: ObservableObject {
                                    channelId: video.channelId, description: video.descriptionText,
                                    published: video.publishedAt,
                                    chosenTitle: SongTitleChoices.title(for: video.videoId),
-                                   isSong: WorshipLength.song.matches(seconds: video.durationSeconds))
+                                   isSong: WorshipLength.song.matches(seconds: video.durationSeconds, title: video.title))
         }
         // A search's videos after the feed's, so the feed's own stand
         // first among a song's videos.
