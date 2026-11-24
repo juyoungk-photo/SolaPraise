@@ -143,7 +143,6 @@ struct WorshipFeedView: View {
                         host.play(queue: [songIndex.playable(video, title: title)], startIndex: 0, purpose: .worship)
                     }
                 }
-                .feedRefreshable { await refresh() }
                 .task { await refreshIfNeeded() }
                 .task(id: indexKey) { updateSongIndex() }
                 // The team's 곡 정보 (the sheet's hidden 곡정보 tab), read once
@@ -226,12 +225,12 @@ struct WorshipFeedView: View {
                     .opacity(searchText.isEmpty ? 1 : 0)
                     .allowsHitTesting(searchText.isEmpty)
                     .accessibilityHidden(!searchText.isEmpty)
-                if !searchText.isEmpty { searchScroll }
+                if !searchText.isEmpty { searchScroll.feedRefreshable { await refresh() } }
             }
         } else if searchText.isEmpty {
             browseScroll
         } else {
-            searchScroll
+            searchScroll.feedRefreshable { await refresh() }
         }
     }
 
@@ -450,17 +449,17 @@ struct WorshipFeedView: View {
     // MARK: - Browse
 
     private var browseScroll: some View {
-            ScrollView {
-                // A pinned section header, not a safeAreaInset.
-                //
-                // The inset shared the top safe area with `.searchable`'s
-                // drawer, so every time iOS animated the search field on
-                // scroll it dragged the channel row up and down with it —
-                // which looked like the bar flickering out of existence. A
-                // pinned header lives in the scroll's own coordinate space
-                // and stays put.
-                LazyVStack(alignment: .leading, spacing: 26, pinnedViews: [.sectionHeaders]) {
-                    Section {
+        // The lens row is over the page, not in it (user, 2026-11-23:
+        // 「스크롤 화면이 검색바와 렌즈를 침범하지 않도록. 그리고 두개는
+        // 움직이면 안되지」): it stays where it is whether the page moves
+        // or is pulled down, and nothing of the page shows in it.
+        //
+        // It was a pinned section header, which is part of the page: it
+        // sat 8pt lower until the page moved, and went down with the page
+        // on a pull.
+        ScrollView {
+                LazyVStack(alignment: .leading, spacing: 26) {
+                    Group {
                     thisWeek
 
                     // Pinned sets only. The worship playlists — what the
@@ -599,18 +598,23 @@ struct WorshipFeedView: View {
                     if !(channels.isEmpty && topics.isEmpty) {
                         FeedEndMarker(refreshedAt: feed.lastRefreshedAt)
                     }
-                    } header: {
-                        // Every filter on one pinned row — see FilterBar.
-                        // Channels are the one people reach for most, so
-                        // the row stays in view while the feed scrolls.
-                        if !(channels.isEmpty && topics.isEmpty) {
-                            WorshipFilterRow(lens: $lens, draftCount: draft.titles.count,
-                                             openFlow: { showsFlow = true })
-                        }
                     }
                 }
-                .padding(.top, 8)
+                // Clear of the row's soft edge at rest.
+                .padding(.top, WorshipFilterRow.fade + 4)
+        }
+        // The pull to refresh is the page's alone, put on before the row
+        // is: reaching the row too, it left the row's own sideways scroll
+        // with its background and none of its chips (iOS 26.4) — there to
+        // tap, not to see.
+        .feedRefreshable { await refresh() }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            // Every lens on one row — see FilterBar.
+            if !(channels.isEmpty && topics.isEmpty) {
+                WorshipFilterRow(lens: $lens, draftCount: draft.titles.count,
+                                 openFlow: { showsFlow = true })
             }
+        }
     }
 
     private var emptyGuidance: some View {
