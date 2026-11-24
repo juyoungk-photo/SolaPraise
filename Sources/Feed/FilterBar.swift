@@ -45,7 +45,21 @@ struct WorshipFilterRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.systemBackground))
+        // The page goes under the row softly, not cut through the middle
+        // of a line right under the chips (user, 2026-11-23: 「검색바와
+        // 렌즈들 밑으로 지나가는 것이 이상해」). Drawn below the row's own
+        // bounds, over the gap the page leaves there at rest — so nothing
+        // shows until something scrolls under it.
+        .overlay(alignment: .bottom) {
+            LinearGradient(colors: [Color(.systemBackground), Color(.systemBackground).opacity(0)],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: Self.fade)
+                .offset(y: Self.fade)
+                .allowsHitTesting(false)
+        }
     }
+
+    private static let fade: CGFloat = 16
 
     /// The lens chips, then 담아 둔 곡 when there is any.
     @ViewBuilder

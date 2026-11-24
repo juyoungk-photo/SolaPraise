@@ -102,6 +102,12 @@ struct WorshipFeedView: View {
                 .bottomChrome()
                 .navigationTitle("찬양")
             .navigationBarTitleDisplayMode(.inline)
+                // The bar, the search field and the pinned lens row are one
+                // block the page goes under: the bar in the page's own
+                // colour always, not grey over a black lens row once
+                // something scrolls (WorshipFilterRow has the edge).
+                .toolbarBackground(Color(.systemBackground), for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
                 .toolbar { toolbarContent }
                 // .navigationBarDrawer(.always) keeps the field pinned; the
                 // default placement lets it scroll away, so it vanished as
