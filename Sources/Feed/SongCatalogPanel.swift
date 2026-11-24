@@ -174,7 +174,9 @@ struct SongCatalogPanel: View {
             if SongCatalog.key(song.title) != SongCatalog.key(title) {
                 row("제목", song.title)
             }
-            let others = (song.variants ?? []).filter { SongCatalog.key($0) != SongCatalog.key(title) }
+            // An English title among them is said on the 영어 row.
+            let english = Set((song.english ?? []).prefix(2).map(SongCatalog.key))
+            let others = (song.variants ?? []).filter { SongCatalog.key($0) != SongCatalog.key(title) && !english.contains(SongCatalog.key($0)) }
             if !others.isEmpty { row("다른 제목", others.prefix(4).joined(separator: " · ")) }
             if let english = song.english, !english.isEmpty { row("영어", english.prefix(2).joined(separator: " · ")) }
             if let credit = song.credit, credit.words != nil || credit.music != nil {

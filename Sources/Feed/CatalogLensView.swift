@@ -99,7 +99,9 @@ struct CatalogLensView: View {
         let books = catalog.sources.values.filter(\.isBook).count
         let hymnal = catalog.sources.values.contains { $0.isHymnal && !$0.isOlderHymnal }
         let teams = catalog.sources.values.filter(\.isDiscography).count
-        let parts = [hymnal ? "찬송가" : nil, books > 0 ? "찬양집 \(books)권" : nil, teams > 0 ? "워십팀 \(teams)곳" : nil]
+        let classics = catalog.sources.values.contains { $0.kind == "canon" }
+        let parts = [hymnal ? "찬송가" : nil, books > 0 ? "찬양집 \(books)권" : nil, teams > 0 ? "워십팀 \(teams)곳" : nil,
+                     classics ? "경배와 찬양 고전" : nil]
             .compactMap { $0 }
         return Button { showsScope = true } label: {
             HStack(spacing: 4) {

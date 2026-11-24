@@ -1085,6 +1085,11 @@ def load_releases(config, review, known_artists):
                 title = tidy(r.get("title", ""))
                 if latin(title) + hangul(title) < 2:
                     continue
+                # The list's own test (first recorded by 2005, on a CCLI
+                # Top 100 or on two albums), narrowed: one artist's studio
+                # and live albums are not two congregations.
+                if not r.get("canon") or not (r.get("inTop") or r.get("releaseArtists", 0) >= spec.get("artists", 1)):
+                    continue
                 release = None
                 if r.get("firstRelease"):
                     artist, _, album = r["firstRelease"].partition(" — ")
@@ -1098,6 +1103,44 @@ def load_releases(config, review, known_artists):
     if mentions:
         review.append(f"releases: {len(mentions)} mentions from {len(sources)} sources")
     return mentions, sources
+
+
+def surnames(names):
+    return {n.split()[-1].lower() for n in names if latin(n) >= 3 and not hangul(n) and n.split()}
+
+
+def attach_canon(canon, mentions, clusters, review, merges):
+    """A classic joins the one song already known by its English title —
+    a Korean song, its translation — unless both name writers and none
+    agree (another song of that name); with none, or two, it is a song
+    of its own."""
+    by_english = defaultdict(set)
+    for root, ids in clusters.items():
+        group = [mentions[i] for i in ids]
+        for m in group:
+            for e in m["english"] + ([m["title"]] if latin(m["title"]) >= 3 and not hangul(m["title"]) else []):
+                if len(norm(e)) >= 4:
+                    by_english[norm(e)].add(root)
+    joined = alone = apart = 0
+    for m in canon:
+        roots = by_english.get(norm(m["title"]), set())
+        if len(roots) == 1:
+            root = next(iter(roots))
+            theirs = surnames(b for i in clusters[root] for b in mentions[i]["by"])
+            ours = surnames(m["by"])
+            if theirs and ours and not theirs & ours:
+                apart += 1
+                merges.append(f"classic kept apart, other writers: {m['title']}")
+                roots = set()
+        mentions.append(m)
+        if len(roots) == 1:
+            clusters[next(iter(roots))].append(len(mentions) - 1)
+            joined += 1
+        else:
+            clusters[len(mentions) - 1] = [len(mentions) - 1]
+            alone += 1
+    review.append(f"classics: {joined} joined the song known by that English title, "
+                  f"{alone} songs of their own ({apart} kept apart by their writers)")
 
 
 def attach_weak_releases(weak, mentions, clusters, review):
@@ -1142,7 +1185,11 @@ def release_facts(group):
         seen.add(key)
         releases.append({k: v for k, v in r.items() if k != "artist"} | ({"artist": r["artist"]} if r.get("artist") else {}))
     releases.sort(key=lambda r: (r.get("year") or 9999, r["src"]))
-    first = next((r for r in releases if r.get("year") and r.get("kind") not in ("compilation", "covers")), None)
+    # A classic came from its own recording: a Korean team's album of its
+    # translation is a later one, whatever date the store gives it.
+    canon = {m["src"] for m in group if m.get("canon")}
+    pool = [r for r in releases if r["src"] in canon] or releases
+    first = next((r for r in pool if r.get("year") and r.get("kind") not in ("compilation", "covers")), None)
     origin = None
     if first:
         origin = {"year": first["year"], "album": first.get("album")}
@@ -2264,8 +2311,11 @@ def cmd_build(config, out_path):
 
     # --- Releases: the teams' discographies and the classics.
     release_list, release_sources = load_releases(config, review, known_artists)
-    mentions += [m for m in release_list if not m.get("weak")]
+    mentions += [m for m in release_list if not m.get("weak") and not m.get("canon")]
     weak_releases = [m for m in release_list if m.get("weak")]
+    # The classics go by their English titles, which the Korean songs
+    # learn only from the translations, below: joined after them.
+    canon_releases = [m for m in release_list if m.get("canon")]
 
     book_srcs = {b["id"] for b in config["books"] + config.get("indexes", [])}
 
@@ -2361,6 +2411,7 @@ def cmd_build(config, out_path):
     references = load_hymnal(config, review) + load_translations(config, review)
     attach_references(references, mentions, clusters, review, merges)
     attach_weak_releases(weak_releases, mentions, clusters, review)
+    attach_canon(canon_releases, mentions, clusters, review, merges)
     reference_srcs = {m["src"] for m in references}
     hymnal_numbers = {m["hymn"]: m["title"] for m in references if m["hymn"]}
 
@@ -2763,6 +2814,21 @@ def cmd_check_releases():
     stray = release_mentions({"album": "셋째", "released": "2011-01-01", "tracks": [{"no": 1, "title": "Unknown Light"}]}, "d1", "가나워십")
     attach_weak_releases(stray, pool, clusters, [])
     expect(len(clusters[0]) == 2 and len(pool) == 2, "…and is left out when no song is")
+    # The classics: made-up titles, writers and albums.
+    def classic(title, by=(), year=1990):
+        return {"src": "cl", "title": title, "english": [title], "by": list(by), "canon": True, "alts": [],
+                "release": {"src": "cl", "album": "Praise One", "artist": "The Singers", "kind": "album", "year": year}}
+    korean = {"src": "bb", "title": "새벽의 노래", "english": ["Morning Song"], "by": ["Ann Lee"], "alts": [],
+              "release": {"src": "d1", "album": "첫 앨범", "kind": "album", "year": 1985}}
+    pool, clusters = [korean], {0: [0]}
+    attach_canon([classic("Morning Song", by=["Ann Lee"])], pool, clusters, [], [])
+    expect(len(clusters[0]) == 2, "a classic joins the Korean song known by its English title")
+    expect(release_facts([pool[i] for i in clusters[0]])[1] == {"year": 1990, "album": "Praise One", "artist": "The Singers"},
+           "…and its own recording is the origin, not the team's earlier-dated album")
+    attach_canon([classic("Morning Song", by=["Bo Park"])], pool, clusters, [], [])
+    expect(len(clusters[0]) == 2 and len(clusters) == 2, "another song of that name, by other writers, stays apart")
+    attach_canon([classic("Evening Light")], pool, clusters, [], [])
+    expect(len(clusters) == 3, "a classic no Korean song names is a song of its own")
     print("\nall passed" if not failures else f"\n{failures} FAILED")
     sys.exit(1 if failures else 0)
 
