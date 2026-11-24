@@ -45,6 +45,10 @@ extension CatalogSpace {
                 }
                 years += (song.albums ?? []).compactMap(\.year)
                 years += (song.sung ?? []).compactMap(\.year)
+                // Where it came from: its first album, a classic's first
+                // release — a compilation gathered it later.
+                years += (song.releases ?? []).filter { $0.kind != "compilation" }.compactMap(\.year)
+                if let year = song.origin?.year { years.append(year) }
                 point.year = years.min()
 
                 var where_ = Set((song.books ?? []).map(\.book))

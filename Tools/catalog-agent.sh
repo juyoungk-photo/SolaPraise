@@ -125,6 +125,7 @@ fi
 # 4. The catalog — its passage rules checked first (they fail quietly).
 echo "== catalog"
 python3 -I Tools/build-song-catalog.py check-bible || failures+=("bible check")
+python3 -I Tools/build-song-catalog.py check-releases || failures+=("releases check")
 python3 -I Tools/build-song-catalog.py build "$CONFIG" Resources/song-catalog.json || failures+=("catalog build")
 
 if [ "$NETWORK" = 1 ] && [ -x "$JUDGE_PYTHON" ]; then

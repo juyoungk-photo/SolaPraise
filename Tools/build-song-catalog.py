@@ -879,6 +879,146 @@ def album_mentions(record, channel, known_artists):
 
 
 # ---------------------------------------------------------------------------
+# Releases: a worship team's own albums (catalog/discography.jsonl, from the
+# iTunes Lookup API and the teams' own album pages) and the classics' first
+# releases (catalog/classics.jsonl, MusicBrainz). Where a song comes from —
+# a songbook only gathered it later (user, 2026-11-23: 「찬양집도 원본 출처
+# 그 자체는 아니야」).
+
+TRACK_NOISE = re.compile(r"\s*[\(\[](?:[^)\]]*\b(?:live|ver\.?|version|feat\.?|featuring|with|acoustic|remaster(?:ed)?|"
+                         r"radio|edit|reprise|demo|session|bonus|original|korean|kor|eng|english)\b[^)\]]*|"
+                         r"[^)\]]*(?:버전|라이브|실황|편곡|어쿠스틱|리마스터)[^)\]]*)[\)\]]", re.I)
+TRACK_MR = re.compile(r"(?i)\b(?:mr|inst\.?|instrumental|accompaniment|karaoke|반주|연주곡?)\b|\(mr\)|반주|연주곡")
+COMPILATION = re.compile(r"(?i)\bbest\b|베스트|모음|collection|컬렉션|anthology|essential|greatest|hits\b|선곡")
+
+
+def release_parts(title):
+    """An album track's song or songs: its title without 「(Live)」
+    「(feat. 누구)」, 「A + B」 a medley; nothing for an MR or a 연주곡."""
+    if TRACK_MR.search(title):
+        return []
+    bare = tidy(TRACK_NOISE.sub("", title))
+    parts = [tidy(p) for p in re.split(r"\s+[+/]\s+|\s*\+\s*", bare) if tidy(p)]
+    return parts if all(not NOT_A_SONG.search(p) for p in parts) else []
+
+
+def release_mentions(record, source_id, artist):
+    """An album's tracks as mentions of songs, each carrying the release."""
+    year = None
+    for date in (record.get("officialDate"), record.get("released")):
+        if date and str(date)[:4].isdigit():
+            year = int(str(date)[:4])
+            break
+    kind = record.get("kind") or "album"
+    compilation = kind == "compilation" or bool(COMPILATION.search(record.get("album", "")))
+    out = []
+    for track in record.get("tracks", []):
+        if track.get("mr"):
+            continue
+        parts = release_parts(track.get("title", ""))
+        for part in parts:
+            title, beside = split_scripts(part)
+            m = re.match(r"^(.*?[가-힣].*?)\s*\(([A-Za-z][^)]*)\)$", title)
+            if m and latin(m.group(2)) >= 3:
+                title, beside = tidy(m.group(1)), tidy(m.group(2))
+            if hangul(title) + latin(title) < 2 or len(title) > 40:
+                continue
+            release = {"src": source_id, "album": record.get("album", ""), "no": track.get("no"),
+                       "kind": "compilation" if compilation else kind}
+            if year: release["year"] = year
+            if record.get("url"): release["url"] = record["url"]
+            out.append({"src": source_id, "post": None, "group": None, "title": title, "alts": [],
+                        "artists": [artist], "hymn": None, "keys": [], "orig": [],
+                        "english": [beside] if beside and not NOT_A_TITLE.search(beside) else [],
+                        "by": [], "translated": [], "scripture": [], "medley": len(parts) > 1,
+                        "draft_key": None, "signature": None, "number": None,
+                        "release": release, "collection": compilation})
+    return out
+
+
+def load_releases(config, review, known_artists):
+    """Mentions from the teams' discographies and the classics, and the
+    sources they are filed under."""
+    mentions, sources = [], []
+    spec = config.get("discography")
+    if spec and os.path.exists(at(config, spec["file"])):
+        ministries = {}
+        if spec.get("ministries") and os.path.exists(at(config, spec["ministries"])):
+            with open(at(config, spec["ministries"]), encoding="utf-8") as f:
+                data = json.load(f)
+            for m in (data if isinstance(data, list) else data.get("ministries", [])):
+                ministries[m["id"]] = m
+        with open(at(config, spec["file"]), encoding="utf-8") as f:
+            records = [json.loads(line) for line in f if line.strip()]
+        ids = {}
+        for record in records:
+            key = record.get("ministry") or record.get("artist")
+            if key not in ids:
+                ids[key] = f"{spec.get('prefix', 'd')}{len(ids) + 1}"
+                seed = ministries.get(key, {})
+                name = seed.get("name") or record.get("artist") or key
+                sources.append({"id": ids[key], "kind": "discography", "name": name, "short": name,
+                                **({"from": [seed["official"]]} if seed.get("official") else {})})
+                known_artists.add(norm(name))
+            name = next(s["name"] for s in sources if s["id"] == ids[key])
+            mentions += release_mentions(record, ids[key], name)
+        for source in sources:
+            albums = [r for r in records if ids.get(r.get("ministry") or r.get("artist")) == source["id"]]
+            source["note"] = f"앨범 {len(albums)}장"
+    spec = config.get("canon")
+    if spec and os.path.exists(at(config, spec["songs"])):
+        sid = spec.get("id", "cl")
+        sources.append({"id": sid, "kind": "canon", "name": spec.get("name", "classics"),
+                        "short": spec.get("short", spec.get("name", "classics")),
+                        **({"from": spec["from"]} if spec.get("from") else {}),
+                        **({"note": spec["note"]} if spec.get("note") else {})})
+        with open(at(config, spec["songs"]), encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                r = json.loads(line)
+                title = tidy(r.get("title", ""))
+                if latin(title) + hangul(title) < 2:
+                    continue
+                release = None
+                if r.get("firstRelease"):
+                    artist, _, album = r["firstRelease"].partition(" — ")
+                    release = {"src": sid, "album": album or artist, "artist": artist, "kind": "album"}
+                    if r.get("firstYear"): release["year"] = r["firstYear"]
+                mentions.append({"src": sid, "post": None, "group": None, "title": title, "alts": [],
+                                 "artists": [], "hymn": None, "keys": [], "orig": [], "english": [title],
+                                 "by": r.get("writers", []), "translated": [], "scripture": [], "medley": False,
+                                 "draft_key": None, "signature": None, "number": None,
+                                 "release": release, "ccli": r.get("ccli"), "canon": True})
+    if mentions:
+        review.append(f"releases: {len(mentions)} mentions from {len(sources)} sources")
+    return mentions, sources
+
+
+def release_facts(group):
+    """A song's releases, oldest first, and where it first appeared: the
+    earliest that is not a compilation."""
+    releases, seen = [], set()
+    for m in group:
+        r = m.get("release")
+        if not r:
+            continue
+        key = (r["src"], norm(r.get("album", "")))
+        if key in seen:
+            continue
+        seen.add(key)
+        releases.append({k: v for k, v in r.items() if k != "artist"} | ({"artist": r["artist"]} if r.get("artist") else {}))
+    releases.sort(key=lambda r: (r.get("year") or 9999, r["src"]))
+    first = next((r for r in releases if r.get("year") and r.get("kind") != "compilation"), None)
+    origin = None
+    if first:
+        origin = {"year": first["year"], "album": first.get("album")}
+        artist = first.get("artist")
+        if artist: origin["artist"] = artist
+    return releases, origin
+
+
+# ---------------------------------------------------------------------------
 # References: the hymnal and a chart publisher's set of translated songs
 # (Tools/collect-song-facts.py). Facts about songs rather than charts of
 # them: each joins the one song its title names, where nothing it knows
@@ -1924,9 +2064,11 @@ def cmd_build(config, out_path):
                 title, alts = (firsts[0], []) if firsts else (f"{title} ({index['short']} {record['no']})", [])
             if hangul(title) + latin(title) < 2:
                 continue
+            # The key the book prints the song in, where its index says.
+            printed = [record["key"]] if record.get("key") and parse_key(record["key"]) else []
             mentions.append({"src": index["id"], "post": None, "group": None, "title": title,
                              "alts": alts, "artists": [],
-                             "hymn": None, "keys": [], "orig": [], "english": [], "by": [], "translated": [],
+                             "hymn": None, "keys": printed, "orig": [], "english": [], "by": [], "translated": [],
                              "scripture": [], "medley": False, "draft_key": None, "signature": None,
                              "number": record["no"], "page": None, "index": True})
 
@@ -1986,6 +2128,10 @@ def cmd_build(config, out_path):
             else:
                 keep.append(alt)
         mention["alts"] = keep
+
+    # --- Releases: the teams' discographies and the classics.
+    release_list, release_sources = load_releases(config, review, known_artists)
+    mentions += release_list
 
     # --- One song, many mentions: the same title, or one's second title
     # being another's title.
@@ -2131,7 +2277,7 @@ def cmd_build(config, out_path):
         charts = []
         channel_ids = {c["id"] for c in channels.values()}
         for m in sorted(group, key=lambda m: (m["src"], m["post"] or 0, m.get("page") or "")):
-            if m["src"] in channel_ids or m.get("reference") or m.get("index"):
+            if m["src"] in channel_ids or m.get("reference") or m.get("index") or "release" in m:
                 continue
             entry = {"src": m["src"]}
             if m["post"] is not None:
@@ -2189,6 +2335,12 @@ def cmd_build(config, out_path):
         if signature_: song["harmony"] = signature_
         if albums: song["albums"] = albums
         if sung: song["sung"] = list(sung.values())
+        releases, origin = release_facts(group)
+        if releases:
+            # The artist is the source's, said once there; a classic's
+            # release carries its own.
+            song["releases"] = [{k: v for k, v in r.items() if k != "artist"} for r in releases]
+        if origin: song["origin"] = origin
         song["_ids"] = ids
         songs.append(song)
 
@@ -2258,9 +2410,18 @@ def cmd_build(config, out_path):
     for blog in config["blogs"]:
         sources.append({"id": blog["id"], "kind": "blog", "name": blog["name"],
                         **({"postURL": blog["post_url"]} if blog.get("post_url") else {})})
+    def scope(spec):
+        """What a source is, for 「카탈로그에 담긴 것」: a list read from
+        one place or several."""
+        out = {k: spec[k] for k in ("publisher", "edition", "numbers", "count", "note") if spec.get(k)}
+        if spec.get("from"):
+            out["from"] = [spec["from"]] if isinstance(spec["from"], str) else list(spec["from"])
+        return out
     for book in config["books"] + config.get("indexes", []):
         sources.append({"id": book["id"], "kind": "book", "name": book["name"], "short": book.get("short", book["name"]),
-                        **({"year": book["year"]} if book.get("year") else {})})
+                        **({"year": book["year"]} if book.get("year") else {}),
+                        **scope(book)})
+    sources += release_sources
 
     for channel in channels.values():
         sources.append({"id": channel["id"], "kind": "channel", "name": channel["name"]})
@@ -2268,7 +2429,8 @@ def cmd_build(config, out_path):
         spec = config["hymnal"]
         sources.append({"id": spec["id"], "kind": "hymnal", "name": spec["name"], "short": spec.get("short", spec["name"]),
                         **({"postURL": spec["post_url"]} if spec.get("post_url") else {}),
-                        **({"year": spec["year"]} if spec.get("year") else {})})
+                        **({"year": spec["year"]} if spec.get("year") else {}),
+                        **scope(spec)})
         if spec.get("unified"):
             older = spec["unified"]
             sources.append({"id": older["id"], "kind": "hymnal-old", "name": older["name"],
@@ -2382,7 +2544,38 @@ def cmd_check_bible():
     print("all bible checks passed")
 
 
+def cmd_check_releases():
+    """An album's tracks read as songs, and a song's origin. Made-up titles."""
+    failures = 0
+    def expect(ok, what):
+        nonlocal failures
+        print(("ok   " if ok else "FAIL ") + what)
+        failures += 0 if ok else 1
+    expect(release_parts("새벽의 노래 (Live)") == ["새벽의 노래"], "「(Live)」 is not the title")
+    expect(release_parts("새벽의 노래 (feat. 홍길동)") == ["새벽의 노래"], "nor 「(feat. …)」")
+    expect(release_parts("새벽의 노래 (MR)") == [] and release_parts("새벽의 노래 (Inst.)") == [], "an MR is no song")
+    expect(release_parts("새벽의 노래 + 은혜의 강") == ["새벽의 노래", "은혜의 강"], "「A + B」 is a medley of two")
+    expect(release_parts("은혜의 강 (2015 Ver.)") == ["은혜의 강"], "a version is the same song")
+    record = {"album": "첫 앨범", "released": "2012-03-01", "officialDate": "2004-05-01", "kind": "album",
+              "tracks": [{"no": 1, "title": "새벽의 노래 (Morning Song)"}, {"no": 2, "title": "은혜의 강", "mr": True}]}
+    ms = release_mentions(record, "d1", "가나워십")
+    expect(len(ms) == 1 and ms[0]["title"] == "새벽의 노래" and ms[0]["english"] == ["Morning Song"],
+           f"a track's English title in brackets is its English name — {[(m['title'], m['english']) for m in ms]}")
+    expect(ms[0]["release"]["year"] == 2004, "the team's own date wins over the store's re-release date")
+    best = release_mentions({"album": "가나워십 BEST", "released": "2001-01-01", "tracks": [{"no": 3, "title": "새벽의 노래"}]},
+                            "d1", "가나워십")
+    releases, origin = release_facts(ms + best)
+    expect(origin == {"year": 2004, "album": "첫 앨범"}, f"a compilation is never the origin, though older — {origin}")
+    expect([r["year"] for r in releases] == [2001, 2004], "releases oldest first")
+    expect(best[0]["collection"], "a best-of is a collection: alone, it does not make a song")
+    print("\nall passed" if not failures else f"\n{failures} FAILED")
+    sys.exit(1 if failures else 0)
+
+
 def main():
+    if len(sys.argv) == 2 and sys.argv[1] == "check-releases":
+        cmd_check_releases()
+        return
     if len(sys.argv) == 2 and sys.argv[1] == "check-ids":
         cmd_check_ids()
         return

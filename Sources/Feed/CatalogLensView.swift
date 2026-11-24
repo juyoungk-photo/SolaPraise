@@ -58,10 +58,12 @@ struct CatalogLensView: View {
     @State private var avoiding: Set<Int> = []
     @State private var dragging: CGPoint?
     @State private var weightsShown: [CatalogSpace.Link: Double] = [:]
+    @State private var showsScope = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             modeChips
+            if let catalog { scopeLine(catalog) }
             if catalog == nil && mode != "flow" && mode != "all" {
                 Text("이 빌드에는 찬양 카탈로그가 없습니다.")
                     .font(.dense(.footnote)).foregroundStyle(.secondary).padding(.horizontal, 16)
@@ -86,15 +88,42 @@ struct CatalogLensView: View {
         }
         .onAppear(perform: rebuildIfNeeded)
         .onChange(of: token) { _, _ in rebuildIfNeeded() }
+        .sheet(isPresented: $showsScope) {
+            if let catalog { CatalogScopeView(catalog: catalog) }
+        }
+    }
+
+    /// What the catalog holds, in a line, and the way to see it all: it is
+    /// a chosen set, not every song there is.
+    private func scopeLine(_ catalog: SongCatalog) -> some View {
+        let books = catalog.sources.values.filter(\.isBook).count
+        let hymnal = catalog.sources.values.contains { $0.isHymnal && !$0.isOlderHymnal }
+        let teams = catalog.sources.values.filter(\.isDiscography).count
+        let parts = [hymnal ? "찬송가" : nil, books > 0 ? "찬양집 \(books)권" : nil, teams > 0 ? "워십팀 \(teams)곳" : nil]
+            .compactMap { $0 }
+        return Button { showsScope = true } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "info.circle")
+                Text("\(catalog.songs.count.formatted())곡 · " + parts.joined(separator: " · ") + " — 담긴 것 보기")
+            }
+            .font(.dense(.caption))
+            .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
     }
 
     // MARK: - Modes
 
     private var books: [(id: String, name: String, count: Int)] {
         guard let catalog else { return [] }
+        // A book to leaf through by its numbers: a set of charts with none
+        // (their numbers come from the book's index) is not one.
         var count: [String: Int] = [:]
-        for song in catalog.songs { for place in song.books ?? [] { count[place.book, default: 0] += 1 } }
-        return catalog.sources.values.filter(\.isBook)
+        for song in catalog.songs {
+            for place in song.books ?? [] where place.no != nil { count[place.book, default: 0] += 1 }
+        }
+        return catalog.sources.values.filter { $0.isBook && count[$0.id] != nil }
             .map { ($0.id, $0.short ?? $0.name, count[$0.id] ?? 0) }
             .sorted { $0.count != $1.count ? $0.count > $1.count : $0.id < $1.id }
     }
@@ -616,7 +645,14 @@ struct CatalogBookView: View {
             .padding(.horizontal, 16)
 
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(shown.enumerated()), id: \.offset) { _, pair in
+                ForEach(Array(shown.enumerated()), id: \.offset) { index, pair in
+                    if text.isEmpty, index > 0, let gap = Self.gap(after: shown[index - 1].no, before: pair.no) {
+                        Text(gap)
+                            .font(.dense(.caption))
+                            .foregroundStyle(.tertiary)
+                            .padding(.leading, 76).padding(.vertical, 8)
+                        Divider().padding(.leading, 76)
+                    }
                     CatalogSongRow(catalog: catalog, built: built, song: pair.song,
                                    lead: pair.no.map(String.init) ?? "–", hasVideo: video(pair.song) != nil,
                                    onOpen: onOpen, onCatalog: onCatalog)
@@ -624,6 +660,20 @@ struct CatalogBookView: View {
                 }
             }
         }
+    }
+
+    /// The numbers between two the catalog has, said as missing — a book
+    /// whose list is not all here should not look as if it ended. A book
+    /// numbered by thousands (one block a key) runs on to its block's end
+    /// unknown, so only the start of such a gap is said.
+    static func gap(after a: Int?, before b: Int?) -> String? {
+        guard let a, let b, b - a > 1 else { return nil }
+        let missing = "목차를 아직 찾지 못한 번호"
+        if a >= 1000, a / 1000 != b / 1000 {
+            let tail = b % 1000 > 1 ? " · \(b / 1000 * 1000 + 1)–\(b - 1)" : ""
+            return "\(a + 1)– · \(missing)" + tail
+        }
+        return b - a == 2 ? "\(a + 1) · \(missing)" : "\(a + 1)–\(b - 1) · \(missing) \(b - a - 1)개"
     }
 }
 

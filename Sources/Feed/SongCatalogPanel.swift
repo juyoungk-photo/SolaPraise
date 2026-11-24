@@ -185,6 +185,8 @@ struct SongCatalogPanel: View {
                 row("작사·작곡", by.prefix(4).joined(separator: ", "))
             }
             if let translated = song.translated, !translated.isEmpty { row("번역", translated.joined(separator: ", ")) }
+            // Where it came from before any book gathered it.
+            if let origin = catalog.originLine(song) { row("처음 나온 곳", origin) }
             let hymn = catalog.inHymnal(song) ? [] : (song.hymn.map { $0 > 0 ? ["찬송가 \($0)장"] : ["찬송가"] } ?? [])
             let books = catalog.bookLabels(song) + hymn
             if !books.isEmpty { row("찬양집", books.joined(separator: " · ")) }
@@ -195,8 +197,8 @@ struct SongCatalogPanel: View {
             if !passages.isEmpty { row("말씀", passages.prefix(3).joined(separator: "\n")) }
             let teams = catalog.teams(song)
             if !teams.isEmpty { row("부른 팀", teams.prefix(4).joined(separator: " · ")) }
-            let albums = catalog.albumLabels(song)
-            if !albums.isEmpty { row("앨범", albums.prefix(2).joined(separator: "\n")) }
+            let albums = catalog.albumLabels(song) + catalog.releaseLabels(song)
+            if !albums.isEmpty { row("앨범", albums.prefix(3).joined(separator: "\n")) }
         }
     }
 

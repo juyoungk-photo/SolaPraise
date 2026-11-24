@@ -54,8 +54,25 @@ struct SongCatalog {
         /// 80–90s 복음성가, 1900 for the hymnal — the 카탈로그 lens's 시대
         /// (CatalogSpace). Set in the sources config, not guessed here.
         let year: Int?
+        /// What the source is, said plainly — so the catalog's reach can
+        /// be shown, not guessed at (user, 2026-11-23: 「사용자들이 이
+        /// 카탈로그의 범위를 이해할 수 있으면 좋겠어」). Who put the book
+        /// or album out, which edition, its numbers as printed
+        /// (「1001–6112」), how many songs its own list has, and where
+        /// that list was read — a publisher's page, a bookseller's, a
+        /// shared list. None of these is required.
+        let publisher: String?
+        let edition: String?
+        let numbers: String?
+        let count: Int?
+        let from: [String]?
+        /// 「book」 sources: a songbook is a lens on songs sung in its day,
+        /// and the way to their charts — not where a song came from. A
+        /// 「discography」 source — a worship team's own albums — is.
+        let note: String?
 
         var isBook: Bool { kind == "book" }
+        var isDiscography: Bool { kind == "discography" || kind == "channel" }
         var isHymnal: Bool { kind.hasPrefix("hymnal") }
         var isOlderHymnal: Bool { kind == "hymnal-old" }
     }
@@ -162,9 +179,33 @@ struct SongCatalog {
         }
     }
 
+    /// A track of a worship team's album, or of a classic's release —
+    /// where a song was recorded, which is where it comes from (a songbook
+    /// only gathered it later). `kind` is 「album」, 「live」, 「single」,
+    /// 「compilation」…; a compilation is never an origin.
+    struct Release: Decodable, Equatable {
+        let src: String
+        let album: String
+        let year: Int?
+        let no: Int?
+        let kind: String?
+        let url: String?
+    }
+
+    /// Where the song first appeared, as far as the sources say: the
+    /// earliest release that is not a compilation, or the hymnal's or a
+    /// publisher's credit year.
+    struct Origin: Decodable, Equatable {
+        let year: Int?
+        let artist: String?
+        let album: String?
+    }
+
     struct Song: Decodable, Identifiable, Equatable {
         let id: String
         let title: String
+        let releases: [Release]?
+        let origin: Origin?
         let variants: [String]?
         let english: [String]?
         /// Composers and lyricists.
@@ -445,12 +486,22 @@ struct SongCatalog {
 
     /// 「노래책1 12」「노래책2」「찬송가 8장」 — where the song is printed.
     func bookLabels(_ song: Song) -> [String] {
-        (song.books ?? []).compactMap { place in
+        let labels: [(name: String, no: Int?)] = (song.books ?? []).compactMap { place in
             guard let source = sources[place.book] else { return nil }
             let name = source.short ?? source.name
             let unit = source.isHymnal ? "장" : ""
-            return place.no.map { "\(name) \($0)\(unit)" } ?? name
+            if let no = place.no { return ("\(name) \(no)\(unit)", no) }
+            return (name, nil)
         }
+        // 「노래책」 and 「노래책 1001」 — the book's charts and its
+        // index — are one book: the number says it.
+        let numbered = labels.filter { $0.no != nil }.map(\.name)
+        var out: [String] = []
+        for label in labels where !out.contains(label.name) {
+            if label.no == nil, numbered.contains(where: { $0.hasPrefix(label.name + " ") }) { continue }
+            out.append(label.name)
+        }
+        return out
     }
 
     /// Its number in the 새찬송가, if the hymnal prints it.
@@ -513,6 +564,30 @@ struct SongCatalog {
     }
 
     /// The teams that sang it, newest first, by their channels' names.
+    /// 「2004 · 가나워십 — 첫 앨범」: the song's first release, as the
+    /// sources say.
+    func originLine(_ song: Song) -> String? {
+        guard let origin = song.origin else { return nil }
+        let first = (song.releases ?? []).first { $0.kind != "compilation" && $0.year == origin.year }
+        let artist = origin.artist ?? first.flatMap { sources[$0.src]?.kind == "canon" ? nil : sources[$0.src]?.name }
+        let what = [artist, origin.album].compactMap { $0 }.joined(separator: " — ")
+        return [origin.year.map(String.init), what.isEmpty ? nil : what].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// 「가나워십 — 첫 앨범 (2004)」 for each team album the song is on,
+    /// newest first, compilations last.
+    func releaseLabels(_ song: Song) -> [String] {
+        (song.releases ?? [])
+            .filter { sources[$0.src]?.kind != "canon" }
+            .sorted { a, b in
+                (a.kind == "compilation") != (b.kind == "compilation") ? b.kind == "compilation" : (a.year ?? 0) > (b.year ?? 0)
+            }
+            .map { r in
+                let team = sources[r.src]?.name
+                return [team, r.album].compactMap { $0 }.joined(separator: " — ") + (r.year.map { " (\($0))" } ?? "")
+            }
+    }
+
     func teams(_ song: Song) -> [String] {
         (song.sung ?? []).sorted { ($0.year ?? 0) > ($1.year ?? 0) }.compactMap { sources[$0.ch]?.name }
     }
