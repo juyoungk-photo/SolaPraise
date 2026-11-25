@@ -82,6 +82,10 @@ enum BuildVideoIndex {
         guard let text = try? String(contentsOfFile: arguments[1], encoding: .utf8) else { fail("no uploads at \(arguments[1])") }
         guard let catalogData = FileManager.default.contents(atPath: arguments[3]),
               let catalog = try? SongCatalog(data: catalogData) else { fail("no catalog at \(arguments[3])") }
+        // As the app sets it at launch (SolaPraiseApp): a part of a title
+        // that is a song the catalog knows is the song — 「가수 - 곡」 is
+        // read as the song, not the singer. Before any title is read.
+        SongSearchSuggestions.isKnownSong = { catalog.knows($0) }
 
         var uploads: [String: Upload] = [:]
         var read = [Int](repeating: 0, count: channels.count)
