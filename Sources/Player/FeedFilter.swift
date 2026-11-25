@@ -67,9 +67,21 @@ enum FeedFilter {
     /// little of one song (user, 2026-11-24: 「빼자. 대부분 있는 노래의
     /// 짧은 버전」).
     static func saysShort(_ title: String) -> Bool {
-        if title.lowercased().contains("#shorts") { return true }
+        title.lowercased().contains("#shorts") || isHashtagsOnly(title)
+    }
+
+    static func isHashtagsOnly(_ title: String) -> Bool {
         let words = title.split(whereSeparator: \.isWhitespace)
         return !words.isEmpty && words.allSatisfy { $0.hasPrefix("#") }
+    }
+
+    /// A clip that may stand for a team's version of a song where the team
+    /// has no whole video of it (SongIndex.build): a Short by its length or by 「#shorts」,
+    /// with a title to read the song from — not a set, and not a title of
+    /// hashtags alone, which the user chose to leave out whatever it is of.
+    static func isSongClip(seconds: Int?, title: String) -> Bool {
+        guard !isSongLength(seconds: seconds, title: title), !isHashtagsOnly(title) else { return false }
+        return (seconds ?? 0) <= longestSongSeconds
     }
 
     /// A song's length for the 찬양 tab (WorshipLength.song): over a

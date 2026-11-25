@@ -1024,6 +1024,7 @@ struct WorshipFeedView: View {
         let topic = topicFilter.flatMap { $0.isEmpty ? nil : $0.lowercased() }
         let skipsNotices = FeedFilter.skipsNotices
         let topicSearch = CachedVideo.Source.topicSearch.rawValue
+        let standIns = songIndex.built.standIns
         return Array(allVideos.lazy.filter { video in
             if video.isPinned { return false }
             if let channelFilter {
@@ -1035,7 +1036,10 @@ struct WorshipFeedView: View {
                 guard inFeed else { return false }
                 if let topic, !video.title.lowercased().contains(topic) { return false }
             }
-            guard length.matches(seconds: video.durationSeconds, title: video.title) else { return false }
+            // A clip standing for a song that has no full upload is that
+            // song here, under 찬양곡 as under 모든 길이.
+            guard length.matches(seconds: video.durationSeconds, title: video.title)
+                    || (length == .song && standIns.contains(video.videoId)) else { return false }
             // A stream not yet aired has no length and is not a song; one
             // live now is a set, not a song.
             switch length {

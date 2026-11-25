@@ -55,7 +55,10 @@ struct LatestSong: Identifiable {
                 read = title
             }
             if let seen = groups[group] {
-                groups[group] = (seen.video, seen.entry, seen.title, seen.count + 1)
+                // A whole video before a clip standing in, though the
+                // clip is newer: the row is the song to hear.
+                let whole = index.standIns.contains(seen.video.videoId) && !index.standIns.contains(video.videoId)
+                groups[group] = (whole ? video : seen.video, seen.entry, seen.title, seen.count + 1)
             } else {
                 groups[group] = (video, entry, read, 1)
                 order.append(group)

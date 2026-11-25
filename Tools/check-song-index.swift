@@ -326,6 +326,53 @@ enum CheckSongIndex {
             expect(read == [song], "「\(title)」 is 「\(song)」: \(read)")
         }
 
+        // MARK: A clip stands for a known song that has no full upload
+
+        let clipDay = { (n: Double) in Date(timeIntervalSince1970: 1_700_000_000 + n * 86_400) }
+        let clipped = SongIndex.build(services: [], videos: [
+            // A set names two songs; neither has an upload of its own.
+            SongIndex.Video(videoId: "set", title: "금요 예배", channel: "어느 팀",
+                            description: "00:00 새벽의 노래\n05:00 바람의 기도\n10:00 곽예시 목사", published: clipDay(1), isSong: false),
+            SongIndex.Video(videoId: "clip-old", title: "새벽의 노래 / #shorts - 어느 팀", channel: "어느 팀",
+                            published: clipDay(2), isSong: false, isClip: true),
+            SongIndex.Video(videoId: "clip-new", title: "새벽의 노래 | 어느 팀", channel: "어느 팀",
+                            published: clipDay(3), isSong: false, isClip: true),
+            // A caption is no song anyone knows.
+            SongIndex.Video(videoId: "caption", title: "잠시만요 할 말 있어요..!", channel: "어느 팀",
+                            published: clipDay(4), isSong: false, isClip: true),
+            // A song its own channel has whole: its clip adds nothing.
+            SongIndex.Video(videoId: "full", title: "푸른 언덕 | 어느 팀", channel: "어느 팀", published: clipDay(5)),
+            SongIndex.Video(videoId: "clip-of-full", title: "푸른 언덕 / #shorts - 어느 팀", channel: "어느 팀",
+                            published: clipDay(6), isSong: false, isClip: true),
+            // Another team's clip of that song is that team's version: no
+            // whole video of theirs, and a medley is not the song alone.
+            SongIndex.Video(videoId: "other-medley", title: "푸른 언덕 + 바람의 기도 | 다른 팀", channel: "다른 팀",
+                            published: clipDay(5)),
+            SongIndex.Video(videoId: "other-clip", title: "푸른 언덕 / #shorts - 다른 팀", channel: "다른 팀",
+                            published: clipDay(6), isSong: false, isClip: true),
+            // Known to the catalog alone.
+            SongIndex.Video(videoId: "clip-catalog", title: "고요한 들판 | 어느 팀", channel: "어느 팀",
+                            published: clipDay(7), isSong: false, isClip: true),
+        ], isKnownSong: { $0 == "고요한 들판" })
+        expect(clipped.entry(titled: "새벽의 노래")?.videos == ["clip-new"],
+               "a set list's song with no upload of its own is heard in its newest clip, alone: \(String(describing: clipped.entry(titled: "새벽의 노래")?.videos))")
+        expect(clipped.entry(titled: "바람의 기도")?.videos == ["other-medley"], "a song no clip is of takes none")
+        expect(clipped.entry(titled: "잠시만요 할 말 있어요") == nil && !clipped.standIns.contains("caption"),
+               "a clip's caption is not a song: nothing knows it")
+        expect(clipped.entry(titled: "푸른 언덕")?.videos == ["full", "other-medley", "other-clip"],
+               "a channel that has the song whole does not add its clip; another team's clip is its version: \(String(describing: clipped.entry(titled: "푸른 언덕")?.videos))")
+        expect(clipped.entry(titled: "고요한 들판")?.videos == ["clip-catalog"], "a clip of a song the catalog knows stands for it")
+        expect(clipped.standIns == ["clip-new", "other-clip", "clip-catalog"], "the clips that stand in: \(clipped.standIns.sorted())")
+        let named = SongIndex.build(services: [], videos: [
+            SongIndex.Video(videoId: "whole", title: "푸른 언덕 | 어느 팀", channel: "어느 팀", published: clipDay(1)),
+            SongIndex.Video(videoId: "other-way", title: "푸른 언덕 / #shorts - 어느 팀", channel: "어느 팀",
+                            published: clipDay(2), chosenTitle: "푸른 언덕", isSong: false, isClip: true)])
+        expect(named.entry(titled: "푸른 언덕")?.videos == ["whole", "other-way"] && named.standIns == ["other-way"],
+               "a clip someone named stands beside the whole video of the same team: another way of playing it")
+        let unknownClip = SongIndex.build(services: [], videos: [
+            SongIndex.Video(videoId: "c", title: "고요한 들판 | 어느 팀", channel: "어느 팀", isSong: false, isClip: true)])
+        expect(unknownClip.entries.isEmpty, "with nothing to know the song by, a clip is no song")
+
         // MARK: Where a video stands in the 최신 list
 
         expect(SongIndex.feedPlace(entry: "새벽의노래", hasIndex: true, isSet: false, title: "새벽의 노래", channel: nil)

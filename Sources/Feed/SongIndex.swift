@@ -49,6 +49,9 @@ enum SongIndex {
         /// A song's length. A set is read only for its set list: its
         /// songs and the keys the channel gives them.
         var isSong: Bool = true
+        /// A Short cut from a song (FeedFilter.isSongClip): not a song's
+        /// video, unless the song is known and its channel has no other.
+        var isClip: Bool = false
     }
 
     /// Songs a team sang one after another in one video: a set list in its
@@ -228,6 +231,10 @@ enum SongIndex {
         var positions: [String: Int] = [:]
         /// A catalog song's id → place in `entries` (SongIndexStore.lend).
         var catalogPositions: [String: Int] = [:]
+        /// Clips standing for a team's version of a song it has no whole
+        /// video of: the 최신 feed lets these through its length chip
+        /// (WorshipFeedView), and gives a row a whole video before one.
+        var standIns: Set<String> = []
 
         static let empty = Built(entries: [], together: [:], followed: [:])
 
@@ -405,8 +412,10 @@ enum SongIndex {
         return !trimmed.isEmpty && trimmed.count <= 40
     }
 
+    /// `isKnownSong` says whether a title is a song known apart from the
+    /// feed — the song catalog's (SongIndexStore) — for a clip to stand in.
     static func build(notes: [SongNote] = [], services: [Service], videos: [Video],
-                      known: [KnownKey] = []) -> Built {
+                      known: [KnownKey] = [], isKnownSong: (String) -> Bool = { _ in false }) -> Built {
         var entries: [Entry] = []
         var at: [String: Int] = [:]
 
@@ -491,6 +500,8 @@ enum SongIndex {
         }
 
         // The videos, newest first, and what their lyrics say.
+        // Which channels have each song whole, in a video of its own.
+        var wholeBy: [Int: Set<String>] = [:]
         let boilerplate = channelBoilerplate(videos)
         var lyricHits: [Int: [String: Int]] = [:]
         let newestFirst = videos.sorted { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }
@@ -513,6 +524,7 @@ enum SongIndex {
                 // A medley's key, hymn number and description are every
                 // song's; read them for none.
                 guard parts.count == 1 else { continue }
+                wholeBy[index, default: []].insert(video.channelId ?? video.channel ?? "")
                 if entries[index].hymn == nil { entries[index].hymn = PlanSongTitle.split(video.title, channel: video.channel).hymn }
                 if entries[index].otherKeys[.video] == nil,
                    let key = statedKey(title: video.title) ?? video.description.flatMap(statedKey(description:)) {
@@ -555,6 +567,47 @@ enum SongIndex {
             }
         }
 
+        // A clip stands for a team's version of a song when the song is
+        // known and that team has no video of it whole — its newest such
+        // clip, alone.
+        //
+        // A Short is not a song's video: most are a minute of a song the
+        // same channel has whole, and the whole one is the one to hear.
+        // But a team's Short is sometimes the only place its version is
+        // played (user, 2026-11-24, of one team's Short of a hymn many
+        // have sung: 「이 버전으로 연주한 full clip을 못 봐서」). So by
+        // the channel, as FeedFilter.original is: another team's video is
+        // another version, and a medley is not the song alone.
+        // Known, because a clip's title is as often a caption — 「잠시만요
+        // 할 말 있어요..!」 — and nothing else tells the two apart (user:
+        // 「알려진 곡이어야 해」): a song the team sang, the leader noted,
+        // a set list names or another video is of, which made its entry
+        // above, or one the catalog has.
+        //
+        // What none of this can hear is the arrangement: a team with the
+        // song whole and a Short of another way of playing it has, to a
+        // title, the same song twice. That Short stands only once someone
+        // has named it (SongTitleChoices: put into a 콘티, or its title
+        // confirmed) — a clip named by hand is wanted, whatever else is.
+        var standIns: Set<String> = []
+        for video in newestFirst where video.isClip {
+            let index: Int
+            if let chosen = video.chosenTitle {
+                guard let named = add(chosen) else { continue }
+                index = named
+            } else {
+                let parts = songParts(video.title, channel: video.channel)
+                guard parts.count == 1, let song = parts.first,
+                      let known = slot(for: song) ?? (isKnownSong(song) ? add(song) : nil),
+                      wholeBy[known, default: []].insert(video.channelId ?? video.channel ?? "").inserted
+                else { continue }
+                index = known
+            }
+            guard !entries[index].videos.contains(video.videoId) else { continue }
+            entries[index].videos.append(video.videoId)
+            standIns.insert(video.videoId)
+        }
+
         // What this device knows by title: a chart's key, 작업실's.
         for fact in known.sorted(by: { $0.source < $1.source }) {
             guard let index = slot(for: PlanSongTitle.split(fact.title).title),
@@ -585,6 +638,7 @@ enum SongIndex {
         }
 
         var built = Built(entries: entries, together: together, followed: followed)
+        built.standIns = standIns
         built.teamSets = teamSets
         built.positions = Dictionary(entries.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         // One set posted twice — a live stream and its edit, a set list

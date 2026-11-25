@@ -96,7 +96,8 @@ final class SongIndexStore: ObservableObject {
                                    channelId: video.channelId, description: video.descriptionText,
                                    published: video.publishedAt,
                                    chosenTitle: SongTitleChoices.title(for: video.videoId),
-                                   isSong: WorshipLength.song.matches(seconds: video.durationSeconds, title: video.title))
+                                   isSong: WorshipLength.song.matches(seconds: video.durationSeconds, title: video.title),
+                                   isClip: FeedFilter.isSongClip(seconds: video.durationSeconds, title: video.title))
         }
         // A search's videos after the feed's, so the feed's own stand
         // first among a song's videos.
@@ -117,9 +118,11 @@ final class SongIndexStore: ObservableObject {
         isBuilding = true
         building = Task {
             let built = await Task.detached(priority: .utility) {
+                let catalog = SongCatalog.bundled
                 var built = SongIndex.build(notes: notes, services: services, videos: inputs,
-                                            known: Self.chartKeys(charts) + known)
-                if let catalog = SongCatalog.bundled { built.lend(catalog) }
+                                            known: Self.chartKeys(charts) + known,
+                                            isKnownSong: { catalog?.match($0) != nil })
+                if let catalog { built.lend(catalog) }
                 return built
             }.value
             guard !Task.isCancelled else { return }
