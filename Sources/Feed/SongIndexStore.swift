@@ -83,6 +83,13 @@ final class SongIndexStore: ObservableObject {
         for song in studio { hasher.combine(song.title); hasher.combine(song.key) }
         hasher.combine(searched.count)
         hasher.combine(searched.values.filter { $0.video.description != nil }.count)
+        // The video index built into the app (VideoIndex) joins by the
+        // channels this device follows — the ones it has read an upload
+        // of. A saved topic's results are not a channel followed.
+        let index = VideoIndex.bundled
+        let topicSearch = CachedVideo.Source.topicSearch.rawValue
+        let followed = index == nil ? [] : Set(cached.lazy.filter { $0.sourceRaw != topicSearch }.compactMap(\.channelId))
+        hasher.combine(followed)
         let fingerprint = hasher.finalize()
         guard fingerprint != builtFrom else { return }
         builtFrom = fingerprint
@@ -110,6 +117,15 @@ final class SongIndexStore: ObservableObject {
             video.chosenTitle = SongTitleChoices.title(for: id)
             inputs.append(video)
         }
+        // The index's videos last: drawn and played like any other, and a
+        // video this device read itself, or a search found, is as it read it.
+        let have = Set(facts.keys)
+        if let index {
+            for video in index.videos where index.joins(video, channels: followed, besides: have) {
+                facts[video.id] = VideoFacts(title: video.title, channel: video.channel, thumbnail: video.thumbnail,
+                                             seconds: video.seconds, published: video.published)
+            }
+        }
         let known = studio.compactMap { song in
             SongKey(song.key).map { SongIndex.KnownKey(title: song.title, key: $0, source: .studio) }
         }
@@ -122,6 +138,19 @@ final class SongIndexStore: ObservableObject {
                 var built = SongIndex.build(notes: notes, services: services, videos: inputs,
                                             known: Self.chartKeys(charts) + known,
                                             isKnownSong: { catalog?.match($0) != nil })
+                // The channels' whole history, read to songs where the app
+                // was built — joined before the catalog lends its facts,
+                // so a song added here gets them like any other.
+                #if DEBUG
+                let own = built.entries.count
+                #endif
+                if let index { built.add(index, channels: followed, besides: have) }
+                #if DEBUG
+                if DebugHarness.args.contains("-dumpSongIndex") {
+                    print("[SongIndex] video index: \(index?.songs.count ?? 0) songs made \(index?.made ?? "-"), "
+                          + "\(followed.count) channels followed; \(own) songs of this device's → \(built.entries.count)")
+                }
+                #endif
                 if let catalog { built.lend(catalog) }
                 return built
             }.value

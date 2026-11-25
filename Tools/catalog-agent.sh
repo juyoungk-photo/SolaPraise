@@ -11,7 +11,9 @@
 #    3. the chart sources' new posts and their answer keys — the kept
 #       data's own hook (catalog/tools/agent-charts.sh: it names the
 #       sources, so it lives outside the repository);
-#    4. the catalog built (ids stay: catalog/ids.json);
+#    4. the catalog built (ids stay: catalog/ids.json), and then the
+#       video index the app bundles — the worship channels' new uploads
+#       read to songs against it (Tools/build-video-index.sh);
 #    5. the archive written again where something changed
 #       (catalog/tools/make-personal-copies.py);
 #    6. Tools/run-checks.sh;
@@ -28,6 +30,7 @@
 #      Tools/catalog-agent.sh --no-network # build, archive and report only
 #
 #  Env: SOLAPRAISE_TESTDATA, MAX_UNITS (YouTube, default 1000),
+#  VIDEO_INDEX_UNITS (YouTube, the video index's own cap, default 600),
 #  DRAFT_LIMIT (Claude drafts a run, default 20).
 #
 
@@ -128,6 +131,16 @@ python3 -I Tools/build-song-catalog.py check-bible || failures+=("bible check")
 python3 -I Tools/build-song-catalog.py check-releases || failures+=("releases check")
 python3 -I Tools/build-song-catalog.py check-joins || failures+=("joins check")
 python3 -I Tools/build-song-catalog.py build "$CONFIG" Resources/song-catalog.json || failures+=("catalog build")
+
+# 4b. The video index the app bundles: every worship channel's new uploads
+# (a unit or two a channel — the channels are the app's own list, more than
+# the ones read for albums), read to songs against the catalog just built.
+echo "== video index"
+if [ "$NETWORK" = 1 ]; then
+    MAX_UNITS="${VIDEO_INDEX_UNITS:-600}" Tools/build-video-index.sh || failures+=("video index (exit $?)")
+else
+    Tools/build-video-index.sh --no-network || failures+=("video index (exit $?)")
+fi
 
 if [ "$NETWORK" = 1 ] && [ -x "$JUDGE_PYTHON" ]; then
     echo "== scripture judgements: new songs"

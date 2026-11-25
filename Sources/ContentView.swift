@@ -319,6 +319,8 @@ struct ContentView: View {
         }
         .task {
             DefaultChannels.seedIfEmpty(context: modelContext)
+            // Read before the 찬양 tab asks for it, off the main thread.
+            VideoIndex.warm()
             #if DEBUG
             if DebugHarness.seedTeam { TeamSampleData.install(into: team) }
             #endif

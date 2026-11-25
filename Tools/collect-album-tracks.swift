@@ -45,6 +45,14 @@
 //      /tmp/collect-albums channels.tsv --previous albums.jsonl --out albums.jsonl \
 //          --state albums-state.json --uploads uploads.jsonl [--max-units 1000] [--upload-pages 4]
 //
+//  With --uploads-only, a channel's playlists are not read at all — for
+//  the video index (Tools/build-video-index.sh), whose channels are more
+//  than the ones read for albums, and need every upload once
+//  (--upload-pages 100) rather than every playlist:
+//
+//      /tmp/collect-albums worship-channels.tsv --uploads-only --state albums-state.json \
+//          --uploads uploads.jsonl [--max-units 1000] [--upload-pages 4]
+//
 //  Write with --out, not `>`, when it is also --previous: the shell would
 //  empty the file before it is read. With no previous output, a run
 //  stopped at the cap exits 3 and replaces neither --out nor the state.
@@ -375,6 +383,8 @@ enum CollectAlbumTracks {
             usage: collect-albums channels.tsv [> albums.jsonl]
                    collect-albums channels.tsv --previous albums.jsonl --out albums.jsonl \\
                        --state albums-state.json --uploads uploads.jsonl [--max-units 1000] [--upload-pages 4]
+                   collect-albums channels.tsv --uploads-only --state albums-state.json \\
+                       --uploads uploads.jsonl [--max-units 1000] [--upload-pages 4]
             """)
         exit(2)
     }
@@ -384,10 +394,13 @@ enum CollectAlbumTracks {
     static func main() async {
         var positional: [String] = []
         var flags: [String: String] = [:]
+        var uploadsOnly = false
         let options: Set<String> = ["previous", "state", "out", "uploads", "max-units", "upload-pages"]
         var arguments = CommandLine.arguments.dropFirst()
         while let argument = arguments.popFirst() {
-            if argument.hasPrefix("--") {
+            if argument == "--uploads-only" {
+                uploadsOnly = true
+            } else if argument.hasPrefix("--") {
                 let name = String(argument.dropFirst(2))
                 guard options.contains(name) else { usage("unknown option \(argument)") }
                 guard let value = arguments.popFirst() else { usage("\(argument) needs a value") }
@@ -398,6 +411,9 @@ enum CollectAlbumTracks {
         }
         guard positional.count == 1,
               let listing = try? String(contentsOfFile: positional[0], encoding: .utf8) else { usage() }
+        if uploadsOnly, flags["uploads"] == nil || flags["out"] != nil || flags["previous"] != nil {
+            usage("--uploads-only takes --uploads, and neither --out nor --previous")
+        }
         if let value = flags["max-units"] {
             guard let n = Int(value), n > 0 else { usage("--max-units takes a number") }
             maxUnits = n
@@ -433,6 +449,9 @@ enum CollectAlbumTracks {
             let channelTitle = fields.count > 1 ? fields[1] : channelId
             let before = units
             var note: String
+            if uploadsOnly {
+                note = "playlists not read"
+            } else {
             do {
                 let playlists = try await all("playlists", ["part": "snippet,contentDetails", "channelId": channelId], limit: 500)
                 var read = 0, carriedHere = 0, skippedCount = 0
@@ -490,6 +509,7 @@ enum CollectAlbumTracks {
                 note = error is Capped ? "not read (cap); \(lines.count) carried over"
                                        : "\(error.localizedDescription); \(lines.count) carried over"
             }
+            }
 
             if flags["uploads"] != nil {
                 var known = uploaded
@@ -519,12 +539,14 @@ enum CollectAlbumTracks {
 
         // Stopped at the cap with nothing to carry the unread over from:
         // the output lacks them, so it replaces neither --out nor the state.
-        let incomplete = capped && loaded == nil
+        // Uploads only: nothing of the playlists to be incomplete — a channel
+        // the cap stopped short of is read next run, down to what it wrote.
+        let incomplete = capped && loaded == nil && !uploadsOnly
         do {
             let text = output.isEmpty ? "" : output.joined(separator: "\n") + "\n"
             if let path = flags["out"] {
                 if !incomplete { try Data(text.utf8).write(to: URL(fileURLWithPath: path), options: .atomic) }
-            } else {
+            } else if !uploadsOnly {
                 FileHandle.standardOutput.write(Data(text.utf8))
             }
             // Safe either way: a line already there is never written again.
@@ -540,7 +562,8 @@ enum CollectAlbumTracks {
             exit(1)
         }
 
-        var summary = "playlists: \(carried) carried over, \(reread) read again, \(fresh) new"
+        var summary = uploadsOnly ? "playlists: not read"
+                                  : "playlists: \(carried) carried over, \(reread) read again, \(fresh) new"
         if kept > 0 { summary += ", \(kept) kept as they were (not read)" }
         if flags["uploads"] != nil { summary += "; uploads: \(uploadCount) new, \(uploadSongs) with songs" }
         log(summary)

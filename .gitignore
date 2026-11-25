@@ -29,3 +29,8 @@ __pycache__/
 # this public repository by Tools/build-song-catalog.sh. Never commit it.
 Resources/song-catalog.json
 Resources/song-catalog.json.part
+
+# The video index: the worship channels' song videos, made from listings
+# kept outside this repository by Tools/build-video-index.sh. Never commit it.
+Resources/video-index.json
+Resources/video-index.json.part

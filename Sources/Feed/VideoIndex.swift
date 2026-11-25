@@ -1,0 +1,160 @@
+//
+//  VideoIndex.swift
+//  SolaPraise
+//
+//  The video index built into the app: the songs the app's worship channels
+//  have uploaded and the videos of each, read once on the Mac that builds
+//  the app (Tools/build-video-index.sh) instead of by each device.
+//
+//  WHY: the 찬양 tab's songs were whatever this device had read — fifteen
+//  uploads a channel signed out, two hundred signed in — so a lens showed a
+//  different, thinner shelf on every device, and reading deeper cost each
+//  device quota from the one allowance the app shares. With the index the
+//  channels' whole history is the same everywhere and costs a device
+//  nothing; the device reads only what was uploaded since.
+//
+//  A video here is a link and what to show of it — id, title, channel,
+//  day, length. A song is what the app's own reading made of those titles
+//  (SongIndex.build, run where the index is made): reading thousands of
+//  titles is seconds, too long to do on a device each time its index is
+//  built, so a device only joins these songs to its own
+//  (VideoIndexSongs.swift).
+//
+//  The index follows the channels a device has: a channel taken off this
+//  device takes its indexed videos with it.
+//
+
+import Foundation
+
+struct VideoIndex {
+
+    struct Video: Equatable {
+        let id: String
+        let title: String
+        let channelId: String
+        let channel: String
+        /// Noon UTC of the day it was published: the index keeps the day.
+        let published: Date?
+        let seconds: Int
+
+        var thumbnail: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg") }
+    }
+
+    /// A song the channels sing, as SongIndex read it from their titles.
+    struct Song: Equatable {
+        /// SongIndex.identity of its title: what makes two spellings one song.
+        let id: String
+        let title: String
+        /// A 새찬송가 number a title gives.
+        let hymn: Int?
+        /// The key a title states, as SongKey names it.
+        let key: String?
+        /// Themes read from the title.
+        let themes: [String]
+        /// Its videos, newest first: places in `videos`.
+        let videos: [Int]
+    }
+
+    /// The day the index was made, as written (2026-11-24).
+    let made: String
+    let videos: [Video]
+    let songs: [Song]
+
+    /// The version this build reads; a newer file is left unread rather
+    /// than half understood.
+    static let version = 1
+
+    /// - Throws: when the file is not an index of this version. A row that
+    ///   is not a video is skipped: one bad line is not a missing index.
+    init(data: Data) throws {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              root["version"] as? Int == Self.version,
+              let channels = root["channels"] as? [[Any]],
+              let rows = root["videos"] as? [[Any]],
+              let songRows = root["songs"] as? [[Any]] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        made = root["made"] as? String ?? ""
+        let listed: [(id: String, title: String)?] = channels.map { pair in
+            guard pair.count >= 2, let id = pair[0] as? String, let title = pair[1] as? String else { return nil }
+            return (id, title)
+        }
+        // A song names its videos by their place in the file, so a row
+        // that is not a video keeps its place and is left out of the songs.
+        var seen = Set<String>()
+        var read: [Video] = []
+        var place: [Int?] = []
+        read.reserveCapacity(rows.count)
+        place.reserveCapacity(rows.count)
+        for row in rows {
+            guard row.count >= 5,
+                  let id = row[0] as? String, !id.isEmpty,
+                  let title = row[1] as? String, !title.isEmpty,
+                  let at = row[2] as? Int, listed.indices.contains(at), let channel = listed[at],
+                  let day = row[3] as? String,
+                  let seconds = row[4] as? Int, seconds > 0,
+                  seen.insert(id).inserted else { place.append(nil); continue }
+            place.append(read.count)
+            read.append(Video(id: id, title: title, channelId: channel.id, channel: channel.title,
+                              published: Self.date(day), seconds: seconds))
+        }
+        videos = read
+
+        var ids = Set<String>()
+        var sung: [Song] = []
+        sung.reserveCapacity(songRows.count)
+        for row in songRows {
+            guard row.count >= 6,
+                  let id = row[0] as? String, !id.isEmpty,
+                  let title = row[1] as? String, !title.isEmpty,
+                  let hymn = row[2] as? Int,
+                  let key = row[3] as? String,
+                  let themes = row[4] as? [String],
+                  let places = row[5] as? [Int] else { continue }
+            let of = places.compactMap { place.indices.contains($0) ? place[$0] : nil }
+            guard !of.isEmpty, ids.insert(id).inserted else { continue }
+            sung.append(Song(id: id, title: title, hymn: hymn > 0 ? hymn : nil, key: key.isEmpty ? nil : key,
+                             themes: themes, videos: of))
+        }
+        songs = sung
+    }
+
+    static let resource = "video-index"
+
+    /// The index built into this app, or nil in a build made without it.
+    static let bundled: VideoIndex? = {
+        guard let url = Bundle.main.url(forResource: resource, withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? VideoIndex(data: data)
+    }()
+
+    /// Reads the bundled index off the main thread, so the first tab that
+    /// asks for it does not wait on the file.
+    static func warm() {
+        Task.detached(priority: .utility) { _ = bundled }
+    }
+
+    /// Whether an indexed video joins what a device has read: one of a
+    /// channel it follows that it has not read itself — the device's own
+    /// copy has what the index does not (a description, a title chosen by
+    /// hand), and is read where the device's videos are.
+    func joins(_ video: Video, channels: Set<String>, besides have: Set<String>) -> Bool {
+        channels.contains(video.channelId) && !have.contains(video.id)
+    }
+
+    /// 「2026-11-24」 as noon UTC of that day — by arithmetic, not a
+    /// formatter: there are thousands, read before the tab draws.
+    static func date(_ day: String) -> Date? {
+        let parts = day.split(separator: "-")
+        guard parts.count == 3, let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]),
+              (1...12).contains(m), (1...31).contains(d), y > 1970 else { return nil }
+        // Days from 1970-01-01 (Howard Hinnant's days_from_civil).
+        let year = m <= 2 ? y - 1 : y
+        let era = year / 400
+        let yoe = year - era * 400
+        let doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let days = era * 146097 + doe - 719468
+        return Date(timeIntervalSince1970: Double(days) * 86400 + 43200)
+    }
+}
