@@ -38,8 +38,11 @@
 //  With --uploads, each channel's uploads (its UU… list) are read newest
 //  first, down to an upload already seen or --upload-pages pages, one JSON
 //  line a new video — `songs` read as an album's track is, by the same
-//  split, skip rule and length rule — appended to that file, which the
-//  builder does not read yet. Every request is counted; at --max-units
+//  split, skip rule and length rule — appended to that file. The catalog
+//  builder reads it (build-song-catalog.py: each upload a one-track
+//  mention), so what is put there reaches the catalog: every upload of
+//  every channel is kept apart, for the video index (--uploads-only,
+//  below). Every request is counted; at --max-units
 //  the run stops, keeps what it had and leaves the rest for next time.
 //
 //      /tmp/collect-albums channels.tsv --previous albums.jsonl --out albums.jsonl \
