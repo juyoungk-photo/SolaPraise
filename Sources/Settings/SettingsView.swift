@@ -311,7 +311,7 @@ struct SettingsView: View {
             Toggle(isOn: $prefersOriginals) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Shorts는 원본으로")
-                    Text("1분 이하나 #shorts — 같은 채널의 같은 곡 원본이 있으면 그것을, 없으면 Shorts 그대로")
+                    Text("1분 이하, #shorts, 해시태그뿐인 제목 — 같은 채널의 같은 곡 원본이 있으면 그것을, 없으면 Shorts 그대로")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

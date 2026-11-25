@@ -72,6 +72,12 @@ struct CheckFeedFilter {
         check("a short hymn of 62 seconds is", FeedFilter.isSongLength(seconds: 62, title: "찬송가 1장 곡 (가사포함)"))
         check("a clip that says #shorts is not, at any length",
               !FeedFilter.isSongLength(seconds: 95, title: "곡 #Shorts #찬송가"))
+        check("a title that is nothing but hashtags is a clip, at any length",
+              !FeedFilter.isSongLength(seconds: 78, title: "#새벽의노래 #morningsong")
+                  && FeedFilter.isShort(Item(id: "e", title: "#새벽의노래", seconds: 90, channel: nil)))
+        check("a hashtag after a song's title does not make it a clip",
+              FeedFilter.isSongLength(seconds: 300, title: "새벽의 노래 #어느팀 #찬양")
+                  && FeedFilter.isSongLength(seconds: 300, title: "#1 새벽의 노래"))
         check("twenty minutes is a song, a second more is a set",
               FeedFilter.isSongLength(seconds: 1200, title: "곡") && !FeedFilter.isSongLength(seconds: 1201, title: "곡"))
         check("a video whose length is not known yet counts as a song", FeedFilter.isSongLength(seconds: nil, title: "곡"))

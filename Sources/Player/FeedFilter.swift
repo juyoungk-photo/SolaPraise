@@ -61,9 +61,15 @@ enum FeedFilter {
     }
 
     /// 「곡 #Shorts」: the channel's own word that this is a clip, whatever
-    /// its length — a Short may run to three minutes now.
+    /// its length — a Short may run to three minutes now. And a title that
+    /// is nothing but hashtags, 「#새벽의노래 #morningsong」: how one team
+    /// names every clip it cuts from its weekly meeting, a minute and a
+    /// little of one song (user, 2026-11-24: 「빼자. 대부분 있는 노래의
+    /// 짧은 버전」).
     static func saysShort(_ title: String) -> Bool {
-        title.lowercased().contains("#shorts")
+        if title.lowercased().contains("#shorts") { return true }
+        let words = title.split(whereSeparator: \.isWhitespace)
+        return !words.isEmpty && words.allSatisfy { $0.hasPrefix("#") }
     }
 
     /// A song's length for the 찬양 tab (WorshipLength.song): over a
