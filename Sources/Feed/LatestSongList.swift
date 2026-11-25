@@ -35,14 +35,29 @@ struct LatestSong: Identifiable {
     /// in, stands as itself.
     @MainActor
     static func from(_ videos: [CachedVideo], index: SongIndex.Built) -> (songs: [LatestSong], left: Int) {
-        var byVideo: [String: SongIndex.Entry] = [:]
-        for entry in index.entries { for id in entry.videos { byVideo[id] = entry } }
+        var byVideo: [String: [SongIndex.Entry]] = [:]
+        for entry in index.entries { for id in entry.videos { byVideo[id, default: []].append(entry) } }
         let hasIndex = !byVideo.isEmpty
+        // A medley is a video of several songs: a row of its own, named
+        // by all of them in the order sung — not one of them, whichever
+        // the index came to last.
+        var medleys: [String: [String]] = [:]
+        for set in index.sets where set.kind == .medley { medleys[set.videoId] = set.songs.map(\.id) }
         var order: [String] = []
         var groups: [String: (video: CachedVideo, entry: SongIndex.Entry?, title: String?, count: Int)] = [:]
         var left = 0
         for video in videos {
-            let entry = byVideo[video.videoId]
+            let songs = byVideo[video.videoId] ?? []
+            if songs.count > 1 {
+                let sung = medleys[video.videoId] ?? []
+                let titles = songs.sorted { (sung.firstIndex(of: $0.id) ?? .max) < (sung.firstIndex(of: $1.id) ?? .max) }
+                    .map(\.title)
+                let group = "m:" + video.videoId
+                groups[group] = (video, nil, titles.joined(separator: " + "), 1)
+                order.append(group)
+                continue
+            }
+            let entry = songs.first
             let group: String
             var read: String?
             switch place(video, entry: entry, hasIndex: hasIndex) {

@@ -307,7 +307,10 @@ enum SongIndex {
                 let song = half
                     .replacingOccurrences(of: #"\s*(?:찬송가\s*)?편곡$|\s+메들리$"#, with: "", options: .regularExpression)
                     .trimmingCharacters(in: .whitespaces)
-                guard !song.isEmpty, !isSentence(song), !isServicePart(song), !parts.contains(song) else { continue }
+                // A song the catalog has is no caption, however it ends:
+                // 「거기 너 있었는가」.
+                guard !song.isEmpty, !isSentence(song, known: SongSearchSuggestions.isKnown(song)),
+                      !isServicePart(song), !parts.contains(song) else { continue }
                 parts.append(song)
             }
         }
@@ -341,7 +344,9 @@ enum SongIndex {
         "설교", "세미나", "교육", "리트릿", "자주 묻는 질문", "q&a", "인터뷰", "interview",
         "line up", "lineup", "라인업", "speaker", "credit", "크레딧",
         "behind story", "behind the scene", "비하인드", "메이킹", "song story",
-        "브이로그", "vlog", "챌린지", "전곡", "발매"
+        "브이로그", "vlog", "챌린지", "전곡", "발매", "full album",
+        // The Bible read aloud, a live chat, an invitation.
+        "함께 읽는", "라방", "coming soon", "초대합니다", "초청합니다", "추천요"
     ]
 
     /// What a set list names that is the service, not a song in it.
@@ -356,7 +361,8 @@ enum SongIndex {
     /// 「소○○ 인도」.
     static func isServicePart(_ title: String) -> Bool {
         if serviceParts.contains(SongSearchSuggestions.normalised(title)) { return true }
-        return title.range(of: #"^[가-힣]{2,4}\s*(?:목사|간사|교수|전도사|선교사|장로|강사|인도)님?$"#,
+        // 「누구 누구 목사」 too: a guest by a longer name.
+        return title.range(of: #"^[가-힣]{2,4}\s*(?:목사|간사|교수|전도사|선교사|장로|강사|인도)님?$|(?:^|\s)[가-힣]{2,5}\s*(?:목사|전도사|선교사)님?$"#,
                            options: .regularExpression) != nil
     }
 
@@ -365,11 +371,16 @@ enum SongIndex {
     /// 길을, 기쁨과 믿음으로 함께 갑시다」 — or a service's theme, 「화목제 :
     /// 하나님과 더욱 친밀하게」, or a sermon's question, 「… 무엇일까」.
     /// Each song of a medley is judged alone.
-    static func isSentence(_ title: String) -> Bool {
+    ///
+    /// A title the catalog has is not judged by how it ends: 「거기 너
+    /// 있었는가」 is a hymn. By its shape it still is — a theme with a
+    /// colon is no song for being listed somewhere as one.
+    static func isSentence(_ title: String, known: Bool = false) -> Bool {
         title.components(separatedBy: "+").contains { part in
             let part = part.trimmingCharacters(in: .whitespaces)
-            return part.count > 30 || part.contains(" : ") || part.contains(": ") || part.contains("~~")
-                || part.count > 20 && part.rangeOfCharacter(from: CharacterSet(charactersIn: ",?!…~.")) != nil
+            if part.count > 30 || part.contains(" : ") || part.contains(": ") || part.contains("~~") { return true }
+            guard !known else { return false }
+            return part.count > 20 && part.rangeOfCharacter(from: CharacterSet(charactersIn: ",?!…~.")) != nil
                 || part.range(of: #"(?:일까|나요|는가|까요)$"#, options: .regularExpression) != nil
                 || part.count >= 10 && (part.hasSuffix("이유") || part.hasSuffix("방법"))
         }

@@ -62,6 +62,10 @@ struct SolaPraiseApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        // What the title reader knows of songs apart from a video: the
+        // catalog, read the first time a title is — set before anything
+        // reads one, so a title is read one way from the start.
+        SongSearchSuggestions.isKnownSong = { SongCatalog.bundled?.knows($0) ?? false }
         // Thumbnails and channel art survive a relaunch: the default URL
         // cache (a few MB on disk) evicted a feed's worth within a scroll.
         URLCache.shared = URLCache(memoryCapacity: 16 * 1024 * 1024, diskCapacity: 256 * 1024 * 1024)

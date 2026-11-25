@@ -232,6 +232,64 @@ struct CheckSongSuggestions {
             description: "Album Name | 어느 워십\n새 노래 [NEW SONG]", channel: "어느 워십")
         check("the album opening a description is not the song", albumFirst.first == "새 노래", "got \(albumFirst)")
 
+        // MARK: The song among the rest of a title — shapes real feeds
+        // had read as the singer, the church or nothing. Made-up titles.
+
+        func read(_ title: String, _ channel: String) -> [String] {
+            SongSearchSuggestions.songTitles(title: title, description: "", channel: channel)
+        }
+        for (title, channel, want) in [
+            // The singer in brackets beside the song threw the song out whole.
+            ("고요한 들판 (홍길동 찬송가 3집)", "홍길동 공식 유튜브", ["고요한 들판"]),
+            ("'고요한 들판 (with. 누구)' Live Clip", "어느 크리에이티브", ["고요한 들판"]),
+            ("고요한 들판 feat. 누구", "다른 채널", ["고요한 들판"]),
+            // 「worship」 in the song's own English title.
+            ("마음의 노래 the Heart of Worship | Some Writer - 하늘워십 Sky Worship", "하늘워십 Sky Worship", ["마음의 노래"]),
+            // Where it was filmed, after the episode.
+            ("[4k] Sky Maker 스카이메이커  |  배달 프로젝트 Ep.27 - 가나시 다라교회", "배달 프로젝트", ["Sky Maker 스카이메이커"]),
+            ("우리는 주의 교회 | 하늘워십", "하늘워십", ["우리는 주의 교회"]),
+            // The team by the front of its name; the occasion; the kind.
+            ("옹기쟁이 - 고요한 들판 | 라이브", "옹기쟁이선교단 Official", ["고요한 들판"]),
+            ("찬양 - 고요한 들판", "홍길동 Official", ["고요한 들판"]),
+            ("입례ㅣ고요한 들판 [하늘워십]", "하늘워십", ["고요한 들판"]),
+            ("고난주간 | 고요한 들판 | 하늘워십 Sky Worship", "하늘워십 Sky Worship", ["고요한 들판"]),
+            // A hyphen set tight: the singer, or the kind.
+            ("고요한 들판-홍길동 Quiet Field", "어느 노래공방", ["고요한 들판"]),
+            ("고요한 들판-반주음악 / Quiet Field-Accompaniment", "어느 노래공방", ["고요한 들판"]),
+            ("고요한 들판 (원곡-홍길동)", "다른 채널", ["고요한 들판"]),
+            // Medleys: with a dot, and three songs.
+            ("고요한 들판 (Quiet Field) · 새 아침 (New Morning) | 하늘 라이브 워십", "하늘워십", ["고요한 들판", "새 아침"]),
+            ("새벽의 노래 + 아침의 노래 + 저녁의 노래 - 하늘워십", "하늘워십", ["새벽의 노래", "아침의 노래", "저녁의 노래"]),
+            // The Korean title in parentheses, beside one in another script
+            // that the index takes out before reading.
+            ("어느팀 '? (고요한 들판)' (, )", "어느팀 Official", ["고요한 들판"]),
+            // The team's Korean name beside its hyphened one.
+            ("SKY SONG | 케이어스 K-US | 2026 (KOR / ENG)", "K-US Ministry", ["SKY SONG"]),
+            // A name with 「가사」 in it is not the word.
+            ("나가사와의 노래 | 하늘워십", "하늘워십", ["나가사와의 노래"]),
+        ] {
+            check("「\(title)」 is \(want)", read(title, channel) == want, "got \(read(title, channel))")
+        }
+
+        // Where songs are known apart from the video (the catalog), the
+        // known one is the song.
+        let knownSongs = Set(["푸른 언덕", "바람의 기도", "시편 139편"].map(SongSearchSuggestions.normalised))
+        SongSearchSuggestions.isKnownSong = { knownSongs.contains(SongSearchSuggestions.normalised($0)) }
+        for (title, channel, want) in [
+            ("기타 한 대로 경쾌하게 - 푸른 언덕", "어느 찬송", ["푸른 언덕"]),
+            ("김가수 - 푸른 언덕  |  배달 프로젝트", "배달 프로젝트", ["푸른 언덕"]),
+            ("[어느 주간 6일] 우리를 위해 지신 그 길의 무게 — 푸른 언덕", "어느 선교단", ["푸른 언덕"]),
+            ("푸른 언덕 | 바람의 기도 | 2026 어느 Conference", "어느 컨퍼런스", ["푸른 언덕", "바람의 기도"]),
+            ("[4k] 시편 139편 (Psalm 139)  |  배달 프로젝트 Ep.14 - 가나구 다라교회", "배달 프로젝트", ["시편 139편"]),
+            // A medley's other songs need not be known to be sung.
+            ("모르는 노래 + 푸른 언덕 + 또 모르는 노래 - 하늘워십", "하늘워십", ["모르는 노래", "푸른 언덕", "또 모르는 노래"]),
+            // Its English title beside it is the same song, not a second.
+            ("푸른 언덕 | Green Hill | 하늘워십", "하늘워십", ["푸른 언덕"]),
+        ] {
+            check("known: 「\(title)」 is \(want)", read(title, channel) == want, "got \(read(title, channel))")
+        }
+        SongSearchSuggestions.isKnownSong = nil
+
         // A song a person named (곡 제목 확인, a 순서's title) is searched
         // for in place of the reading — which took the series for the song.
         // Made-up titles.

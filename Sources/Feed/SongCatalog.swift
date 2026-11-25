@@ -271,6 +271,10 @@ struct SongCatalog {
     private let byEnglish: [String: [Int]]
     /// Each song's names, normalised, its title first — for search.
     private let searchKeys: [[String]]
+    /// Who the catalog names, normalised: its sources — the teams — and
+    /// everyone credited with a song. A title that is one of these is a
+    /// person's name on a video, not a song (knows).
+    private let people: Set<String>
 
     init(data: Data) throws {
         let file = try JSONDecoder().decode(File.self, from: data)
@@ -296,6 +300,11 @@ struct SongCatalog {
         byTitle = titles
         byEnglish = english
         searchKeys = file.songs.map { $0.names.map(Self.key) }
+        var named = Set(file.sources.flatMap { [$0.name, $0.short].compactMap { $0 } }.map(Self.key))
+        for song in file.songs {
+            for person in (song.by ?? []) + (song.translated ?? []) { named.insert(Self.key(person)) }
+        }
+        people = named
     }
 
     static let resource = "song-catalog"
@@ -415,6 +424,21 @@ struct SongCatalog {
             }
         }
         return nil
+    }
+
+    /// Whether a title is one of the catalog's songs by its own words —
+    /// its title, a second title or its English one, whole. Not a piece of
+    /// it and not a hymn number: for telling the song from the rest of a
+    /// video's title (SongSearchSuggestions.isKnownSong), where a piece
+    /// that happens to be a song's name is the mistake to avoid.
+    ///
+    /// And not a name the catalog knows as a person's or a team's: a few
+    /// came in as songs from album listings (「김도현」, 「제이어스」), and
+    /// on a video's title a name is who sings.
+    func knows(_ title: String) -> Bool {
+        let whole = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !people.contains(Self.key(whole)) else { return false }
+        return lookUp(whole, how: nil) != nil
     }
 
     private func lookUp(_ text: String, how forced: How?) -> Match? {

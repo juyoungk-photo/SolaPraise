@@ -113,6 +113,12 @@ enum CheckSongCatalog {
         }
         func id(_ title: String) -> String? { catalog.match(title)?.song.id }
         let first0 = catalog.song("c0001")!
+        // What a video's title is read against: a song by its own words,
+        // whole — and never a name the catalog credits, though an album
+        // listing once brought one in as a song.
+        expect(catalog.knows(first0.title) && catalog.knows(" \(first0.title) "), "the catalog knows a song by its title")
+        expect(!catalog.knows("홍길동"), "a credited name is not a song a title could be read as")
+        expect(!catalog.knows("\(first0.title) (어느 팀)"), "nor a title with more beside it: the reader cuts that away first")
         func how(_ title: String) -> SongCatalog.How? { catalog.match(title)?.how }
 
         // Spacing, punctuation and case are not the song.

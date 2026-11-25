@@ -317,6 +317,21 @@ enum CheckSongIndex {
             expect(SongIndex.songParts(title, channel: "어느 팀").isEmpty,
                    "「\(title)」 is not a song: \(SongIndex.songParts(title, channel: "어느 팀"))")
         }
+        for title in ["어느 가수와 함께 읽는 시편 (23편)", "새 노래 모음 1 | New Songs 1 | Full Album | 어느 팀",
+                      "어느 팀 라방 11 \"잠시 다녀오겠습니다\"", "부산의 예배자들을 초청합니다"] {
+            expect(SongIndex.songParts(title, channel: "어느 팀").isEmpty,
+                   "「\(title)」 is not a song: \(SongIndex.songParts(title, channel: "어느 팀"))")
+        }
+        // A title the catalog has is not judged by how it ends — but a
+        // theme with a colon is no song for being listed as one.
+        SongSearchSuggestions.isKnownSong = { ["거기너있었는가", "말씀:광야에서"].contains(SongSearchSuggestions.normalised($0)) }
+        expect(SongIndex.songParts("Window Session '거기 너 있었는가'", channel: "어느 가수") == ["거기 너 있었는가"],
+               "a known hymn that ends as a question is a song: \(SongIndex.songParts("Window Session '거기 너 있었는가'", channel: "어느 가수"))")
+        expect(SongIndex.isSentence("말씀 : 광야에서", known: true), "a theme with a colon is not a song, known or not")
+        SongSearchSuggestions.isKnownSong = nil
+        expect(SongIndex.songParts("Window Session '거기 너 있었는가'", channel: "어느 가수").isEmpty,
+               "and unknown, a title that ends as a question is still a caption")
+        expect(SongIndex.isServicePart("나가사와 타카후미 목사"), "a guest by a longer name is not a song")
         // An event's name beside a song, and words that only look alike.
         for (title, song) in [("새벽의 노래 | Morning Song | 2026 여름 Conference", "새벽의 노래"),
                               ("01 바람의 기도 | 새노래배우기ㅣ여름캠프2026", "바람의 기도"),
