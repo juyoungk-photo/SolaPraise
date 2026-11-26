@@ -341,6 +341,7 @@ struct CheckSongSuggestions {
             // A song the catalog has in English, standing first.
             ("green hill - 내니 두려워말아라", "어느 공장", ["green hill"]),
             ("푸른 들 / GREEN HILL - 하늘워십", "하늘워십", ["푸른 들"]),
+            ("👑 오직 주만이 내 삶의 노래이십니다 | Green Hill", "어느 뮤직", ["Green Hill"]),
             // Across a slash and across commas.
             ("[SKY Worship] 모르는 노래 하나 / 푸른 언덕", "Sky Worship", ["모르는 노래 하나", "푸른 언덕"]),
             ("푸른 언덕, 아침 / Green Hill, Morning l SKY WORSHIP X 한밤의 노래", "Sky Worship", ["푸른 언덕", "아침"]),

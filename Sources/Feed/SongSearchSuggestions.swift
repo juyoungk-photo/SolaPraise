@@ -292,10 +292,12 @@ enum SongSearchSuggestions {
         // album 「다른 버전」.
         // — except a song the catalog has, standing first, where it has
         // none of the Korean: 「shalom - 내니 두려워말아라」 is 「shalom」.
+        // Or standing after a headline: 「👑 문구 | Trust In God」.
         if let firstKorean = candidates.filter(isKorean).map(\.position).min() {
             let koreanKnown = candidates.contains { isKorean($0) && $0.known }
             candidates.removeAll {
-                hangulShare(of: $0.text) < 0.2 && !($0.known && !koreanKnown && $0.position < firstKorean)
+                hangulShare(of: $0.text) < 0.2
+                    && !($0.known && !koreanKnown && ($0.position < firstKorean || opensWithHeadline))
             }
         }
         if opensWithHeadline, let first = candidates.map(\.position).min(),
