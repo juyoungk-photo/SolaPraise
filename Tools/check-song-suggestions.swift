@@ -267,13 +267,56 @@ struct CheckSongSuggestions {
             ("SKY SONG | 케이어스 K-US | 2026 (KOR / ENG)", "K-US Ministry", ["SKY SONG"]),
             // A name with 「가사」 in it is not the word.
             ("나가사와의 노래 | 하늘워십", "하늘워십", ["나가사와의 노래"]),
+            // What stands in brackets is not cut in the middle.
+            ("고요한 들판 (Full band ver - Solo.길동) - ep.8 가나 교회", "배달 프로젝트", ["고요한 들판"]),
+            ("고요한 들판 [곡. 홍길동 / 바이올린. 김가나 / 노래. 이다라] - 하늘워십 (SKYWORSHIP)", "하늘워십SkyWorship", ["고요한 들판"]),
+            ("[사순절 연주] 고요한 들판    (하늘 정규 6집 /      Pf. Quiet'Own)", "하늘선교단", ["고요한 들판"]),
+            ("고요한 들판 | Quiet Field [하늘시아 | skysia]", "SKYSIA 하늘시아", ["고요한 들판"]),
+            // A quoted album inside the brackets is not the song.
+            ("고요한 들판 (홍길동 3집 \"오늘,아침\")", "홍길동 공식 유튜브", ["고요한 들판"]),
+            // Who made the video, and who else sings.
+            ("[MV] 고요한 들판 (Quiet Field) by. 하늘워십(Sky Worship)", "하늘워십SkyWorship", ["고요한 들판"]),
+            ("고요한 들판 by.하늘워십 (SKYWORSHIP)", "하늘워십SkyWorship", ["고요한 들판"]),
+            ("[MV, Chord Video] 고요한 들판 feat.홍길동 (Quiet Field)", "하늘워십SkyWorship", ["고요한 들판"]),
+            // 「가수 - 곡」: one short word, then a title of several words.
+            ("[4k] 길동 - 고요한 들판  |  배달 프로젝트 Ep.23 - 가나 다라교회", "배달 프로젝트", ["고요한 들판"]),
+            // — not across a bar, and not before one word.
+            ("소원 | 고요한 들판 | 하늘워십", "하늘워십", ["소원"]),
+            ("소원 - 길동", "어느 채널", ["소원"]),
+            // A Korean title in brackets beside the English one.
+            ("Quiet Field (고요한 들판) - 식탁워십 Table Worship", "TABLE WORSHIP", ["고요한 들판"]),
+            ("Quiet Field (한국어 공식 번안)", "어느 채널", ["Quiet Field"]),
+            ("고요한 들판 / QUIET FIELD (어느 미니스트리) - 하늘워십", "하늘워십", ["고요한 들판"]),
+            // 「 _」 separates; 「인도_ 누구」 does not become a song.
+            ("[worship session] 고요한 들판 _ Live remix Version", "어느 공장", ["고요한 들판"]),
+            ("2026_1001ㅣ하늘목요예배ㅣ인도_ 홍길동", "하늘워십", []),
+            // An emoji drawn as a symbol separates too.
+            ("고요한 들판 ✝ 지나간 것은 지나갔네 (새 아침으로)", "어느 뮤직", ["고요한 들판"]),
+            // A title that opens with an emoji opens with a headline.
+            ("🔥 \"온 들판이 주를 노래하네\" | 고요한 들판", "어느 뮤직", ["고요한 들판"]),
+            ("👑 주의 사랑은 영원히 나를 붙드십니다 | 고요한 들판", "어느 뮤직", ["고요한 들판"]),
+            // Across a slash, a title of several words is the next song.
+            ("[SKY Worship] 고요한 들판 / 새 아침의 노래", "Sky Worship", ["고요한 들판", "새 아침의 노래"]),
+            ("고요한 들판 / QUIET FIELD - 하늘워십", "하늘워십", ["고요한 들판"]),
+            ("고요한 들판 | 묵상 / 기도에 어울리는 찬양 - Quiet Field (가사포함)", "어느 찬송", ["고요한 들판"]),
+            // How it is played, what it is for, hashtags left in the title.
+            ("고요한 들판 라이브(guitar solo 홍길동)", "어느 채널", ["고요한 들판"]),
+            ("고요한 들판 피아노 ver 🎹 | ccm 피아노 찬양 연주", "하늘선교단", ["고요한 들판"]),
+            ("고요한 들판 MR(반주음악) 교회에서 자유롭게 사용하세요.", "어느 채널", ["고요한 들판"]),
+            ("고요한 들판 #하늘 #노래 #ccm#어느특집", "하늘선교단", ["고요한 들판"]),
+            ("찬양Live 고요한 들판 - 홍길동 (with.김가나,이다라)", "홍길동", ["고요한 들판"]),
+            // People by what they do; who sings with whom; a gathering.
+            ("노래 - Part2. 이야기 /  홍길동 작곡가", "어느 채널", ["노래"]),
+            ("홍길동 x 하늘플로우 (SKYFLOW) _고요한 들판 Quiet Field", "어느 공장", ["고요한 들판"]),
+            ("[MV] Masterpiece | 아침을 여는 모임 by.하늘워십 (SKYWORSHIP)", "하늘워십SkyWorship", ["Masterpiece"]),
         ] {
             check("「\(title)」 is \(want)", read(title, channel) == want, "got \(read(title, channel))")
         }
 
         // Where songs are known apart from the video (the catalog), the
         // known one is the song.
-        let knownSongs = Set(["푸른 언덕", "바람의 기도", "시편 139편"].map(SongSearchSuggestions.normalised))
+        let knownSongs = Set(["푸른 언덕", "바람의 기도", "시편 139편", "아침", "Green Hill", "주님의 선하심", "rise", "shout",
+                              "Solus Verbum: 푸른 언덕"].map(SongSearchSuggestions.normalised))
         SongSearchSuggestions.isKnownSong = { knownSongs.contains(SongSearchSuggestions.normalised($0)) }
         for (title, channel, want) in [
             ("기타 한 대로 경쾌하게 - 푸른 언덕", "어느 찬송", ["푸른 언덕"]),
@@ -285,6 +328,30 @@ struct CheckSongSuggestions {
             ("모르는 노래 + 푸른 언덕 + 또 모르는 노래 - 하늘워십", "하늘워십", ["모르는 노래", "푸른 언덕", "또 모르는 노래"]),
             // Its English title beside it is the same song, not a second.
             ("푸른 언덕 | Green Hill | 하늘워십", "하늘워십", ["푸른 언덕"]),
+            // 「곡-가수」: after a tight hyphen stands the singer, though
+            // the catalog has a song of that name.
+            ("서곡-아침 Prologue", "어느 노래공방", ["서곡"]),
+            ("푸른 언덕-바람의 기도 (Shout) |  배달 프로젝트", "배달 프로젝트", ["푸른 언덕", "바람의 기도"]),
+            // Known by the name in its brackets: this part is the song.
+            ("길동 - 그린힐 (Green Hill)  |  배달 프로젝트", "배달 프로젝트", ["그린힐"]),
+            // The Korean title in brackets, though it reads as two names.
+            ("[예배실황] Wind Prayer (주님의 선하심) - 길동  |  Welcome Day", "배달 프로젝트", ["주님의 선하심"]),
+            ("[입례 ] (푸른 언덕) | SKYLOVE 하늘러브 - 식탁워십 Table Worship", "TABLE WORSHIP", ["푸른 언덕"]),
+            ("어느팀 ' (아침)' ()", "어느팀 Official", ["아침"]),
+            // A song the catalog has in English, standing first.
+            ("green hill - 내니 두려워말아라", "어느 공장", ["green hill"]),
+            ("푸른 들 / GREEN HILL - 하늘워십", "하늘워십", ["푸른 들"]),
+            // Across a slash and across commas.
+            ("[SKY Worship] 모르는 노래 하나 / 푸른 언덕", "Sky Worship", ["모르는 노래 하나", "푸른 언덕"]),
+            ("푸른 언덕, 아침 / Green Hill, Morning l SKY WORSHIP X 한밤의 노래", "Sky Worship", ["푸른 언덕", "아침"]),
+            ("봄, 그 바람 l SKY WORSHIP", "Sky Worship", ["봄, 그 바람"]),
+            // An album of two words, each of them some song's name.
+            ("02 Keep on Running | 케이어스 K-US | RISE, Shout (KOR / ENG Sub)", "K-US Ministry", ["Keep on Running"]),
+            // The quoted words name the concert; the catalog has the song.
+            ("하늘 / 푸른 언덕 / 어느 평화를 위한 릴레이 콘서트 \"샬롬! 가나다\"", "하늘선교단", ["푸른 언덕"]),
+            // A theme with a colon is not the song, though the catalog
+            // took it for one.
+            ("What I Know (Some Worship) | 2026 Some Conference | Solus Verbum: 푸른 언덕", "어느 컨퍼런스", ["What I Know"]),
         ] {
             check("known: 「\(title)」 is \(want)", read(title, channel) == want, "got \(read(title, channel))")
         }

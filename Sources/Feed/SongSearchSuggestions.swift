@@ -155,34 +155,81 @@ enum SongSearchSuggestions {
         // 「찬송가 543장 | '어려운 일 당할 때' 피아노 찬송가 연주」.
         // Cleaned as any part is: 「'곡 (with. 누구)' Live Clip」 is the
         // song, not the song and its guest.
+        var quotedSong: String?
         if let quoted = quotedTitle(in: text), !isPackaging(quoted, team: team) {
             var hymn = false
             let song = cleanPart(quoted, hymn: &hymn)
-            if song.count >= 2, !isPackaging(song, team: team) { return [song] }
-            // 「'… (영원한 찬미)'」: the Korean title in parentheses, beside
-            // one in another script that is read out before this.
-            if song.count < 2, let inner = quoted.range(of: #"\(([^)]*\p{Hangul}[^)]*)\)"#, options: .regularExpression) {
-                let korean = cleanPart(String(quoted[inner].dropFirst().dropLast()), hymn: &hymn)
-                if korean.count >= 2, !isPackaging(korean, team: team) { return [korean] }
+            // 「'… (영원한 찬미)'」, 「'愛 (사랑)'」: the Korean title in
+            // parentheses, beside one in another script.
+            let korean = asides(in: quoted).map { cleanPart($0, hymn: &hymn) }
+                .first { hangulShare(of: $0) >= 0.6 && $0.count >= 2 && !isPackaging($0, team: team) }
+            if song.count >= 2, hangulShare(of: song) >= 0.5 || korean == nil, !isPackaging(song, team: team) {
+                quotedSong = song
+            } else if let korean {
+                quotedSong = korean
             }
         }
 
+        // A title that opens with an emoji opens with a headline — a line
+        // of the song, or what to feel — and the song comes after the bar:
+        // 「🔥 "할렐루야 우리 왕 다스리네" | 영원히 주님만」.
+        let opensWithHeadline = text.trimmingCharacters(in: .whitespaces).first.map(isEmoji) ?? false
+
         /// `plain` is the score without what the catalog adds: for a
         /// medley's other songs, which need not be known to be sung.
-        struct Candidate { let text: String; let score: Int; let plain: Int; let position: Int; let medley: Int; let known: Bool }
+        struct Candidate {
+            let text: String
+            var score: Int
+            let plain: Int
+            let position: Int
+            let medley: Int
+            var known: Bool
+            /// Shared by parts that stand around a slash: 「A / B」.
+            let group: Int
+            let join: Character
+        }
         var candidates: [Candidate] = []
-        for (position, rawPart) in parts(of: text).enumerated() {
-            let part = rawPart.precomposedStringWithCompatibilityMapping
+        for (position, titlePart) in joinedParts(of: text).enumerated() {
+            let part = titlePart.text.precomposedStringWithCompatibilityMapping
             // 「A + B」 and 「A · B」: songs sung one after another.
-            let medley = part.replacingOccurrences(of: " · ", with: " + ").components(separatedBy: " + ")
+            var medley = part.replacingOccurrences(of: " · ", with: " + ").components(separatedBy: " + ")
+            // 「A, B」 too, where the catalog has each and not the two as
+            // one: 「샬롬, 축복」. 「봄, 그 바람」 is one song.
+            if medley.count == 1, let songs = commaSongs(in: part) { medley = songs }
             for (medleyIndex, whole) in medley.enumerated() {
-                // A part that is all one bracket is what is in it: 「가수
-                // - (곡)」, beside a title in another script.
+                let inBrackets = asides(in: whole)
+                var hymn = false
                 var piece = whole
-                if hangulShare(of: whole) >= 0.5,
-                   let all = whole.range(of: #"^\s*[\[【(]([^\]】)]*)[\]】)]\s*$"#, options: .regularExpression) {
-                    piece = String(whole[all]).trimmingCharacters(in: CharacterSet(charactersIn: " []【】()"))
+                var asideKnown = false
+                if withoutAsides(whole).isEmpty {
+                    // A part that is all brackets is what is in them: 「가수
+                    // - (곡)」, beside a title in another script; of several,
+                    // 「[입례] (곡)」, the one that is a song.
+                    if let known = inBrackets.first(where: {
+                        let inner = cleanPart($0, hymn: &hymn)
+                        return isKnown(inner) && !isPackaging(inner, team: team)
+                    }) {
+                        piece = known
+                    } else if inBrackets.count == 1, hangulShare(of: whole) >= 0.5 {
+                        piece = inBrackets[0]
+                    }
+                    // 「[곡 / English Title]」.
+                    piece = piece.components(separatedBy: " / ").first ?? piece
+                } else if hangulShare(of: cleanPart(whole, hymn: &hymn)) < 0.2,
+                          let korean = inBrackets.first(where: { isKoreanTitle($0, team: team) }) {
+                    // A Korean title in brackets beside one in English is
+                    // the song's name here: 「Goodness of God (주님의 선하심)」.
+                    piece = korean
+                } else {
+                    // 「프레이즈 (Praise)」: the catalog has it by the name
+                    // in the brackets. It says this part is the song; the
+                    // name read out stays the one outside.
+                    asideKnown = inBrackets.contains {
+                        let inner = cleanPart($0, hymn: &hymn)
+                        return inner.count >= 2 && isKnown(inner)
+                    }
                 }
+                hymn = false
                 // Judged without its bracketed tag: 「[주사평] 은혜 아니면」 is
                 // the song with the team's tag in front, not the team.
                 //
@@ -191,18 +238,19 @@ enum SongSearchSuggestions {
                 // thrown out whole for the singer in its parentheses — every
                 // song of that channel — and 「마음의 예배 the Heart of
                 // Worship」 for the word 「worship」.
-                let outside = piece.replacingOccurrences(of: #"[\[【(][^\]】)]*[\]】)]"#, with: " ",
-                                                        options: .regularExpression)
-                    .trimmingCharacters(in: .whitespaces)
-                var hymn = false
+                let outside = withoutAsides(piece)
                 let song = cleanPart(piece, hymn: &hymn)
                 let korean = hangulShare(of: song) >= 0.5
                 guard korean || !isPackaging(outside.isEmpty ? piece : outside, team: team) else { continue }
+                let known = isKnown(song)
                 // A song title has no digits once its hymn and track
                 // numbers are gone; 「27년 1/28」 is a date.
-                // — unless the catalog has it so: 「시편 139편」.
-                guard song.count >= 2, hangulShare(of: song) >= 0.5 || song.count >= 4,
-                      song.rangeOfCharacter(from: .decimalDigits) == nil || isKnown(song),
+                // — unless the catalog has it so: 「시편 139편」. One
+                // syllable is a title only where the catalog has it: 「길」.
+                guard song.count >= 2 || known, hangulShare(of: song) >= 0.5 || song.count >= 4,
+                      song.rangeOfCharacter(from: .decimalDigits) == nil || known,
+                      // 「Solus Christus: 예수 그리스도」 is a theme.
+                      !song.contains(": "), !song.contains(" : "),
                       !isPackaging(song, team: team) else { continue }
                 let key = normalised(song)
                 guard !key.isEmpty else { continue }
@@ -211,17 +259,30 @@ enum SongSearchSuggestions {
                 if !firstLine.isEmpty, firstLine.hasPrefix(key) || key.hasPrefix(firstLine) { score += 3 }
                 if hymn { score += 3 }
                 if hangulShare(of: song) >= 0.7 { score += 1 }
-                // A song the catalog has is the song, whatever else the
-                // title says — a headline, a singer, a season.
-                let known = isKnown(song)
-                if known { score += 5 }
                 // A name in the credits is a person, not a song: 「범키」,
                 // 「간미연」. Only short, single-word parts — a real title
                 // can appear in a credit line as 「곡: 은혜」.
                 if !song.contains(" "), song.count <= 4,
                    credits.contains(where: { $0.contains(key) }) { score -= 6 }
-                candidates.append(Candidate(text: song, score: score, plain: score - (known ? 5 : 0),
-                                            position: position, medley: medleyIndex, known: known))
+                // A song the catalog has is the song, whatever else the
+                // title says — a headline, a singer, a season.
+                let counted = known || asideKnown
+                candidates.append(Candidate(text: song, score: score + (counted ? 5 : 0), plain: score,
+                                            position: position, medley: medleyIndex, known: counted,
+                                            group: titlePart.group, join: titlePart.join))
+            }
+        }
+        let isKorean: (Candidate) -> Bool = { hangulShare(of: $0.text) >= 0.5 }
+        // 「곡-가수」: a hyphen set tight between Korean words has the song
+        // before it — every one of a real feed's did. What stands after
+        // is the singer or the kind, though the catalog has a song of that
+        // name: 「서시-부활」 is 서시, sung by 부활. Two songs the catalog
+        // has, 「곡-곡」, are still a medley.
+        for index in candidates.indices where candidates[index].join == "~" && candidates[index].known {
+            let before = candidates[index].position - 1
+            if candidates.contains(where: { $0.position == before && isKorean($0) && !$0.known }) {
+                candidates[index].known = false
+                candidates[index].score = candidates[index].plain
             }
         }
         // A Korean song name beside Latin parts: the Latin is its English
@@ -229,19 +290,47 @@ enum SongSearchSuggestions {
         // YOU ARE HOLY | OPEN WORSHIP | Sustaining Grace」 opened its
         // description with the album, and the first-line bonus made the
         // album 「다른 버전」.
-        if candidates.contains(where: { hangulShare(of: $0.text) >= 0.5 }) {
-            candidates.removeAll { hangulShare(of: $0.text) < 0.2 }
+        // — except a song the catalog has, standing first, where it has
+        // none of the Korean: 「shalom - 내니 두려워말아라」 is 「shalom」.
+        if let firstKorean = candidates.filter(isKorean).map(\.position).min() {
+            let koreanKnown = candidates.contains { isKorean($0) && $0.known }
+            candidates.removeAll {
+                hangulShare(of: $0.text) < 0.2 && !($0.known && !koreanKnown && $0.position < firstKorean)
+            }
         }
-        guard let best = candidates.max(by: { a, b in
+        if opensWithHeadline, let first = candidates.map(\.position).min(),
+           candidates.contains(where: { $0.position > first }) {
+            quotedSong = nil
+            for index in candidates.indices where candidates[index].position == first && !candidates[index].known {
+                candidates[index].score -= 2
+            }
+        }
+        let top = candidates.max(by: { a, b in
             a.score != b.score ? a.score < b.score
                 : (a.position != b.position ? a.position > b.position : a.medley > b.medley)
-        }) else { return [] }
+        })
+        // The quoted title, unless another part is a song the catalog has
+        // and the quoted words are not: 「팀 / 곡 / … 콘서트 "행사 이름"」.
+        if let quotedSong, !(top?.known == true && !isKnown(quotedSong)) { return [quotedSong] }
+        guard var best = top else { return [] }
+
+        // 「가수 - 곡」: one short word, a hyphen, then a title of several
+        // words, where the catalog has neither — 「범키 - 나의 하나님」.
+        // The word is the singer. Only across a hyphen: after a bar the
+        // longer part is as often the song's first line.
+        if !best.known, !best.text.contains(" "), best.text.count <= 3,
+           hangulShare(of: best.text) == 1, best.position == candidates.map(\.position).min(),
+           let next = candidates.first(where: { $0.position == best.position + 1 && $0.medley == 0 }),
+           next.join == "-", isKorean(next), next.text.split(separator: " ").count >= 2,
+           next.plain >= best.plain, !isNameList(next.text) {
+            best = next
+        }
 
         // Known songs in parts of their own are a medley written with
         // bars: 「갈보리 산 위에 | 만왕의 왕 내 주께서 | 2026 Conference」.
         // Korean titles only: an English one beside it is the same song.
         if best.known {
-            let songs = candidates.filter { $0.known && hangulShare(of: $0.text) >= 0.5 }
+            let songs = candidates.filter { $0.known && isKorean($0) }
                 .sorted { ($0.position, $0.medley) < ($1.position, $1.medley) }
             var seen = Set<String>()
             let titles = songs.map(\.text).filter { seen.insert(normalised($0)).inserted }
@@ -249,11 +338,63 @@ enum SongSearchSuggestions {
         }
 
         // The other songs of a medley ride along, in the order sung:
-        // 「A + B + C」 is three songs.
-        let together = candidates.filter {
-            $0.position == best.position && ($0.medley == best.medley || $0.plain >= best.plain - 1)
-        }.sorted { $0.medley < $1.medley }
-        return Array(together.prefix(4).map(\.text))
+        // 「A + B + C」 is three songs. And across a slash, 「A / B」, a
+        // Korean title of several words beside the song is the next song
+        // — the catalog need not have it; one word could be the singer.
+        let together = candidates.filter { other in
+            if other.position == best.position {
+                return other.medley == best.medley || other.plain >= best.plain - 1
+            }
+            return other.group == best.group && isKorean(best) && isKorean(other)
+                && (other.known || (other.text.split(separator: " ").count >= 2 && !isNameList(other.text)))
+                && other.plain >= best.plain - 1
+        }.sorted { ($0.position, $0.medley) < ($1.position, $1.medley) }
+        var seen = Set<String>()
+        return Array(together.map(\.text).filter { seen.insert(normalised($0)).inserted }.prefix(4))
+    }
+
+    /// What stands in brackets in a part, without the brackets.
+    static func asides(in text: String) -> [String] {
+        guard let regex = NSRegularExpression.cached(#"[\[【(]([^\[\]【】()]*)[\]】)]"#) else { return [] }
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
+            Range($0.range(at: 1), in: text).map { String(text[$0]).trimmingCharacters(in: .whitespaces) }
+        }.filter { !$0.isEmpty }
+    }
+
+    static func withoutAsides(_ text: String) -> String {
+        text.replacingOccurrences(of: #"[\[【(][^\]】)]*[\]】)]"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Whether what stands in brackets beside an English title is the
+    /// song's Korean name: one the catalog has, or several words that name
+    /// no person, team or kind — 「(주님의 선하심)」, not 「(작사 누구)」,
+    /// 「(한국어 공식 번안)」 or the one word 「(범키)」.
+    static func isKoreanTitle(_ aside: String, team: [String]) -> Bool {
+        var hymn = false
+        let song = cleanPart(aside, hymn: &hymn)
+        guard song.count >= 2, hangulShare(of: song) >= 0.8,
+              song.rangeOfCharacter(from: .decimalDigits) == nil,
+              !isPackaging(song, team: team),
+              aside.range(of: #"(?i)작사|작곡|편곡|원곡|인도|노래\.|곡\.|solo|feat|with"#, options: .regularExpression) == nil
+        else { return false }
+        // 「주님의 선하심」 reads as two names, each led by a surname; the
+        // catalog says it is a song.
+        return isKnown(song) || (song.split(separator: " ").count >= 2 && !isNameList(song))
+    }
+
+    /// 「A, B」 as the songs it lists — only where the catalog has every
+    /// one of them, and does not have the whole as one song.
+    static func commaSongs(in part: String) -> [String]? {
+        let outside = withoutAsides(part)
+        guard outside.contains(","), isKnownSong != nil else { return nil }
+        var hymn = false
+        let pieces = outside.components(separatedBy: ",").map { cleanPart($0, hymn: &hymn) }
+        // Korean titles: 「ARISE, Shine」 is an album, and each word a song.
+        guard (2...4).contains(pieces.count),
+              pieces.allSatisfy({ $0.count >= 2 && hangulShare(of: $0) >= 0.5 && isKnown($0) }),
+              !isKnown(cleanPart(part, hymn: &hymn)) else { return nil }
+        return pieces
     }
 
     /// Whether a title is a song known apart from the video it is read out
@@ -265,43 +406,90 @@ enum SongSearchSuggestions {
     static func isKnown(_ title: String) -> Bool { isKnownSong?(title) ?? false }
 
     /// Cut at every separator teams put between the song and its packaging.
-    static func parts(of title: String) -> [String] {
-        var pieces = [title]
+    static func parts(of title: String) -> [String] { joinedParts(of: title).map(\.text) }
+
+    /// A part of a title, and what stood before it.
+    struct TitlePart {
+        let text: String
+        /// "/" a slash, "-" a spaced hyphen, "~" a hyphen set tight
+        /// between Korean words, "|" a bar or anything else.
+        let join: Character
+        /// Shared by parts that stand side by side around slashes.
+        let group: Int
+    }
+
+    static func joinedParts(of title: String) -> [TitlePart] {
+        // What stands in brackets is one aside, whatever is written in it
+        // — 「(Full band ver - Solo. 누구)」, 「[곡. 누구 / 피아노. 누구]」,
+        // 「[팀 | team]」 were cut in the middle, and half a bracket was
+        // read as the song. Set aside before cutting, put back after.
+        var asides: [String] = []
+        var text = title
+        if let regex = NSRegularExpression.cached(#"[\[【(][^\[\]【】()]*[\]】)]"#) {
+            let whole = text as NSString
+            var masked = "", last = 0
+            for match in regex.matches(in: text, range: NSRange(location: 0, length: whole.length)) {
+                masked += whole.substring(with: NSRange(location: last, length: match.range.location - last))
+                masked += "\u{E000}\(asides.count)\u{E001}"
+                asides.append(whole.substring(with: match.range))
+                last = match.range.location + match.range.length
+            }
+            text = masked + whole.substring(from: last)
+        }
+        // Each cut leaves a mark and what kind it was: B a bar, S a slash,
+        // H a hyphen, T a tight hyphen.
+        let mark = "\u{1F}"
         // 「ㅣ」 (the Hangul vowel) and a spaced 「l」/「I」 are used as bars;
         // " I " only counts in a Korean title, where it cannot be the word.
-        let separators = [" | ", "|", "｜", "ㅣ", " / ", " - ", " — ", " – ", " l "]
-        for separator in separators {
-            pieces = pieces.flatMap { $0.components(separatedBy: separator) }
+        // 「 _」 too: 「가수 _곡」, 「곡 _ Live」 — not 「인도_ 누구」.
+        for (separator, kind) in [(" | ", "B"), ("|", "B"), ("｜", "B"), ("ㅣ", "B"), (" / ", "S"),
+                                  (" - ", "H"), (" — ", "H"), (" – ", "H"), (" l ", "B"), (" _", "B")] {
+            text = text.replacingOccurrences(of: separator, with: mark + kind)
         }
         // A hyphen set tight between Korean words: 「광야-정동하」 is the
         // song and its singer, 「곡-반주음악」 the song and its kind.
-        pieces = pieces.flatMap { piece in
-            // Not inside brackets: 「곡 (원곡-누구)」 is one part.
-            piece.replacingOccurrences(of: #"(?<=\p{Hangul})\s?-\s?(?=\p{Hangul})(?![^(\[]*[)\]])"#, with: "\u{1F}", options: .regularExpression)
-                .components(separatedBy: "\u{1F}")
-        }
+        text = text.replacingOccurrences(of: #"(?<=\p{Hangul})\s?-\s?(?=\p{Hangul})"#, with: mark + "T",
+                                         options: .regularExpression)
         // " I " as a bar only after Korean: in 「나의 길이 되시네 He Is the
         // Path I Walk」 it is the word, and splitting there cut the English
         // title in half.
-        pieces = pieces.flatMap { piece in
-            piece.replacingOccurrences(of: #"(?<=[\p{Hangul})\]]) I "#, with: "\u{1F}", options: .regularExpression)
-                .components(separatedBy: "\u{1F}")
-        }
+        text = text.replacingOccurrences(of: #"(?<=[\p{Hangul})\]\x{E001}]) I "#, with: mark + "B",
+                                         options: .regularExpression)
         // An emoji between words separates too: 「오직 예수로 가슴 뛰는 삶 🧡
-        // 마커스목요예배」 is the song, then the service.
-        pieces = pieces.flatMap { piece in
-            var out: [String] = [], current = ""
-            for character in piece {
-                if character.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation }) {
-                    out.append(current); current = ""
-                } else {
-                    current.append(character)
+        // 마커스목요예배」 is the song, then the service. One drawn as a
+        // symbol as well — 「곡 ✝ 부제」, the heart of 「❤」.
+        var cut = ""
+        for character in text { cut += isEmoji(character) ? mark + "B" : String(character) }
+
+        var out: [TitlePart] = []
+        var group = 0
+        for (index, piece) in cut.components(separatedBy: mark).enumerated() {
+            var body = piece
+            var join: Character = "|"
+            if index > 0, let kind = piece.first {
+                join = kind == "S" ? "/" : kind == "H" ? "-" : kind == "T" ? "~" : "|"
+                body = String(piece.dropFirst())
+            }
+            if join != "/" { group += 1 }
+            if body.contains("\u{E000}") {
+                for (number, aside) in asides.enumerated() {
+                    body = body.replacingOccurrences(of: "\u{E000}\(number)\u{E001}", with: aside)
                 }
             }
-            out.append(current)
-            return out
+            body = body.trimmingCharacters(in: .whitespaces)
+            guard !body.isEmpty else { continue }
+            out.append(TitlePart(text: body, join: join, group: group))
         }
-        return pieces.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return out
+    }
+
+    /// An emoji, however it is drawn: 🧡, and ✝ or ❤ with or without the
+    /// selector that colours them (the song index strips it).
+    static func isEmoji(_ character: Character) -> Bool {
+        character.unicodeScalars.contains {
+            $0.properties.isEmojiPresentation
+                || ($0.properties.isEmoji && $0.value >= 0x2600 && $0.properties.generalCategory == .otherSymbol)
+        }
     }
 
     /// One part with its asides removed: brackets, track numbers, hymn
@@ -324,24 +512,37 @@ enum SongSearchSuggestions {
         text = text.replacingOccurrences(of: #"^\s*(?:track\s*)?#?\d{1,3}\s*[.)_:\-]?\s+"#,
                                          with: "", options: [.regularExpression, .caseInsensitive])
         // Packaging words inside the part.
+        // Not \b: 「찬양Live」 has no word boundary before 「Live」, and
+        // 「ver.」 kept its full stop, which kept the English title after it.
+        text = text.replacingOccurrences(of: #"(?i)^\s*찬양\s?live\s+(?=\S)"#, with: "", options: .regularExpression)
         text = text.replacingOccurrences(
-            of: #"(?i)\b(?:mr|inst|kor\s*sub|eng\s*sub|official|mv|m/v|lyrics?|live|ver\.?|version|acoustic|cover)\b|가사\s*포함|(?<!\p{Hangul})가사(?!\p{Hangul})|반주\s*음악|반주"#,
+            of: #"(?i)(?<![A-Za-z])(?:mr|inst|kor\s*sub|eng\s*sub|official|mv|m/v|m\.v\.?|lyrics?|live|version|ver\.?|acoustic|cover)(?![A-Za-z])|가사\s*포함|(?<!\p{Hangul})가사(?!\p{Hangul})|반주\s*음악|반주|교회에서 자유롭게 사용하세요|(?<!\p{Hangul})(?:일본어|영어|중국어)(?:\s*찬양)?(?!\p{Hangul})"#,
             with: " ", options: .regularExpression)
+        // Hashtags left in the middle of a title: 「곡 #팀#특집」.
+        text = text.replacingOccurrences(of: #"#[\p{L}_][\p{L}\p{N}_]*"#, with: " ", options: .regularExpression)
         // Emoji and symbols.
         text = String(text.unicodeScalars.filter {
             !($0.properties.isEmojiPresentation || $0.properties.generalCategory == .otherSymbol)
         }.map(Character.init))
-        // Who else sings, after a Korean title: 「곡 feat. 누구」.
-        text = text.replacingOccurrences(of: #"(?i)(?<=\p{Hangul})\s+(?:feat|ft|with)\.?\s.*$"#, with: "",
+        // Who else sings, after a Korean title: 「곡 feat. 누구」 — and who
+        // made the video: 「곡 by. 누구」.
+        text = text.replacingOccurrences(of: #"(?i)(?<=\p{Hangul})\s+(?:feat|ft|with)(?:\.\s*|\s+)\S.*$"#, with: "",
+                                         options: .regularExpression)
+        text = text.replacingOccurrences(of: #"(?i)(?<=\p{Hangul})\s+by(?:\.\s*|\s+)\S.*$"#, with: "",
                                          options: .regularExpression)
         // An English translation trailing a Korean title.
         if let range = text.range(of: #"(?<=\p{Hangul})[,\s]+[A-Za-z][A-Za-z0-9 ,'’!?.&]*$"#,
                                   options: .regularExpression) {
             text = String(text[..<range.lowerBound])
         }
-        return text
+        text = text
             .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+        // How it is played, after the title: 「곡 라이브」, 「곡 피아노」,
+        // 「곡 칼림바 찬양」.
+        return text.replacingOccurrences(
+            of: #"(?<=\p{Hangul})\s+(?:라이브|(?:피아노|칼림바|바이올린|통기타|첼로|오르간|플룻|색소폰)(?:\s*(?:찬양|연주|찬송가|버전))*)$"#,
+            with: "", options: .regularExpression)
     }
 
     /// Words that mark a part as the team, the event, or the format rather
@@ -351,14 +552,15 @@ enum SongSearchSuggestions {
         "목요예배", "주일예배", "수요예배", "금요예배", "새벽예배", "화요모임", "예배실황", "실황",
         "찬양팀", "컨퍼런스", "conference", "teaser", "티저", "camp", "캠프", "소식",
         "플레이리스트", "playlist", "연속 듣기", "연속듣기", "모음", "보컬 클래스",
-        "인도_", "인도:", "설교", "sermon", "정기예배", "구역예배", "집회", "full album", "콘서트", "concert"
+        "인도_", "인도:", "설교", "sermon", "정기예배", "구역예배", "집회", "full album", "콘서트", "concert",
+        "번안", "자막", "미니스트리", "ministry"
     ]
 
     /// A part that is one of these and nothing more names the occasion or
     /// the kind, not the song: 「찬양 - 행복」, 「고난주간 | 곡」, 「입례ㅣ곡」.
     private static let labels: Set<String> = [
         "찬양", "특송", "입례", "송영", "고난주간", "부활주일", "부활절", "성탄절", "추수감사절", "선공개", "신곡",
-        "라이브", "찬송가라이브"
+        "라이브", "찬송가라이브", "후기"
     ]
 
     static func isPackaging(_ part: String, team: [String]) -> Bool {
@@ -375,6 +577,13 @@ enum SongSearchSuggestions {
         // 「우리는 주의 교회」 is a song.
         if lower.range(of: #"\p{Hangul}교회$"#, options: .regularExpression) != nil,
            part.split(separator: " ").count <= 3 { return true }
+        // A gathering by its name: 「화요모임」, 「내일을 여는 모임」.
+        if joined.hasSuffix("모임") { return true }
+        // Who sings with whom: 「손경민 X 위미션」, 「누구x누구」.
+        if part.range(of: #"[\p{Hangul})]\s*[xX×]\s*\p{Hangul}|\s[xX×]\s"#, options: .regularExpression) != nil { return true }
+        // A person by what they do: 「김영범 작곡가」, 「박은총 목사」.
+        if part.range(of: #"(?:^|\s)\p{Hangul}{2,4}\s*(?:작곡가|작사가|목사|전도사|선교사|간사|교수|대표)님?$"#,
+                      options: .regularExpression) != nil { return true }
         // An episode, a date, a key, a run time.
         if lower.range(of: #"^ep\.?\s*\d|^\d{4}[-_.]|^20\d\d\b|^\d{1,2}\.\d{1,2}\.\d{2,4}|^[a-g][#b♭]?(?:-[a-g][#b♭]?)?\s*key$|^\d+\s*(시간|분)"#,
                        options: .regularExpression) != nil { return true }
@@ -429,16 +638,24 @@ enum SongSearchSuggestions {
     /// A title set in quotes inside a longer one — 「'어려운 일 당할 때'」,
     /// 「“은혜”」 — when it reads as a title: Korean, two characters or more.
     static func quotedTitle(in text: String) -> String? {
-        guard let regex = NSRegularExpression.cached(#"['‘"“「『]([^'’"”」』]{2,40})['’"”」』]"#),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              let range = Range(match.range(at: 1), in: text) else { return nil }
-        let inner = text[range].trimmingCharacters(in: .whitespaces)
-        // Korean by what is outside its brackets: 「'곡 (with. 누구)'」.
-        let outside = inner.replacingOccurrences(of: #"[\[【(][^\]】)]*[\]】)]"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
-        guard max(hangulShare(of: inner), hangulShare(of: outside)) >= 0.6,
-              inner.rangeOfCharacter(from: .decimalDigits) == nil else { return nil }
-        return inner
+        guard let regex = NSRegularExpression.cached(#"['‘"“「『]([^'’"”」』]{2,40})['’"”」』]"#) else { return nil }
+        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let whole = Range(match.range, in: text), let range = Range(match.range(at: 1), in: text) else { continue }
+            // Not one inside brackets: 「곡 (누구 3집 "앨범 이름")」 names
+            // the album there, and the song stands outside.
+            let before = text[..<whole.lowerBound]
+            let opened = before.filter { "[【(".contains($0) }.count
+            let closed = before.filter { "]】)".contains($0) }.count
+            guard opened <= closed else { continue }
+            let inner = text[range].trimmingCharacters(in: .whitespaces)
+            // Korean by what is outside its brackets, 「'곡 (with. 누구)'」,
+            // or by what is in them, 「'愛 (사랑)'」.
+            let shares = [inner, withoutAsides(inner)] + asides(in: inner)
+            guard shares.map(hangulShare).max() ?? 0 >= 0.6,
+                  inner.rangeOfCharacter(from: .decimalDigits) == nil else { return nil }
+            return inner
+        }
+        return nil
     }
 
     /// Which hymnal a title's number is in: 통일 or 새 — they number

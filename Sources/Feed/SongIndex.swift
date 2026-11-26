@@ -296,6 +296,10 @@ enum SongIndex {
                                          with: " ", options: .regularExpression)
         let split = PlanSongTitle.split(line, channel: channel)
         guard split.isRead else { return [] }
+        // Marked as the song's own release, it is a song though it reads
+        // as a question: 「가수 - 누가 주를 따라 섬기려는가 [Official Audio]」.
+        let official = raw.range(of: #"(?i)official\s*(?:audio|video|m/?v)|\[m/?v\]|lyric\s*video"#,
+                                 options: .regularExpression) != nil
         var parts: [String] = []
         for piece in split.title.components(separatedBy: "+") {
             // 「가나다 & 라마바」: two Korean titles; 「Me & You」 is one.
@@ -309,7 +313,7 @@ enum SongIndex {
                     .trimmingCharacters(in: .whitespaces)
                 // A song the catalog has is no caption, however it ends:
                 // 「거기 너 있었는가」.
-                guard !song.isEmpty, !isSentence(song, known: SongSearchSuggestions.isKnown(song)),
+                guard !song.isEmpty, !isSentence(song, known: official || SongSearchSuggestions.isKnown(song)),
                       !isServicePart(song), !parts.contains(song) else { continue }
                 parts.append(song)
             }
@@ -334,7 +338,12 @@ enum SongIndex {
     static func isAboutTheMinistry(_ title: String) -> Bool {
         if title.unicodeScalars.contains(where: { ministryMarks.contains($0.value) }) { return true }
         let lower = title.lowercased()
-        return ministryWords.contains { lower.contains($0) }
+        if ministryWords.contains(where: { lower.contains($0) }) { return true }
+        // 「메시지」 is a sermon — 「노래 메시지」 a song with a word to it.
+        if lower.range(of: #"(?<!노래 )메시지"#, options: .regularExpression) != nil { return true }
+        // A playlist is no one song, unless it names its songs: 「[고난주간
+        // Playlist] 곡+곡+곡」 is a medley.
+        return (lower.contains("playlist") || lower.contains("플레이리스트")) && !lower.contains("+")
     }
 
     /// 📢 📣 a notice, 🗣 someone speaking, 🎬 🎥 a film of the making.
@@ -346,7 +355,11 @@ enum SongIndex {
         "behind story", "behind the scene", "비하인드", "메이킹", "song story",
         "브이로그", "vlog", "챌린지", "전곡", "발매", "full album",
         // The Bible read aloud, a live chat, an invitation.
-        "함께 읽는", "라방", "coming soon", "초대합니다", "초청합니다", "추천요"
+        "함께 읽는", "라방", "coming soon", "초대합니다", "초청합니다", "추천요",
+        // A talk, a broadcast, a report, a lesson, a call for members, a
+        // rehearsal — and a list of songs, which is no one song.
+        "message", "방송", "사역보고", "recap", "tutorial", "튜토리얼", "응원법",
+        "노래이야기", "노래 이야기", "모집", "리허설", "new ep"
     ]
 
     /// What a set list names that is the service, not a song in it.

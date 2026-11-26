@@ -322,6 +322,37 @@ enum CheckSongIndex {
             expect(SongIndex.songParts(title, channel: "어느 팀").isEmpty,
                    "「\(title)」 is not a song: \(SongIndex.songParts(title, channel: "어느 팀"))")
         }
+        // A talk, a broadcast, a lesson, a call for members, a rehearsal,
+        // a list of songs — read as songs on real feeds (2026-11-25).
+        for title in ["[새벽] 어느 팀 Message | 새벽은 쌍방 - 김예시 목사",
+                      "2026 어느예배학교 5기를 모집합니다! 08.07-08.08 어느교회",
+                      "어느 팀 편파방송(보이는라디오)-세번째 이야기",
+                      "어느 팀 해외사역 2023 가나 투어 사역보고",
+                      "[여름캠프2025] RECAP VIDEO / 2025.7.31~8.2 어느대학교",
+                      "새벽의 노래 | 숨겨진 악기와 음색 | Official Tutorial",
+                      "노래이야기#1 - '새벽의 노래' 김예시 작곡가",
+                      "김예시 이예시 음악회 첫 리허설 _ 피아노 스케치 하기#1",
+                      "[어느 팀 | CCM PLAYLIST] 새벽에 기도하시는 분들을 위해",
+                      "2025 #어느정기예배 #새벽과아침 #메시지 김예시목사"] {
+            expect(SongIndex.songParts(title, channel: "어느 팀").isEmpty,
+                   "「\(title)」 is not a song: \(SongIndex.songParts(title, channel: "어느 팀"))")
+        }
+        // — but a playlist that names its songs is a medley, and a song
+        // with a word to it is a song.
+        expect(SongIndex.songParts("[고난주간 Playlist] 새벽의 노래+아침의 노래+저녁의 노래", channel: "어느 팀")
+                == ["새벽의 노래", "아침의 노래", "저녁의 노래"],
+               "a playlist of named songs is a medley: \(SongIndex.songParts("[고난주간 Playlist] 새벽의 노래+아침의 노래+저녁의 노래", channel: "어느 팀"))")
+        expect(SongIndex.songParts("[김예시의 노래 메시지] 새벽", channel: "김예시") == ["새벽"],
+               "「노래 메시지」 is a song: \(SongIndex.songParts("[김예시의 노래 메시지] 새벽", channel: "김예시"))")
+        // A series number inside brackets goes with its brackets.
+        expect(SongIndex.songParts("[찬송과 새벽 #54] 새벽의 노래 Where Dawn Is 통일찬송가 495장", channel: "어느 공장") == ["새벽의 노래"],
+               "a bracketed series is not part of the song: \(SongIndex.songParts("[찬송과 새벽 #54] 새벽의 노래 Where Dawn Is 통일찬송가 495장", channel: "어느 공장"))")
+        // Marked as the song's own release, a title that ends as a
+        // question is a song.
+        expect(SongIndex.songParts("김예시 - 누가 새벽을 따라 깨우려는가 [Official Audio]", channel: "김예시 song") == ["누가 새벽을 따라 깨우려는가"],
+               "an official audio is a song though it asks: \(SongIndex.songParts("김예시 - 누가 새벽을 따라 깨우려는가 [Official Audio]", channel: "김예시 song"))")
+        expect(SongIndex.songParts("누가 새벽을 따라 깨우려는가", channel: "어느 팀").isEmpty, "a bare question is still a caption")
+
         // A title the catalog has is not judged by how it ends — but a
         // theme with a colon is no song for being listed as one.
         SongSearchSuggestions.isKnownSong = { ["거기너있었는가", "말씀:광야에서"].contains(SongSearchSuggestions.normalised($0)) }

@@ -69,7 +69,10 @@ enum PlanSongTitle {
         // taken for the song. A title of hashtags only is read as they are;
         // a series number 「#35」 stays.
         if !text.trimmingCharacters(in: .whitespaces).hasPrefix("#") {
-            text = text.replacingOccurrences(of: #"(?<!\S)#(?!\d+(?!\S))[^\s#]+"#, with: " ", options: .regularExpression)
+            // — also inside its brackets: 「[찬송과 묵상 #54] 곡」 lost its
+            // closing bracket with the number, and the series stayed on
+            // the song.
+            text = text.replacingOccurrences(of: #"(?<!\S)#(?!\d+(?=$|[\s\])】]))[^\s#]+"#, with: " ", options: .regularExpression)
         }
         let songs = SongSearchSuggestions.songTitles(title: text, description: "", channel: channel)
         guard !songs.isEmpty else { return Parts(title: trimmed, hymn: hymn, meta: [], isRead: false) }
