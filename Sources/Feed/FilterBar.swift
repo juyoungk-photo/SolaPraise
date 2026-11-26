@@ -224,7 +224,11 @@ struct WorshipFeedFilters: View {
 /// right word in the title.
 enum WorshipLength: String, CaseIterable, Identifiable {
     /// 찬양곡 first: the usual, and the menu's top line (user, 2026-11-20).
-    case song, all, set
+    /// 소식·기타 last: what the channels put up that is no song — a
+    /// conference's invitation, an arrangement's tutorial, a sermon clip.
+    /// Out of the songs, and kept where they can be found (user,
+    /// 2026-11-25).
+    case song, all, set, news
 
     var id: String { rawValue }
 
@@ -233,6 +237,7 @@ enum WorshipLength: String, CaseIterable, Identifiable {
         case .song: return "찬양곡"
         case .all:  return "모든 길이"
         case .set:  return "긴 묶음"
+        case .news: return "소식·기타"
         }
     }
 
@@ -243,6 +248,7 @@ enum WorshipLength: String, CaseIterable, Identifiable {
         case .song: return "music.note"
         case .all:  return "square.grid.2x2"
         case .set:  return "music.note.list"
+        case .news: return "megaphone"
         }
     }
 
@@ -254,6 +260,9 @@ enum WorshipLength: String, CaseIterable, Identifiable {
         case .all:  return true
         case .song: return FeedFilter.isSongLength(seconds: seconds, title: title)
         case .set:  return (seconds ?? 0) > FeedFilter.longestSongSeconds
+        // Any length but a Short's: a Short is a song's clip, not news.
+        // Which of them is no song is the index's to say (LatestSong.others).
+        case .news: return (seconds ?? .max) > FeedFilter.shortsSeconds && !FeedFilter.saysShort(title)
         }
     }
 }

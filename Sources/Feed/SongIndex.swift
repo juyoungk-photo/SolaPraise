@@ -281,9 +281,16 @@ enum SongIndex {
     /// 「새벽의 노래+바람의 기도」 and 「새벽의 노래 & 바람의 기도」 are two. None for
     /// a part of the service (「광고」「축도」「곽○○ 목사」), a caption or a
     /// question, a dated meeting.
-    static func songParts(_ raw: String, channel: String?) -> [String] {
-        guard !isAboutTheMinistry(raw) else { return [] }
-        var line = String(String.UnicodeScalarView(raw.unicodeScalars.filter { !(0xFE00...0xFE0F).contains($0.value) }))
+    ///
+    /// - published: when the video went up, where it is one: a title that
+    ///   names a later year is about what is coming (isAhead).
+    static func songParts(_ raw: String, channel: String?, published: Date? = nil) -> [String] {
+        guard !isAboutTheMinistry(raw), !isAhead(raw, published: published) else { return [] }
+        // Written whole: some uploads spell their Korean in separate jamo,
+        // and nothing here took those for Korean — a whole album's lyric
+        // videos went unread.
+        let whole = raw.precomposedStringWithCanonicalMapping
+        var line = String(String.UnicodeScalarView(whole.unicodeScalars.filter { !(0xFE00...0xFE0F).contains($0.value) }))
         // A place in the service before the song: 「결단찬양 : 곡」「Ending. 곡」
         // 「축복. 곡」「결단찬양 곡」.
         line = line.replacingOccurrences(
@@ -346,6 +353,20 @@ enum SongIndex {
         return (lower.contains("playlist") || lower.contains("플레이리스트")) && !lower.contains("+")
     }
 
+    /// About what is coming, not a song sung: a title that names a year
+    /// after the one it went up in. 「다음세대, 이 시대를 위해 기도하다 |
+    /// 2027 … Conference」, uploaded in 2026, invites to the conference —
+    /// and reads exactly as 「곡 | 2026 Conference」 does, a song sung
+    /// there, uploaded after it. Every such title of a real feed was a
+    /// camp's or a conference's notice (22 of 4,427, 2026-11-25).
+    static func isAhead(_ title: String, published: Date?) -> Bool {
+        guard let published, let regex = NSRegularExpression.cached(#"(?<!\d)(20\d\d)(?!\d)"#) else { return false }
+        let year = Calendar(identifier: .gregorian).component(.year, from: published)
+        return regex.matches(in: title, range: NSRange(title.startIndex..., in: title)).contains { match in
+            Range(match.range(at: 1), in: title).flatMap { Int(title[$0]) }.map { $0 > year } ?? false
+        }
+    }
+
     /// 📢 📣 a notice, 🗣 someone speaking, 🎬 🎥 a film of the making.
     private static let ministryMarks: Set<UInt32> = [0x1F4E2, 0x1F4E3, 0x1F5E3, 0x1F3AC, 0x1F3A5]
 
@@ -359,7 +380,7 @@ enum SongIndex {
         // A talk, a broadcast, a report, a lesson, a call for members, a
         // rehearsal — and a list of songs, which is no one song.
         "message", "방송", "사역보고", "recap", "tutorial", "튜토리얼", "응원법",
-        "노래이야기", "노래 이야기", "모집", "리허설", "new ep"
+        "노래이야기", "노래 이야기", "모집", "리허설", "new ep", "정규앨범"
     ]
 
     /// What a set list names that is the service, not a song in it.
@@ -422,11 +443,12 @@ enum SongIndex {
     /// before the index is there, a video is judged by its title alone
     /// rather than shown raw: the notices and talks stood in the list for
     /// the seconds the index took, then vanished.
-    static func feedPlace(entry: String?, hasIndex: Bool, isSet: Bool, title: String, channel: String?) -> FeedPlace {
+    static func feedPlace(entry: String?, hasIndex: Bool, isSet: Bool, title: String, channel: String?,
+                          published: Date? = nil) -> FeedPlace {
         if let entry { return .song(entry) }
         if isSet { return .set }
         if hasIndex { return .left }
-        let parts = songParts(title, channel: channel)
+        let parts = songParts(title, channel: channel, published: published)
         return parts.isEmpty ? .left : .read(parts.joined(separator: " + "))
     }
 
@@ -533,7 +555,7 @@ enum SongIndex {
             // A title no song could be read out of — a dated meeting, a
             // notice, a sermon — is not a song, unless someone named it one.
             let parts = video.chosenTitle.map { $0.components(separatedBy: " + ") }
-                ?? songParts(video.title, channel: video.channel)
+                ?? songParts(video.title, channel: video.channel, published: video.published)
             guard !parts.isEmpty else { continue }
             if parts.count > 1 {
                 let ids = parts.compactMap { add($0).map { entries[$0].id } }
@@ -620,7 +642,7 @@ enum SongIndex {
                 guard let named = add(chosen) else { continue }
                 index = named
             } else {
-                let parts = songParts(video.title, channel: video.channel)
+                let parts = songParts(video.title, channel: video.channel, published: video.published)
                 guard parts.count == 1, let song = parts.first,
                       let known = slot(for: song) ?? (isKnownSong(song) ? add(song) : nil),
                       wholeBy[known, default: []].insert(video.channelId ?? video.channel ?? "").inserted

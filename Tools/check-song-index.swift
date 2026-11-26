@@ -353,6 +353,36 @@ enum CheckSongIndex {
                "an official audio is a song though it asks: \(SongIndex.songParts("김예시 - 누가 새벽을 따라 깨우려는가 [Official Audio]", channel: "김예시 song"))")
         expect(SongIndex.songParts("누가 새벽을 따라 깨우려는가", channel: "어느 팀").isEmpty, "a bare question is still a caption")
 
+        // About what is coming: a title naming a year after the one it
+        // went up in is the conference's invitation, not a song sung there.
+        let midMonth: (Int, Int) -> Date = { year, month in
+            Calendar(identifier: .gregorian).date(from: DateComponents(year: year, month: month, day: 15, hour: 12))!
+        }
+        let invitation = "다음 세대, 이 새벽을 위해 기도하다 | 2027 어느 Conference"
+        expect(SongIndex.songParts(invitation, channel: "어느 팀", published: midMonth(2026, 11)).isEmpty,
+               "a coming conference's invitation is not a song: \(SongIndex.songParts(invitation, channel: "어느 팀", published: midMonth(2026, 11)))")
+        expect(SongIndex.songParts("새벽의 노래 | 2026 어느 Conference", channel: "어느 팀", published: midMonth(2026, 11)) == ["새벽의 노래"],
+               "a song sung at this year's conference is a song")
+        expect(SongIndex.songParts("새벽의 노래 | 2025 어느 Conference", channel: "어느 팀", published: midMonth(2026, 2)) == ["새벽의 노래"],
+               "and one from last year's, uploaded since")
+        expect(!SongIndex.songParts(invitation, channel: "어느 팀").isEmpty, "with no upload date there is nothing to compare")
+        expect(SongIndex.feedPlace(entry: nil, hasIndex: false, isSet: false, title: invitation, channel: "어느 팀",
+                                   published: midMonth(2026, 11)) == .left, "the invitation is left out of the songs before the index too")
+        let coming = SongIndex.build(services: [], videos: [
+            .init(videoId: "inv", title: invitation, channel: "어느 팀", published: midMonth(2026, 11)),
+            .init(videoId: "sung", title: "새벽의 노래 | 2026 어느 Conference", channel: "어느 팀", published: midMonth(2026, 11)),
+        ])
+        expect(coming.entries.map(\.title) == ["새벽의 노래"], "the index takes the song and not the invitation: \(coming.entries.map(\.title))")
+
+        // A title written in separate jamo (as some uploads are) reads as
+        // the same title written whole.
+        let jamo = "어느팀 9집 '새벽의 노래' (가사)".decomposedStringWithCanonicalMapping
+        expect(SongIndex.songParts(jamo, channel: "어느팀 Official") == ["새벽의 노래"],
+               "a decomposed title reads as its composed one: \(SongIndex.songParts(jamo, channel: "어느팀 Official"))")
+        // A track of a numbered volume: 「9-2 곡」.
+        expect(SongIndex.songParts("9-2 새벽의 노래ㅣSome Instrumental Series Vol.9", channel: "어느 팀") == ["새벽의 노래"],
+               "a volume's track number is not the song: \(SongIndex.songParts("9-2 새벽의 노래ㅣSome Instrumental Series Vol.9", channel: "어느 팀"))")
+
         // A title the catalog has is not judged by how it ends — but a
         // theme with a colon is no song for being listed as one.
         SongSearchSuggestions.isKnownSong = { ["거기너있었는가", "말씀:광야에서"].contains(SongSearchSuggestions.normalised($0)) }

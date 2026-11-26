@@ -61,6 +61,7 @@ struct LatestSong: Identifiable {
             let group: String
             var read: String?
             switch place(video, entry: entry, hasIndex: hasIndex) {
+            // Not lost: they stand under 「소식·기타」 (others).
             case .left: left += 1; continue
             case .song(let id): group = id
             case .set: group = "v:" + video.videoId
@@ -89,6 +90,22 @@ struct LatestSong: Identifiable {
         return (songs, left)
     }
 
+    /// 소식·기타: the feed's videos that are no song and no set, newest
+    /// first, each as itself under its own title — what `from` leaves out.
+    @MainActor
+    static func others(_ videos: [CachedVideo], index: SongIndex.Built, limit: Int) -> [LatestSong] {
+        var indexed = Set<String>()
+        for entry in index.entries { indexed.formUnion(entry.videos) }
+        let hasIndex = !indexed.isEmpty
+        var out: [LatestSong] = []
+        for video in videos where !indexed.contains(video.videoId) {
+            guard case .left = place(video, entry: nil, hasIndex: hasIndex) else { continue }
+            out.append(LatestSong(video: video, title: video.title, key: nil, uploads: 1))
+            if out.count >= limit { break }
+        }
+        return out
+    }
+
     /// Where a video stands, remembered while there is no index: the list
     /// is drawn again with every row the refresh saves, and reading a
     /// title is several patterns.
@@ -97,13 +114,15 @@ struct LatestSong: Identifiable {
         let isSet = WorshipLength.set.matches(seconds: video.durationSeconds, title: video.title)
         if entry != nil || isSet || hasIndex {
             return SongIndex.feedPlace(entry: entry?.id, hasIndex: hasIndex, isSet: isSet,
-                                       title: video.title, channel: video.channelTitle)
+                                       title: video.title, channel: video.channelTitle,
+                                       published: video.publishedAt)
         }
         let key = video.title + "\u{1F}" + (video.channelTitle ?? "")
         if let known = readPlaces[key] { return known }
         let place = SongIndex.feedPlace(entry: nil, hasIndex: false, isSet: false,
-                                        title: video.title, channel: video.channelTitle)
-        if readPlaces.count > 2_000 { readPlaces.removeAll() }
+                                        title: video.title, channel: video.channelTitle,
+                                        published: video.publishedAt)
+        if readPlaces.count > 4_000 { readPlaces.removeAll() }
         readPlaces[key] = place
         return place
     }

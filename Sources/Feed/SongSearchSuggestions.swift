@@ -135,7 +135,9 @@ enum SongSearchSuggestions {
         // Live: it also turns the 「ㅣ」 teams use as a bar into a different
         // character, and 「은밀한 곳 조용한 곳에ㅣANOINTING CLIP」 stopped
         // splitting at all.
-        let text = title
+        // (The canonical mapping is another matter: it only writes
+        // separate jamo as whole syllables, which every test here needs.)
+        let text = title.precomposedStringWithCanonicalMapping
         let team = teamWords(channel: channel)
         let tags = hashtags(in: text + "\n" + description)
         let firstLine = description.components(separatedBy: .newlines)
@@ -147,6 +149,8 @@ enum SongSearchSuggestions {
         // Hashtag-only titles: 「#깨끗한손주옵소서 #giveuscleanhands」.
         if text.trimmingCharacters(in: .whitespaces).hasPrefix("#") {
             let words = text.split(separator: " ").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#")) }
+            // A date among the tags: 「#어디사역 #어느교회 260530」 is a visit.
+            if words.contains(where: { !$0.isEmpty && $0.allSatisfy(\.isNumber) }) { return [] }
             if let korean = words.first(where: { hangulShare(of: $0) > 0.5 }) { return [korean] }
             return words.first.map { [$0] } ?? []
         }
@@ -511,6 +515,8 @@ enum SongSearchSuggestions {
         text = text.replacingOccurrences(of: #"^.*?#\d{1,4}\s+(?=\S)"#, with: "", options: .regularExpression)
         // A leading track number: 「01. 은혜」, 「3) 주님」, 「#2 임재」,
         // 「Track 5 은혜」 — never a year or a hymn, both handled above.
+        // — and a volume's track, 「9-2 곡」.
+        text = text.replacingOccurrences(of: #"^\s*\d{1,2}-\d{1,2}\s+(?=\p{Hangul})"#, with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: #"^\s*(?:track\s*)?#?\d{1,3}\s*[.)_:\-]?\s+"#,
                                          with: "", options: [.regularExpression, .caseInsensitive])
         // Packaging words inside the part.

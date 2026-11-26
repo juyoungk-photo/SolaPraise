@@ -542,6 +542,8 @@ struct WorshipFeedView: View {
                     }
                     if lens != .latest {
                         lensContent
+                    } else if length == .news {
+                        newsList(feedVideos)
                     } else if !feedVideos.isEmpty {
                         // Songs, not thumbnails, and one bar that plays
                         // them all — LatestSongList.
@@ -574,7 +576,7 @@ struct WorshipFeedView: View {
                                 }
                             }
                             if latest.left > 0 {
-                                Text("곡이 아닌 영상 \(latest.left)개는 뺐습니다.")
+                                Text("곡이 아닌 영상 \(latest.left)개는 「소식·기타」에 있습니다.")
                                     .font(.dense(.caption))
                                     .foregroundStyle(.tertiary)
                             }
@@ -613,6 +615,38 @@ struct WorshipFeedView: View {
                 WorshipFilterRow(lens: $lens, draftCount: draft.titles.count,
                                  openFlow: { showsFlow = true })
             }
+        }
+    }
+
+    /// 소식·기타: what the channels put up that is no song and no set —
+    /// an invitation, a tutorial, a sermon clip — each under its own
+    /// title, played alone. One list for both devices, in the columns the
+    /// songs use.
+    @ViewBuilder
+    private func newsList(_ videos: [CachedVideo]) -> some View {
+        let others = LatestSong.others(videos, index: songIndex.built, limit: Self.browseCap)
+        if others.isEmpty {
+            Text("곡이 아닌 영상이 없습니다.")
+                .font(.dense(.footnote))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+        } else {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("집회 소식, 강의, 설교 클립처럼 곡이 아닌 영상입니다. 곡 목록과 렌즈에는 들어가지 않습니다.")
+                    .font(.dense(.caption))
+                    .foregroundStyle(.secondary)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 28, alignment: .top),
+                                         count: sizeClass == .regular ? 2 : 1),
+                          alignment: .leading, spacing: 12) {
+                    ForEach(others) { other in
+                        Button { play(other.video, in: [other.video]) } label: {
+                            LatestSongRow(song: other)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
         }
     }
 
@@ -1046,11 +1080,18 @@ struct WorshipFeedView: View {
             case .all: break
             case .song: if video.isUpcoming || video.broadcastRaw == "live" { return false }
             case .set: if video.isUpcoming { return false }
+            // 소식·기타 is where a notice belongs: the setting keeps
+            // them out of the songs, not out of here.
+            case .news: return true
             }
             // 안내 · 공지 · 예고편 out, as 설정 › 피드·찬양 검색 says.
             return !(skipsNotices && FeedFilter.isNotice(video.title))
-        }.prefix(Self.browseCap))
+        }.prefix(length == .news ? Self.newsReach : Self.browseCap))
     }
+
+    /// How far back 소식·기타 looks for what is no song: most of a feed
+    /// is songs, and the newest 120 videos hold a handful of anything else.
+    private static let newsReach = 800
 
     /// Enough to browse, finite by design. The feed still ends.
     private static let browseCap = 120
