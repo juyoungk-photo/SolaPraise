@@ -3,7 +3,8 @@
 //  SolaPraise
 //
 //  찬양's way of looking, pinned over the feed: every lens as a chip you
-//  can see and tap — 최신, 주제, 키, 빠르기, 자리, 찬송가, 부른 곡, 지도.
+//  can see and tap — 최신, 주제, 말씀, 키, 찬송가, CCC 예배, 카탈로그
+//  (SongIndex.Built.Lens.shown; 빠르기 and 자리 are down).
 //  What narrows the 최신 feed — its length and one channel or saved
 //  topic, each a menu — is a row of its own, under the pinned sets, just
 //  over the feed it narrows (WorshipFeedFilters).
@@ -66,7 +67,7 @@ struct WorshipFilterRow: View {
     /// The lens chips, then 담아 둔 곡 when there is any.
     @ViewBuilder
     private func lenses() -> some View {
-        ForEach(SongIndex.Built.Lens.allCases) { option in lensChip(option) }
+        ForEach(SongIndex.Built.Lens.shown) { option in lensChip(option) }
         if draftCount > 0 {
             Divider().frame(height: 18).padding(.horizontal, 2)
             Button(action: openFlow) {
@@ -87,7 +88,7 @@ struct WorshipFilterRow: View {
         return Button { lens = option } label: {
             HStack(spacing: 4) {
                 Image(systemName: option.symbol)
-                Text(option.rawValue)
+                Text(option.title)
                 if option == .catalog { BetaChip() }
             }
             .font(.dense(.caption2).weight(.medium))

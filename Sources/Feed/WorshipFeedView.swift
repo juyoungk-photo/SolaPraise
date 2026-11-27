@@ -161,6 +161,12 @@ struct WorshipFeedView: View {
                     openedSong = built.entries.max { (built.setsWith[$0.id]?.count ?? 0) < (built.setsWith[$1.id]?.count ?? 0) }
                 }
                 #endif
+                // A device left on a lens that is down (빠르기, 자리) opens
+                // on 최신: there is no chip to leave it by. However the lens
+                // came to be one — stored, or asked for at launch.
+                .onChange(of: lens, initial: true) { _, now in
+                    if !SongIndex.Built.Lens.shown.contains(now) { lens = .latest }
+                }
                 #if DEBUG
                 .onAppear {
                     if let query = DebugHarness.searchQuery { searchText = query }
@@ -416,7 +422,7 @@ struct WorshipFeedView: View {
         }
     }
 
-    /// 「부른 곡」's head: every song the team sang, latest first, as one
+    /// 「CCC 예배」's head: every song the team sang, latest first, as one
     /// queue — each song's first version, the feed's or a team's — and the
     /// worship playlists the team keeps.
     @ViewBuilder
@@ -463,7 +469,7 @@ struct WorshipFeedView: View {
                     thisWeek
 
                     // Pinned sets only. The worship playlists — what the
-                    // team sang, kept on YouTube — are in 「부른 곡」, under
+                    // team sang, kept on YouTube — are in 「CCC 예배」, under
                     // its own 「부른 찬양 이어 듣기」 (user, 2026-11-23).
                     if !pinnedVideos.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {

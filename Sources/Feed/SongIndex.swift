@@ -1000,14 +1000,26 @@ extension SongIndex.Built {
         /// The whole 새찬송가 by number and topic, sung or not: a hymn is
         /// chosen by what is in the hymnal, not by what the feed has.
         case hymns = "찬송가"
-        /// What the team sings — coming, often, resting, not yet. 「부른
-        /// 곡」, not 「팀 기억」 (user, 2026-11-20).
+        /// What the team sings — coming, often, resting, not yet. Shown
+        /// as 「CCC 예배」 (user, 2026-11-27; 「부른 곡」 since 11-20, 「팀
+        /// 기억」 before): see `title`.
         case memory = "부른 곡"
         /// The whole catalog: a pad between two axes whose flow the knobs
         /// join, and the hymnal, songbooks and teams' albums to look up
         /// (CatalogLensView). In place of Song Map (user, 2026-11-23).
         case catalog = "카탈로그"
         var id: String { rawValue }
+
+        /// The name on its chip. Not the raw value: that is what a device
+        /// has stored as the lens it was left on, and stays.
+        var title: String { self == .memory ? "CCC 예배" : rawValue }
+
+        /// The lenses there is a chip for, in order — for iPhone and iPad
+        /// alike. Two are down (user, 2026-11-27):
+        /// - 자리: 「현재 쓸모가 없으니 내리자」.
+        /// - 빠르기: 「현재 정보가 없으니」 — few songs have a 빠르기 yet.
+        ///   To come back when they do; its shelves are still made.
+        static let shown: [Lens] = allCases.filter { $0 != .slot && $0 != .tempo }
 
         var symbol: String {
             switch self {

@@ -133,7 +133,7 @@ struct LatestSong: Identifiable {
 /// 「▶ 새 찬양 이어 듣기」: every song of the list, one after another.
 struct LatestPlayBar: View {
     let count: Int
-    /// The 부른 곡 lens's bar says its own (user, 2026-11-23).
+    /// The CCC 예배 lens's bar says its own (user, 2026-11-23).
     var title = "새 찬양 이어 듣기"
     var order = "최신 순으로 계속"
 
