@@ -9,6 +9,7 @@
 //  and any of them can be removed.
 //
 
+import Combine
 import SwiftUI
 import SwiftData
 
@@ -78,7 +79,26 @@ struct HomeView: View {
     /// reading ahead in the QT should not move the psalm.
     @State private var qtDayOffset = 0
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @AppStorage("psalm.channelId") private var psalmChannelId = DefaultChannels.psalmAudioChannelId
+    /// The channel 시편 듣기 reads from, as its sheet's picker left it in
+    /// the defaults ("psalm.channelId").
+    ///
+    /// Read into state, not `@AppStorage`: that draws this whole screen
+    /// again at every write to the defaults, whatever the key — and the
+    /// quota ledger writes two for each call to YouTube while a feed comes
+    /// in (found in the 찬양 tab, 2026-11-27; here it was 39 drawings for
+    /// 40 writes of another key). The defaults are read again when they
+    /// change, and the state set only when the channel is another one.
+    @State private var psalmChannelId = HomeView.psalmChannelChosen
+
+    private static var psalmChannelChosen: String {
+        UserDefaults.standard.string(forKey: "psalm.channelId") ?? DefaultChannels.psalmAudioChannelId
+    }
+
+    private static let defaultsChanged = NotificationCenter.default
+        .publisher(for: UserDefaults.didChangeNotification)
+        .map { _ in () }
+        .receive(on: DispatchQueue.main)
+        .eraseToAnyPublisher()
     @State private var isFindingPsalm = false
     @State private var attemptedPsalmChannels: Set<String> = []
     @State private var autoFindTask: Task<Void, Never>?
@@ -300,6 +320,10 @@ struct HomeView: View {
             }
             .feedRefreshable { await refreshFeeds() }
             .onReceive(HomeVideos.saved) { lookAgainAtVideos() }
+            .onReceive(Self.defaultsChanged) {
+                let chosen = Self.psalmChannelChosen
+                if chosen != psalmChannelId { psalmChannelId = chosen }
+            }
             .task {
                 seedDefaultsIfEmpty()
                 removeObsoleteSearchCards()
