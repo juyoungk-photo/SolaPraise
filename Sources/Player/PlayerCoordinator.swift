@@ -110,6 +110,12 @@ final class PlayerCoordinator: NSObject, ObservableObject {
     /// unless someone paused it meanwhile (see pause() and the `state` event).
     private var playingWhenLeft = false
     private var wentToBackground = false
+    /// The page now loading was asked to start by itself (`autoplay=1`).
+    /// The embed sometimes ignores that and stops at its own big play
+    /// button — the song tapped in 찬양 waited for a second tap (user,
+    /// 2026-11-27, on the device; the simulator started it) — so `ready`
+    /// presses play itself when it was asked to and nothing has started.
+    private var startsByItself = false
 
     /// True when the failure is worth another attempt rather than a hand-off.
     @Published private(set) var canRetryLoad = false
@@ -371,8 +377,9 @@ final class PlayerCoordinator: NSObject, ObservableObject {
             // Serve over loopback HTTP so the frame has a real origin AND
             // sends a Referer. See LocalPlayerServer for why neither
             // loadHTMLString(baseURL:) nor loadSimulatedRequest is enough.
+            self.startsByItself = self.pendingAutoplay && self.resume == nil
             if let port,
-               let url = URL(string: "http://localhost:\(port)/player.html?v=\(videoId)&autoplay=\(self.pendingAutoplay && self.resume == nil ? 1 : 0)") {
+               let url = URL(string: "http://localhost:\(port)/player.html?v=\(videoId)&autoplay=\(self.startsByItself ? 1 : 0)") {
                 webView.load(URLRequest(url: url))
             } else {
                 self.loadFallback(videoId: videoId)
@@ -384,7 +391,7 @@ final class PlayerCoordinator: NSObject, ObservableObject {
         guard let webView else { return }
         webView.loadSimulatedRequest(
             URLRequest(url: URL(string: "https://www.youtube.com/embed")!),
-            responseHTML: PlayerPage.html(config: .init(videoId: videoId, autoplay: pendingAutoplay && resume == nil))
+            responseHTML: PlayerPage.html(config: .init(videoId: videoId, autoplay: startsByItself))
         )
     }
 
@@ -456,6 +463,22 @@ final class PlayerCoordinator: NSObject, ObservableObject {
                 #endif
                 self.serve(videoId: videoId)
             }
+        }
+    }
+
+    /// The page was asked to play by itself: if, a moment after `ready`,
+    /// it is still at the embed's play button (unstarted or cued), play —
+    /// once. Nothing is done when it has started, or when someone paused.
+    private func startIfStillWaiting() {
+        guard let id = loadedVideoId else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(800))
+            guard let self, self.loadedVideoId == id else { return }
+            guard self.state == .unstarted || self.state == .cued else { return }
+            #if DEBUG
+            print("[FocusPlayer] autoplay did not start — playing")
+            #endif
+            self.play()
         }
     }
 
@@ -1053,7 +1076,11 @@ extension PlayerCoordinator: WKScriptMessageHandler {
             if let d = body["duration"] as? Double { duration = d }
             if let resume {
                 self.resume = nil
+                startsByItself = false
                 pickUp(resume)
+            } else if startsByItself {
+                startsByItself = false
+                startIfStillWaiting()
             }
 
         case "state":
