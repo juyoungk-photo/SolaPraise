@@ -30,7 +30,7 @@ __pycache__/
 Resources/song-catalog.json
 Resources/song-catalog.json.part
 
-# The video index: the worship channels' song videos, made from listings
-# kept outside this repository by Tools/build-video-index.sh. Never commit it.
+# The worship channels' song videos, as they were kept before they went
+# into the catalog (Tools/build-video-index.sh). Never commit it.
 Resources/video-index.json
 Resources/video-index.json.part

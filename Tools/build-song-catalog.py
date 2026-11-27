@@ -22,6 +22,10 @@ Steps (Tools/build-song-catalog.sh runs all three):
   python3 -I Tools/build-song-catalog.py pages CONFIG > pages.tsv
   /tmp/catalog-heads pages.tsv > heads.jsonl      (Tools/catalog-page-heads.swift)
   python3 -I Tools/build-song-catalog.py build CONFIG [OUT]
+  python3 -I Tools/build-song-catalog.py videos CONFIG [OUT]
+      (the channels' videos, read again and put into the catalog as it
+       stands — Tools/build-video-index.sh; `build` puts in the ones last
+       read by itself)
 
 Sealed test pages (split.json) are not sent to OCR again; the titles read
 from them earlier are used as they were. Chords come from the Claude
@@ -2107,6 +2111,108 @@ def cmd_check_ids():
     print("all catalog id checks passed")
 
 
+# ---------------------------------------------------------------------------
+# The channels' videos (user, 2026-11-26: the video index is part of what
+# the catalog tracks, kept up the way the catalog is)
+#
+# Every upload of the app's worship channels is read to songs by the app's
+# own code, against the catalog (Tools/build-video-index.swift), and kept
+# beside the config: catalog/videos.json. Here it goes into the catalog —
+# whole, as its last key, and each song it names gets the ids of its
+# videos, newest first.
+#
+# Attached, never joined: a video's title names a song the catalog already
+# has, or stands in the list as a song two channels sing. It makes no two
+# songs one, so no id is lost to it (audit, 2026-11-25: read as mentions,
+# the uploads joined 41 pairs of songs by their second titles and took 13
+# ids with them).
+
+VIDEOS_KEY = "videos"
+
+
+def videos_path(config):
+    return at(config, config.get("videos", "catalog/videos.json"))
+
+
+def load_videos(config):
+    path = videos_path(config)
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        section = json.load(f)
+    if not isinstance(section, dict) or not isinstance(section.get("videos"), list) \
+            or not isinstance(section.get("songs"), list):
+        sys.exit(f"{path}: not the channels' videos")
+    return section
+
+
+def attach_videos(catalog, section):
+    """Puts the videos into a catalog: the list as its last key (the app
+    finds it from the end of the file, VideoIndex.section), and under each
+    song the ids of its videos, newest first. A song row names its catalog
+    song by id — through the aliases, for one that has merged since the
+    videos were read. Returns what happened, for the review."""
+    counts = Counter()
+    for song in catalog["songs"]:
+        song.pop(VIDEOS_KEY, None)
+    catalog.pop(VIDEOS_KEY, None)
+    if not section:
+        return counts
+    by_id = {song["id"]: song for song in catalog["songs"]}
+    aliases = catalog.get("aliases", {})
+    rows = section["videos"]
+    of = defaultdict(list)
+    for row in section["songs"]:
+        counts["songs read"] += 1
+        sid = row[6] if len(row) > 6 else ""
+        if not sid:
+            # Two channels sing it, or only a piece of its title is a song's.
+            counts["songs not named as a catalog song"] += 1
+            continue
+        sid = sid if sid in by_id else aliases.get(sid, "")
+        if sid not in by_id:
+            counts["songs whose id is gone"] += 1
+            continue
+        for place in row[5]:
+            if 0 <= place < len(rows) and place not in of[sid]:
+                of[sid].append(place)
+    for sid, places in of.items():
+        # Newest first; within a day, as the ids fall — as the list is.
+        places.sort(key=lambda place: (rows[place][3], rows[place][0]), reverse=True)
+        by_id[sid][VIDEOS_KEY] = [rows[place][0] for place in places]
+        counts["songs with videos"] += 1
+        counts["videos on songs"] += len(places)
+    counts["videos"] = len(rows)
+    catalog[VIDEOS_KEY] = section
+    return counts
+
+
+def write_catalog(catalog, out_path):
+    # Whole or not at all: the app bundles this file at its next build.
+    with open(out_path + ".part", "w", encoding="utf-8") as f:
+        json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(out_path + ".part", out_path)
+
+
+def default_out():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Resources", "song-catalog.json")
+
+
+def cmd_videos(config, out_path):
+    """The videos last read, into the catalog as it stands — nothing else
+    of it changes, and no id."""
+    out_path = out_path or default_out()
+    section = load_videos(config)
+    if section is None:
+        sys.exit(f"no videos at {videos_path(config)}: Tools/build-video-index.sh reads them")
+    with open(out_path, encoding="utf-8") as f:
+        catalog = json.load(f)
+    counts = attach_videos(catalog, section)
+    write_catalog(catalog, out_path)
+    print(json.dumps({"out": os.path.abspath(out_path), "bytes": os.path.getsize(out_path), **counts},
+                     ensure_ascii=False, indent=1))
+
+
 def cmd_build(config, out_path):
     groups_sealed, _ = sealed(config)
     heads = load_heads(at(config, config["heads"]))
@@ -2604,7 +2710,7 @@ def cmd_build(config, out_path):
 
     songs.sort(key=lambda s: (norm(s["title"]), s["title"]))
     # Ids that stay (catalog/ids.json), seeded from the catalog last built.
-    out_path = out_path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Resources", "song-catalog.json")
+    out_path = out_path or default_out()
     ids_path = at(config, config.get("ids", "catalog/ids.json"))
     if os.path.exists(ids_path):
         registry = json.load(open(ids_path, encoding="utf-8"))
@@ -2675,10 +2781,16 @@ def cmd_build(config, out_path):
                "sources": sources, "songs": [{k: s[k] for k in ["id"] + [k for k in s if k != "id"]} for s in songs]}
     if aliases:
         catalog["aliases"] = aliases
-    # Whole or not at all: the app bundles this file at its next build.
-    with open(out_path + ".part", "w", encoding="utf-8") as f:
-        json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
-    os.replace(out_path + ".part", out_path)
+    # The channels' videos as last read — against the catalog before this
+    # one, so a song new here has none until they are read again
+    # (Tools/build-video-index.sh, which build-song-catalog.sh and the
+    # agent run next). After the ids: a video is no evidence for one.
+    video_counts = attach_videos(catalog, load_videos(config))
+    if video_counts:
+        review.append("videos: " + ", ".join(f"{k} {v}" for k, v in sorted(video_counts.items())))
+    else:
+        review.append(f"videos: none read yet ({videos_path(config)})")
+    write_catalog(catalog, out_path)
     with open(ids_path + ".part", "w", encoding="utf-8") as f:
         json.dump(registry, f, ensure_ascii=False, separators=(",", ":"))
     os.replace(ids_path + ".part", ids_path)
@@ -2878,7 +2990,61 @@ def cmd_check_joins():
     sys.exit(1 if failures else 0)
 
 
+def cmd_check_videos():
+    """The videos' way into a catalog, on invented songs. Each fails
+    quietly: a song with another's videos, or with none; a list the app
+    cannot find; a build that leaves last week's videos beside this
+    week's."""
+    failures = []
+    def expect(ok, what):
+        if not ok:
+            failures.append(what)
+            print("FAIL:", what)
+    def catalog():
+        return {"version": 1, "made": "2026-01-01", "sources": [],
+                "songs": [{"id": "c0001", "title": "가나다 노래", "charts": []},
+                          {"id": "c0002", "title": "라마바 노래", "charts": [], "videos": ["old"]},
+                          {"id": "c0003", "title": "사아자 노래", "charts": []}],
+                "aliases": {"c0009": "c0003"}}
+    section = {"version": 1, "made": "2026-01-02", "channels": [["UC1", "하나"], ["UC2", "둘"]],
+               "videos": [["v1", "가나다 노래", 0, "2026-01-01", 240], ["v2", "가나다 노래 (Live)", 1, "2026-03-01", 300],
+                          ["v3", "차카타", 0, "2025-01-01", 200], ["v4", "차카타", 1, "2025-02-01", 200],
+                          ["v5", "사아자 노래", 0, "2024-05-05", 250], ["v6", "Ga Na Da", 1, "2026-03-01", 260]],
+               "songs": [["가나다노래", "가나다 노래", 0, "", [], [0, 1], "c0001"],
+                         ["ganada", "Ga Na Da", 0, "", [], [5, 0], "c0001"],
+                         ["차카타", "차카타", 0, "", [], [3, 2], ""],
+                         ["사아자노래", "사아자 노래", 0, "", [], [4], "c0009"],
+                         ["없는노래", "없는 노래", 0, "", [], [2], "c0777"],
+                         ["옛줄", "옛 줄", 0, "", [], [9]]]}
+    made = catalog()
+    counts = attach_videos(made, section)
+    songs = {s["id"]: s for s in made["songs"]}
+    expect(list(made)[-1] == VIDEOS_KEY and made[VIDEOS_KEY] is section, f"the list is the catalog's last key: {list(made)}")
+    expect(songs["c0001"].get("videos") == ["v6", "v2", "v1"],
+           f"a song's videos from every row that names it, each once, newest first: {songs['c0001'].get('videos')}")
+    expect("videos" not in songs["c0002"], "a song no row names keeps no videos from the build before")
+    expect(songs["c0003"].get("videos") == ["v5"], f"an id that merged since is followed: {songs['c0003'].get('videos')}")
+    expect(counts["songs not named as a catalog song"] == 2 and counts["songs whose id is gone"] == 1,
+           f"a row with no song, and one whose song is gone, are counted and attach nothing: {dict(counts)}")
+    expect([s["id"] for s in made["songs"]] == ["c0001", "c0002", "c0003"] and made["aliases"] == {"c0009": "c0003"},
+           "no song is added, joined or renamed by a video")
+    text = json.dumps(made, ensure_ascii=False, separators=(",", ":"))
+    expect(text.rfind(',"videos":{') > text.rfind('"aliases"') and text.endswith("}}"),
+           "written, the list is found from the end of the file")
+    again = attach_videos(made, {**section, "songs": section["songs"][:1]})
+    expect({s["id"]: s.get("videos") for s in made["songs"]} == {"c0001": ["v2", "v1"], "c0002": None, "c0003": None}
+           and again["songs with videos"] == 1, "put in again, the videos are these and not the last ones too")
+    bare = catalog()
+    expect(not attach_videos(bare, None) and VIDEOS_KEY not in bare and "videos" not in bare["songs"][1],
+           "with no videos read, a catalog has none — not the ones it was built with before")
+    print("\nall passed" if not failures else f"\n{len(failures)} FAILED")
+    sys.exit(1 if failures else 0)
+
+
 def main():
+    if len(sys.argv) == 2 and sys.argv[1] == "check-videos":
+        cmd_check_videos()
+        return
     if len(sys.argv) == 2 and sys.argv[1] == "check-joins":
         cmd_check_joins()
         return
@@ -2891,11 +3057,13 @@ def main():
     if len(sys.argv) == 2 and sys.argv[1] == "check-bible":
         cmd_check_bible()
         return
-    if len(sys.argv) < 3 or sys.argv[1] not in ("pages", "build"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("pages", "build", "videos"):
         sys.exit(__doc__)
     config = load_config(sys.argv[2])
     if sys.argv[1] == "pages":
         cmd_pages(config)
+    elif sys.argv[1] == "videos":
+        cmd_videos(config, sys.argv[3] if len(sys.argv) > 3 else None)
     else:
         cmd_build(config, sys.argv[3] if len(sys.argv) > 3 else None)
 

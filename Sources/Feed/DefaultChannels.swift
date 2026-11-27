@@ -44,8 +44,8 @@ enum DefaultChannels {
                          title: "말씀PT", handle: "@english_bible",
                          purpose: .word, isPinned: false),
     ]
-    // ── 찬양 ── the list is WorshipChannelList's, which the video index
-    // is made from too (Tools/build-video-index.sh).
+    // ── 찬양 ── the list is WorshipChannelList's, which the catalog's
+    // videos are read from too (Tools/build-video-index.sh).
     + WorshipChannelList.chosen.map {
         SuggestedChannel(channelId: $0.id, title: $0.title, handle: $0.handle,
                          purpose: .worship, isPinned: $0.id == WorshipChannelList.pinned)

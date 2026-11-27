@@ -2,26 +2,35 @@
 //  VideoIndex.swift
 //  SolaPraise
 //
-//  The video index built into the app: the songs the app's worship channels
-//  have uploaded and the videos of each, read once on the Mac that builds
-//  the app (Tools/build-video-index.sh) instead of by each device.
+//  The catalog's videos: the songs the app's worship channels have
+//  uploaded and the videos of each, read once on the Mac that builds the
+//  catalog (Tools/build-video-index.sh) instead of by each device.
 //
 //  WHY: the 찬양 tab's songs were whatever this device had read — fifteen
 //  uploads a channel signed out, two hundred signed in — so a lens showed a
 //  different, thinner shelf on every device, and reading deeper cost each
-//  device quota from the one allowance the app shares. With the index the
-//  channels' whole history is the same everywhere and costs a device
-//  nothing; the device reads only what was uploaded since.
+//  device quota from the one allowance the app shares. With the videos in
+//  the catalog the channels' whole history is the same everywhere and
+//  costs a device nothing; the device reads only what was uploaded since.
+//
+//  PART OF THE CATALOG (user, 2026-11-26): the videos are one of the
+//  things the catalog tracks about a song, kept up the way the catalog is
+//  — not a file beside it with its own life. They are the last key of
+//  Resources/song-catalog.json, 「videos」, and each catalog song has the
+//  ids of its own (SongCatalog.Song.videos). So they are shown whatever
+//  channels a device has: a channel taken off leaves 최신, which is this
+//  device's own reading of its channels, and not the songs' pages.
 //
 //  A video here is a link and what to show of it — id, title, channel,
 //  day, length. A song is what the app's own reading made of those titles
-//  (SongIndex.build, run where the index is made): reading thousands of
+//  (SongIndex.build, run where the catalog is made): reading thousands of
 //  titles is seconds, too long to do on a device each time its index is
 //  built, so a device only joins these songs to its own
-//  (VideoIndexSongs.swift).
+//  (VideoIndexSongs.swift). Most are a catalog song's, named by its id;
+//  the rest are songs two channels sing that no book or album has.
 //
-//  The index follows the channels a device has: a channel taken off this
-//  device takes its indexed videos with it.
+//  Foundation only, and without SongCatalog: Tools/check-video-index.swift
+//  runs it.
 //
 
 import Foundation
@@ -53,9 +62,12 @@ struct VideoIndex {
         let themes: [String]
         /// Its videos, newest first: places in `videos`.
         let videos: [Int]
+        /// The catalog song it is, by id — nil for a song two channels
+        /// sing that the catalog has under no one title.
+        let catalog: String?
     }
 
-    /// The day the index was made, as written (2026-11-24).
+    /// The day the videos were read to songs, as written (2026-11-24).
     let made: String
     let videos: [Video]
     let songs: [Song]
@@ -64,8 +76,40 @@ struct VideoIndex {
     /// than half understood.
     static let version = 1
 
-    /// - Throws: when the file is not an index of this version. A row that
-    ///   is not a video is skipped: one bad line is not a missing index.
+    /// The catalog's key for the videos, and how the file reads just
+    /// before them: the builder writes them last
+    /// (build-song-catalog.py attach_videos), so they are found from the
+    /// end without reading the megabytes of songs before them. No string
+    /// in the file can hold this — a quote inside one is escaped.
+    static let key = "videos"
+    private static let opening = Data(#","videos":{"#.utf8)
+
+    /// The videos' own JSON out of a catalog's, and whether it was found
+    /// at the end of the file — the quick way, which a build checks it
+    /// can take (build-video-index --verify). nil for a catalog without.
+    static func section(ofCatalog data: Data) -> (json: Data, atEnd: Bool)? {
+        if let found = data.range(of: opening, options: .backwards),
+           let close = data.lastIndex(of: UInt8(ascii: "}")), close > found.upperBound {
+            // From the videos' own brace to the one before the catalog's.
+            let json = data.subdata(in: (found.upperBound - 1)..<close)
+            if (try? JSONSerialization.jsonObject(with: json)) is [String: Any] { return (json, true) }
+        }
+        // Written some other way — another key after them, spacing: the
+        // whole file, read once.
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let section = root[key] as? [String: Any],
+              let json = try? JSONSerialization.data(withJSONObject: section) else { return nil }
+        return (json, false)
+    }
+
+    /// The videos of a catalog, from the catalog file's bytes.
+    init(catalog data: Data) throws {
+        guard let section = Self.section(ofCatalog: data) else { throw CocoaError(.fileReadCorruptFile) }
+        try self.init(data: section.json)
+    }
+
+    /// - Throws: when the JSON is not the videos of this version. A row
+    ///   that is not a video is skipped: one bad line is not a missing list.
     init(data: Data) throws {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               root["version"] as? Int == Self.version,
@@ -99,6 +143,7 @@ struct VideoIndex {
                               published: Self.date(day), seconds: seconds))
         }
         videos = read
+        byId = Dictionary(read.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
 
         var ids = Set<String>()
         var sung: [Song] = []
@@ -113,33 +158,47 @@ struct VideoIndex {
                   let places = row[5] as? [Int] else { continue }
             let of = places.compactMap { place.indices.contains($0) ? place[$0] : nil }
             guard !of.isEmpty, ids.insert(id).inserted else { continue }
+            // The catalog song, where the row names one (rows written
+            // before the videos were the catalog's have six fields).
+            let catalog = row.count > 6 ? (row[6] as? String).flatMap { $0.isEmpty ? nil : $0 } : nil
             sung.append(Song(id: id, title: title, hymn: hymn > 0 ? hymn : nil, key: key.isEmpty ? nil : key,
-                             themes: themes, videos: of))
+                             themes: themes, videos: of, catalog: catalog))
         }
         songs = sung
     }
 
-    static let resource = "video-index"
+    private let byId: [String: Int]
 
-    /// The index built into this app, or nil in a build made without it.
+    /// A video of the catalog's by its id: whose it is and when.
+    func video(_ id: String) -> Video? {
+        byId[id].map { videos[$0] }
+    }
+
+    /// The catalog's file (SongCatalog.resource): the videos are in it.
+    static let resource = "song-catalog"
+
+    /// The videos of the catalog built into this app, or nil in a build
+    /// made without one — or with one whose videos were never read.
     static let bundled: VideoIndex? = {
         guard let url = Bundle.main.url(forResource: resource, withExtension: "json"),
-              let data = try? Data(contentsOf: url) else { return nil }
-        return try? VideoIndex(data: data)
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        return try? VideoIndex(catalog: data)
     }()
 
-    /// Reads the bundled index off the main thread, so the first tab that
-    /// asks for it does not wait on the file.
+    /// Reads the bundled videos off the main thread, so the first tab that
+    /// asks for them does not wait on the file.
     static func warm() {
         Task.detached(priority: .utility) { _ = bundled }
     }
 
-    /// Whether an indexed video joins what a device has read: one of a
-    /// channel it follows that it has not read itself — the device's own
-    /// copy has what the index does not (a description, a title chosen by
-    /// hand), and is read where the device's videos are.
-    func joins(_ video: Video, channels: Set<String>, besides have: Set<String>) -> Bool {
-        channels.contains(video.channelId) && !have.contains(video.id)
+    /// Whether one of the catalog's videos joins what a device has read:
+    /// one it has not read itself — the device's own copy has what the
+    /// catalog does not (a description, a title chosen by hand), and is
+    /// read where the device's videos are. Whatever channels the device
+    /// has (user, 2026-11-26): the catalog is the songs there are, not the
+    /// channels someone follows.
+    func joins(_ video: Video, besides have: Set<String>) -> Bool {
+        !have.contains(video.id)
     }
 
     /// 「2026-11-24」 as noon UTC of that day — by arithmetic, not a

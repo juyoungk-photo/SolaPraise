@@ -2,30 +2,37 @@
 //  build-video-index.swift
 //  SolaPraise
 //
-//  Makes the video index the app bundles (Resources/video-index.json,
-//  VideoIndex.swift): the songs the app's worship channels have uploaded
-//  and the videos of each, so the 찬양 tab's lenses stand on the channels'
-//  whole history and not on the newest uploads a device happens to have
-//  read.
+//  Reads the worship channels' uploads to songs, for the catalog: the
+//  songs the app's channels have uploaded and the videos of each
+//  (catalog/videos.json in the kept data), which the catalog builder puts
+//  into Resources/song-catalog.json (build-song-catalog.py attach_videos;
+//  VideoIndex.swift reads them there). So the 찬양 tab's lenses stand on
+//  the channels' whole history and not on the newest uploads a device
+//  happens to have read.
 //
 //  WHY: a device reads fifteen uploads a channel signed out, two hundred
 //  signed in, each device for itself and each from the one quota the app
 //  shares. Read once instead — the channels' uploads, by
-//  collect-album-tracks.swift --uploads-only — and shipped in the app, the
-//  list is the same on every device and costs a device nothing.
+//  collect-album-tracks.swift --uploads-only — and shipped in the catalog,
+//  the list is the same on every device and costs a device nothing.
 //
-//  WHY THE SONGS ARE READ HERE AND NOT ON THE DEVICE: reading a song out
-//  of a title is a fraction of a millisecond (PlanSongTitle), and there are
-//  thousands of titles — seconds, every time the tab's index is built.
-//  Here it is done once, by the code the app itself reads a video with:
-//  this is SongIndex.build over the uploads, with the app's own rule for
-//  what is a song's length (FeedFilter). A device only joins the songs it
-//  is given to the ones it has (VideoIndexSongs.swift).
+//  WHY THE SONGS ARE READ HERE AND NOT ON THE DEVICE, OR BY THE BUILDER:
+//  reading a song out of a title is a fraction of a millisecond
+//  (PlanSongTitle), and there are thousands of titles — seconds, every
+//  time the tab's index is built. Here it is done once, by the code the
+//  app itself reads a video with: this is SongIndex.build over the
+//  uploads, with the app's own rule for what is a song's length
+//  (FeedFilter) — one reading of a title, the app's, and not a second one
+//  in the builder's Python to drift from it. A device only joins the songs
+//  it is given to the ones it has (VideoIndexSongs.swift).
 //
-//  WHICH SONGS: one the song catalog knows, or one two channels have both
-//  uploaded. A title only one channel uses and no book or album has is as
-//  often a series as a song — 「함께 읽는 시편」, 「새노래 배우기」 — and
-//  is left out; when the catalog comes to know it, the next index has it.
+//  WHICH SONGS: one the song catalog knows — named by the catalog's own id
+//  for it where the whole title is that song's (SongCatalog.match; not
+//  where only a piece of it is) — or one two channels have both uploaded. A title only one channel uses and no
+//  book or album has is as often a series as a song — 「함께 읽는 시편」,
+//  「새노래 배우기」 — and is left out; when the catalog comes to know it,
+//  the next reading has it. So the catalog comes first, and the videos are
+//  read again whenever it or the reading of titles changes.
 //
 //  Run (from the repository root; Tools/build-video-index.sh does):
 //      swiftc -O -o /tmp/build-video-index \
@@ -38,10 +45,15 @@
 //          Sources/Feed/SongScripture.swift Sources/Feed/VideoIndex.swift \
 //          Tools/build-video-index.swift
 //      /tmp/build-video-index uploads.jsonl worship-channels.tsv \
-//          Resources/song-catalog.json Resources/video-index.json
+//          Resources/song-catalog.json catalog/videos.json
+//      /tmp/build-video-index --verify Resources/song-catalog.json catalog/videos.json
 //
-//  Not a check: it writes the index. Tools/check-video-index.swift checks
-//  what the app does with one.
+//  --verify reads the catalog as the app will, once the builder has put
+//  the videos in: found from the end of the file, the same videos and
+//  songs as were read, and each catalog song holding its own.
+//
+//  Not a check: it writes. Tools/check-video-index.swift checks what the
+//  app does with the videos.
 //
 
 import Foundation
@@ -64,10 +76,60 @@ enum BuildVideoIndex {
         let seconds: Int
     }
 
+    /// The catalog with the videos in it, read as the app reads it.
+    static func verify(catalog catalogPath: String, videos videosPath: String) {
+        guard let data = FileManager.default.contents(atPath: catalogPath) else { fail("no catalog at \(catalogPath)") }
+        guard let read = FileManager.default.contents(atPath: videosPath), let wanted = try? VideoIndex(data: read) else {
+            fail("no videos at \(videosPath)")
+        }
+        guard let section = VideoIndex.section(ofCatalog: data) else { fail("\(catalogPath) has no videos") }
+        guard section.atEnd else {
+            fail("the videos are in \(catalogPath) but not at its end: the app would read the whole file to find them")
+        }
+        guard let found = try? VideoIndex(catalog: data), let catalog = try? SongCatalog(data: data) else {
+            fail("\(catalogPath) is not read")
+        }
+        guard found.videos == wanted.videos, found.songs == wanted.songs else {
+            fail("the videos in the catalog are not the videos read: \(found.videos.count)/\(wanted.videos.count) videos, "
+                 + "\(found.songs.count)/\(wanted.songs.count) songs")
+        }
+        // Each catalog song holds every video of the rows that name it,
+        // newest first, and no other.
+        var of: [String: Set<String>] = [:]
+        var gone = 0
+        for song in found.songs {
+            guard let id = song.catalog else { continue }
+            guard let named = catalog.song(id) else { gone += 1; continue }
+            of[named.id, default: []].formUnion(song.videos.map { found.videos[$0].id })
+        }
+        var onSongs = 0
+        for song in catalog.songs {
+            let has = song.videos ?? []
+            guard Set(has) == of[song.id] ?? [], Set(has).count == has.count else {
+                fail("「\(song.title)」 has \(has.count) videos, the rows naming it \(of[song.id]?.count ?? 0)")
+            }
+            let days = has.compactMap { found.video($0)?.published }
+            guard days.count == has.count, zip(days, days.dropFirst()).allSatisfy({ $0 >= $1 }) else {
+                fail("「\(song.title)」: its videos are not newest first")
+            }
+            onSongs += has.count
+        }
+        let free = found.songs.filter { $0.catalog == nil }.count
+        print("in the catalog: \(found.videos.count) videos, \(of.count) catalog songs with \(onSongs) of them, "
+              + "\(free) songs not named as a catalog song's (two channels sing them, or a piece of the title is one)"
+              + (gone > 0 ? ", \(gone) rows whose catalog song is gone" : "")
+              + " (\(data.count / 1024) KB, videos \(section.json.count / 1024) KB)")
+    }
+
     static func main() {
         let arguments = CommandLine.arguments
+        if arguments.count == 4, arguments[1] == "--verify" {
+            verify(catalog: arguments[2], videos: arguments[3])
+            return
+        }
         guard arguments.count == 5 else {
-            fail("usage: build-video-index uploads.jsonl worship-channels.tsv song-catalog.json out.json")
+            fail("usage: build-video-index uploads.jsonl worship-channels.tsv song-catalog.json videos.json\n"
+                 + "       build-video-index --verify song-catalog.json videos.json")
         }
         guard let listing = try? String(contentsOfFile: arguments[2], encoding: .utf8) else { fail("no channel list at \(arguments[2])") }
         var channels: [(id: String, title: String)] = []
@@ -115,11 +177,20 @@ enum BuildVideoIndex {
         var videos: [[Any]] = []
         var songs: [[Any]] = []
         var kept = [Int](repeating: 0, count: channels.count)
-        var inCatalog = 0, byTwoChannels = 0
+        var inCatalog = 0, byTwoChannels = 0, byAPiece = 0
         var dropped: [(title: String, videos: Int)] = []
         for entry in built.entries where !entry.videos.isEmpty {
             let of = entry.videos.compactMap { uploads[$0] }
-            let known = catalog.match(entry.title) != nil
+            // The catalog's song, as the app would match the title on a
+            // device (SongIndex.Built.lend). Known by any match, as before
+            // — but named, so that the catalog song takes these videos as
+            // its own, only by the whole title: a piece of one that
+            // happens to be a song's name (「Shalom! 나의 평안을…」 for
+            // 「샬롬」) would put another song's videos on its page.
+            let match = catalog.match(entry.title)
+            let known = match != nil
+            let named = match.flatMap { $0.how == .part ? nil : $0.song.id }
+            if known, named == nil { byAPiece += 1 }
             guard known || Set(of.map(\.channel)).count >= 2 else {
                 dropped.append((entry.title, of.count))
                 continue
@@ -134,7 +205,7 @@ enum BuildVideoIndex {
                 kept[upload.channel] += 1
             }
             songs.append([entry.id, entry.title, entry.hymn ?? 0, entry.otherKeys[.video]?.name ?? "",
-                          entry.suggestedThemes, places])
+                          entry.suggestedThemes, places, named ?? ""])
         }
 
         let day = ISO8601DateFormatter()
@@ -152,7 +223,7 @@ enum BuildVideoIndex {
             // What the app will read, read back before it replaces the last one.
             let check = try VideoIndex(data: data)
             guard check.videos.count == videos.count, check.songs.count == songs.count else {
-                fail("the index written is not the index read back: \(check.videos.count)/\(videos.count) videos, \(check.songs.count)/\(songs.count) songs")
+                fail("the videos written are not the videos read back: \(check.videos.count)/\(videos.count) videos, \(check.songs.count)/\(songs.count) songs")
             }
             try data.write(to: URL(fileURLWithPath: arguments[4]), options: .atomic)
             for (at, channel) in channels.enumerated() {
@@ -160,7 +231,8 @@ enum BuildVideoIndex {
                 let total = String(repeating: " ", count: max(0, 6 - String(read[at]).count)) + String(read[at])
                 print("\(count) of \(total)  \(channel.title)" + (read[at] == 0 ? "  — no uploads read" : ""))
             }
-            print("\(songs.count) songs (\(inCatalog) the catalog knows, \(byTwoChannels) more that two channels sing), "
+            print("\(songs.count) songs (\(inCatalog) the catalog knows — \(byAPiece) of them by a piece of the title, so not named as its song — "
+                  + "\(byTwoChannels) more that two channels sing), "
                   + "\(videos.count) videos of \(read.reduce(0, +)) uploads, \(channels.count) channels "
                   + "→ \(arguments[4]) (\(data.count / 1024) KB)")
             print("left out: \(dropped.count) titles of one channel the catalog does not know, \(dropped.reduce(0) { $0 + $1.videos }) videos — the most uploaded:")

@@ -74,7 +74,8 @@ struct SongCatalogPanel: View {
                     // several teams' (user, 2026-11-19).
                     let channel = (song.albums ?? []).first { $0.video == video }?.ch
                         ?? (song.sung ?? []).first { $0.video == video }?.ch
-                    let team = channel.flatMap { catalog.sources[$0]?.name }
+                    // One of the catalog's videos of it: the channel's own name.
+                    let team = channel.flatMap { catalog.sources[$0]?.name } ?? VideoIndex.bundled?.video(video)?.channel
                     Button { onPlay(video, song.title) } label: {
                         Label(team.map { "듣기 · \($0)" } ?? "듣기", systemImage: "play.circle")
                             .lineLimit(1)

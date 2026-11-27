@@ -4,10 +4,11 @@
 //
 //  The worship channels the app starts with — in a file of its own, with
 //  nothing in it but the list, so the tools read the same one:
-//  DefaultChannels seeds these on a device, and the video index bundled
-//  with the app is made from these channels' uploads
+//  DefaultChannels seeds these on a device, and the catalog's videos
+//  (VideoIndex) are read from these channels' uploads
 //  (Tools/build-video-index.sh). One list, so a channel added here is both
-//  followed and indexed.
+//  followed on a device and read into the catalog. Taken off a device, a
+//  channel leaves its 최신; its videos stay on the catalog's songs.
 //
 //  Each id was read off the channel's own page, which advertises it in its
 //  RSS link, and its feed checked for entries.

@@ -3,8 +3,9 @@
 //  SolaPraise
 //
 //  The app's worship channels (WorshipChannelList) as the TSV the upload
-//  collector takes — `channelId<TAB>title` a line — so the video index is
-//  made from the very channels the app follows, not from a second list.
+//  collector takes — `channelId<TAB>title` a line — so the catalog's
+//  videos are read from the very channels the app starts with, not from a
+//  second list.
 //
 //  Run:
 //      swiftc -O -o /tmp/worship-channels \

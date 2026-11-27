@@ -11,6 +11,10 @@
 #  (collect-song-facts.py, one page every few seconds). Each is read
 #  again only when asked, since each costs minutes or quota.
 #
+#  Last, the channels' videos are read to the catalog's songs and put into
+#  it (Tools/build-video-index.sh --no-network: the uploads already read;
+#  run that script by itself for the channels' new ones).
+#
 #  The catalog it writes is gitignored. Nothing it reads or writes may be
 #  committed: the repository is public, and these name songs, songbooks
 #  and blogs.
@@ -77,3 +81,7 @@ done
 
 python3 -I Tools/build-song-catalog.py build "$CONFIG" Resources/song-catalog.json
 echo "review: $DATA/catalog/review.txt"
+
+# The channels' videos, read again against the catalog just built — it
+# went out with the ones last read, which know none of its new songs.
+Tools/build-video-index.sh --no-network

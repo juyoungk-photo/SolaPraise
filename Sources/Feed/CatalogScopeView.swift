@@ -5,7 +5,9 @@
 //  「카탈로그에 담긴 것」: what the 찬양 catalog holds, source by source —
 //  the hymnal, each songbook with its numbers and how much of its own list
 //  is here, the worship teams' albums, the lists of classics — and where
-//  each list was read.
+//  each list was read. And last the channels whose videos are in it
+//  (VideoIndex): every song video of each, which 「듣기」 plays whatever
+//  channels a device has.
 //
 //  WHY: the user (2026-11-23) wanted people to understand the catalog's
 //  reach: it is not every song in the world, but a chosen set, grown the
@@ -154,7 +156,31 @@ struct CatalogScopeView: View {
             Group(id: "other", title: "그 밖의 출처", about: "악보 블로그와 악보 출판사 — 곡을 알게 된 곳.",
                   rows: pick { !$0.isHymnal && !$0.isBook && !$0.isDiscography && $0.kind != "canon" }),
         ]
-        return groups.filter { !$0.rows.isEmpty }
+        return groups.filter { !$0.rows.isEmpty } + [videos(VideoIndex.bundled)].compactMap { $0 }
+    }
+
+    /// The channels whose videos the catalog holds: how many songs of each
+    /// and how many videos — by the channel, since that is how they were
+    /// read; the songs are the catalog's, counted above.
+    static func videos(_ index: VideoIndex?) -> Group? {
+        guard let index, !index.videos.isEmpty else { return nil }
+        var count: [String: Int] = [:], names: [String: String] = [:]
+        for video in index.videos {
+            count[video.channelId, default: 0] += 1
+            names[video.channelId] = video.channel
+        }
+        var songs: [String: Int] = [:]
+        for song in index.songs {
+            for channel in Set(song.videos.map { index.videos[$0].channelId }) { songs[channel, default: 0] += 1 }
+        }
+        let rows = count.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { channel, videos in
+            Row(id: "videos:" + channel, name: names[channel] ?? channel, detail: nil,
+                reach: "\((songs[channel] ?? 0).formatted())곡 · 영상 \(videos.formatted())개", from: [], note: nil)
+        }
+        let read = index.made.isEmpty ? "" : " \(index.made)에 읽었습니다."
+        return Group(id: "videos", title: "채널의 영상",
+                     about: "워십팀 채널이 올린 곡 영상 \(index.videos.count.formatted())개. 채널을 등록하지 않아도 곡의 「듣기」에 나옵니다. 카탈로그가 아는 곡과 두 팀 이상이 부른 곡만 담습니다.\(read)",
+                     rows: rows)
     }
 }
 

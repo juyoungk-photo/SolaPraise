@@ -74,7 +74,8 @@ enum CheckSongCatalog {
        "charts":[{"src":"b","post":7,"keys":["G","A"],"orig":"A"},{"src":"k","no":12,"keys":["G"]}]},
       {"id":"c0002","title":"푸른 들판 지나","by":["홍길동"],"keys":["E"],"scripture":["시편 19편"],
        "medley":["c0001"],"charts":[{"src":"b","post":8,"medley":true}]},
-      {"id":"c0003","title":"작은 빛 하나","english":["Morning Star Song"],"charts":[{"src":"b","post":9}]},
+      {"id":"c0003","title":"작은 빛 하나","english":["Morning Star Song"],"charts":[{"src":"b","post":9}],
+       "videos":["up3b","up3a"]},
       {"id":"c0004","title":"승리의 깃발","charts":[{"src":"k","no":40}],"books":[{"book":"k","no":40}]},
       {"id":"c0005","title":"승리의 깃발을","charts":[{"src":"k","no":41}],"books":[{"book":"k","no":41}]},
       {"id":"c0006","title":"같은 이름","charts":[{"src":"b","post":10}]},
@@ -84,7 +85,7 @@ enum CheckSongCatalog {
       {"id":"c0009","title":"마지막 곡","by":["작자미상"],"charts":[{"src":"b","post":13}],
        "albums":[{"ch":"v1","list":"PL1","title":"첫 앨범","year":2024,"track":1,"video":"vid1"},
                  {"ch":"v1","list":"PL2","title":"둘째 앨범","year":2025,"track":3,"video":"vid2"}],
-       "sung":[{"ch":"v1","video":"vid2","year":2025}]},
+       "sung":[{"ch":"v1","video":"vid2","year":2025}],"videos":["up9","vid2"]},
       {"id":"c0010","title":"앨범 동무","charts":[],"albums":[{"ch":"v1","list":"PL1","title":"첫 앨범","year":2024,"track":2,"video":"vid3"}],
        "sung":[{"ch":"v1","video":"vid3","year":2024}]},
       {"id":"c0011","title":"끝맺는 노래","hymn":644,"english":["Closing Song"],"books":[{"book":"h","no":644}],
@@ -263,7 +264,20 @@ enum CheckSongCatalog {
         let onAlbum = catalog.related(to: last)
         expect(onAlbum.map(\.song.id) == ["c0010"] && onAlbum.first?.link == .album && onAlbum.first?.reason == "첫 앨범",
                "one album's songs go together; 「작자미상」 connects no one: \(onAlbum.map(\.song.id))")
-        expect(catalog.video(last) == "vid2", "the newest album's track to play")
+        expect(catalog.video(last) == "vid2", "the newest album's track to play — before a newer upload of it")
+        // Every upload of the channels, attached where the catalog was
+        // built (build-song-catalog.py attach_videos): newest first.
+        expect(last.videos == ["up9", "vid2"] && catalog.song("c0003")?.videos == ["up3b", "up3a"] && first.videos == nil,
+               "a song's own videos, as written; none for a song with none")
+        expect(catalog.video(catalog.song("c0003")!) == "up3b", "with no album, the newest upload of it to play")
+        expect(catalog.video(catalog.song("c0010")!) == "vid3" && catalog.video(first) == nil,
+               "with no uploads read, what a team's list had; nothing where there is nothing")
+        // The videos themselves are the file's last key, which VideoIndex
+        // reads: a catalog with them is still a catalog.
+        let withVideos = #"{"version":1,"made":"2026-01-01","sources":[],"songs":[{"id":"c1","title":"가나다","charts":[],"videos":["a"]}],"#
+            + #""videos":{"version":1,"made":"2026-01-02","channels":[["UC1","하나"]],"videos":[["a","가나다",0,"2026-01-01",200]],"#
+            + #""songs":[["가나다","가나다",0,"",[],[0],"c1"]]}}"#
+        expect((try? SongCatalog(data: Data(withVideos.utf8)))?.songs.first?.videos == ["a"], "a catalog with its videos in it is read")
         expect(catalog.teams(last) == ["가상 찬양팀"], "the team that sang it")
         expect(catalog.albumLabels(last) == ["가상 찬양팀 · 첫 앨범 (2024)", "가상 찬양팀 · 둘째 앨범 (2025)"], "album labels")
         expect(catalog.song("c0010")!.charts.isEmpty && catalog.lentKey(catalog.song("c0010")!) == nil,

@@ -83,13 +83,9 @@ final class SongIndexStore: ObservableObject {
         for song in studio { hasher.combine(song.title); hasher.combine(song.key) }
         hasher.combine(searched.count)
         hasher.combine(searched.values.filter { $0.video.description != nil }.count)
-        // The video index built into the app (VideoIndex) joins by the
-        // channels this device follows — the ones it has read an upload
-        // of. A saved topic's results are not a channel followed.
+        // The catalog's videos (VideoIndex) join whatever channels this
+        // device has: they are the catalog's songs, not a feed.
         let index = VideoIndex.bundled
-        let topicSearch = CachedVideo.Source.topicSearch.rawValue
-        let followed = index == nil ? [] : Set(cached.lazy.filter { $0.sourceRaw != topicSearch }.compactMap(\.channelId))
-        hasher.combine(followed)
         let fingerprint = hasher.finalize()
         guard fingerprint != builtFrom else { return }
         builtFrom = fingerprint
@@ -117,11 +113,11 @@ final class SongIndexStore: ObservableObject {
             video.chosenTitle = SongTitleChoices.title(for: id)
             inputs.append(video)
         }
-        // The index's videos last: drawn and played like any other, and a
+        // The catalog's videos last: drawn and played like any other, and a
         // video this device read itself, or a search found, is as it read it.
         let have = Set(facts.keys)
         if let index {
-            for video in index.videos where index.joins(video, channels: followed, besides: have) {
+            for video in index.videos where index.joins(video, besides: have) {
                 facts[video.id] = VideoFacts(title: video.title, channel: video.channel, thumbnail: video.thumbnail,
                                              seconds: video.seconds, published: video.published)
             }

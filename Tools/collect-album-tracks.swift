@@ -41,7 +41,7 @@
 //  split, skip rule and length rule — appended to that file. The catalog
 //  builder reads it (build-song-catalog.py: each upload a one-track
 //  mention), so what is put there reaches the catalog: every upload of
-//  every channel is kept apart, for the video index (--uploads-only,
+//  every channel is kept apart, for the catalog's videos (--uploads-only,
 //  below). Every request is counted; at --max-units
 //  the run stops, keeps what it had and leaves the rest for next time.
 //
@@ -49,7 +49,7 @@
 //          --state albums-state.json --uploads uploads.jsonl [--max-units 1000] [--upload-pages 4]
 //
 //  With --uploads-only, a channel's playlists are not read at all — for
-//  the video index (Tools/build-video-index.sh), whose channels are more
+//  the catalog's videos (Tools/build-video-index.sh), whose channels are more
 //  than the ones read for albums, and need every upload once
 //  (--upload-pages 100) rather than every playlist:
 //

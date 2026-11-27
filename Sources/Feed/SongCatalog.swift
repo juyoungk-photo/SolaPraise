@@ -228,6 +228,12 @@ struct SongCatalog {
         let medley: [String]?
         let albums: [AlbumPlace]?
         let sung: [Sung]?
+        /// Every video of it the app's worship channels have uploaded, by
+        /// id, newest first — what each is (whose, when) is in the
+        /// catalog's videos (VideoIndex). Attached by the song's name,
+        /// never a reason two songs are one (build-song-catalog.py
+        /// attach_videos).
+        let videos: [String]?
         /// The CCLI song number: one original, whatever it is called here.
         let ccli: Int?
         /// What the hymnal or a publisher files it under: 「송영」「Easter」.
@@ -626,9 +632,12 @@ struct SongCatalog {
     }
 
     /// A video of the song to play: its newest album track, else the newest
-    /// a team posted.
+    /// a team posted — of every upload read, where they were (`videos`,
+    /// by the day); else of the one a team the catalog kept (`sung`, by
+    /// the year: the first it met that year, not the newest).
     func video(_ song: Song) -> String? {
         (song.albums ?? []).max { ($0.year ?? 0) < ($1.year ?? 0) }?.video
+            ?? song.videos?.first
             ?? (song.sung ?? []).max { ($0.year ?? 0) < ($1.year ?? 0) }?.video
     }
 
