@@ -4,8 +4,9 @@
 //
 //  The app's worship channels (WorshipChannelList) as the TSV the upload
 //  collector takes — `channelId<TAB>title` a line — so the catalog's
-//  videos are read from the very channels the app starts with, not from a
-//  second list.
+//  videos are read from the very channels the app starts with, and the
+//  ones it lists for the catalog alone (WorshipChannelList.read), not from
+//  a second list.
 //
 //  Run:
 //      swiftc -O -o /tmp/worship-channels \
@@ -18,6 +19,6 @@ import Foundation
 @main
 enum PrintWorshipChannels {
     static func main() {
-        for channel in WorshipChannelList.all { print("\(channel.id)\t\(channel.title)") }
+        for channel in WorshipChannelList.read { print("\(channel.id)\t\(channel.title)") }
     }
 }

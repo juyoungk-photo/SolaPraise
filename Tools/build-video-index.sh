@@ -81,7 +81,7 @@ swiftc -O -o "$WORK/build-video-index" \
     Sources/Chords/WorshipSetParser.swift Sources/Player/FeedFilter.swift \
     Sources/Bible/ScriptureReference.swift Sources/Feed/SongCatalog.swift \
     Sources/Feed/SongScripture.swift Sources/Feed/VideoIndex.swift \
-    Tools/build-video-index.swift
+    Sources/Feed/WorshipChannelList.swift Tools/build-video-index.swift
 "$WORK/build-video-index" "$DATA/catalog/uploads-all.jsonl" "$DATA/catalog/worship-channels.tsv" \
     Resources/song-catalog.json "$DATA/catalog/videos.json"
 python3 -I Tools/build-song-catalog.py videos "$DATA/catalog/sources.json" Resources/song-catalog.json > "$WORK/attached.json" \

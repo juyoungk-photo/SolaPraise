@@ -43,7 +43,7 @@
 //          Sources/Chords/WorshipSetParser.swift Sources/Player/FeedFilter.swift \
 //          Sources/Bible/ScriptureReference.swift Sources/Feed/SongCatalog.swift \
 //          Sources/Feed/SongScripture.swift Sources/Feed/VideoIndex.swift \
-//          Tools/build-video-index.swift
+//          Sources/Feed/WorshipChannelList.swift Tools/build-video-index.swift
 //      /tmp/build-video-index uploads.jsonl worship-channels.tsv \
 //          Resources/song-catalog.json catalog/videos.json
 //      /tmp/build-video-index --verify Resources/song-catalog.json catalog/videos.json
@@ -157,8 +157,11 @@ enum BuildVideoIndex {
             }
             guard let channelId = row["channelId"] as? String, let at = place[channelId] else { continue }
             read[at] += 1
+            // Of a channel taken for its songs alone, only those: the
+            // rule a device keeps its feed by (WorshipChannelList.keeps).
             guard let id = row["videoId"] as? String, let title = row["title"] as? String,
-                  let seconds = row["seconds"] as? Int, seconds > 0, uploads[id] == nil else { continue }
+                  let seconds = row["seconds"] as? Int, seconds > 0, uploads[id] == nil,
+                  WorshipChannelList.keeps(title: title, of: channelId) else { continue }
             uploads[id] = Upload(id: id, title: title, channel: at, day: row["published"] as? String ?? "", seconds: seconds)
         }
 

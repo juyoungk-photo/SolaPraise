@@ -4,11 +4,12 @@
 //
 //  The worship channels the app starts with — in a file of its own, with
 //  nothing in it but the list, so the tools read the same one:
-//  DefaultChannels seeds these on a device, and the catalog's videos
-//  (VideoIndex) are read from these channels' uploads
-//  (Tools/build-video-index.sh). One list, so a channel added here is both
-//  followed on a device and read into the catalog. Taken off a device, a
-//  channel leaves its 최신; its videos stay on the catalog's songs.
+//  DefaultChannels seeds these on a device (`all`), and the catalog's
+//  videos (VideoIndex) are read from these channels' uploads (`read`,
+//  Tools/build-video-index.sh). One file, so a channel added here is both
+//  followed on a device and read into the catalog — or, in `catalogOnly`,
+//  read into the catalog alone. Taken off a device, a channel leaves its
+//  최신; its videos stay on the catalog's songs.
 //
 //  Each id was read off the channel's own page, which advertises it in its
 //  RSS link, and its feed checked for entries.
@@ -22,6 +23,11 @@ enum WorshipChannelList {
         let id: String
         let title: String
         let handle: String
+        /// What the titles of its song videos have, where the channel
+        /// uploads much that is no song: only a video whose title has one
+        /// of these is taken from it (`keeps`). Empty for a channel taken
+        /// whole.
+        var only: [String] = []
     }
 
     /// The channel whose newest upload gets the big card on a new device.
@@ -76,5 +82,51 @@ enum WorshipChannelList {
         Item(id: "UCZgYQLAmYQS8UP16OB9gtug", title: "김도현의 나비공장", handle: "@nabigongjang"),
     ]
 
-    static var all: [Item] { chosen + catalogTeams }
+    /// Teams someone refers to for how they sing a song, though they
+    /// write no new ones: a church's worship team, a singer's hymns (user,
+    /// 2026-11-27: 「새로운 예배곡, 찬양곡을 만들지는 않지만, 자주 참조하게
+    /// 되」). Chosen by the user from the channels of their own list of
+    /// worship songs, counted. These two are followed on a device too.
+    static let referred: [Item] = [
+        // A church's Sunday worship, a song or two a video (쉐키나). Not
+        // its lectures, its vlogs, or one instrument's camera.
+        Item(id: "UCBKGRXFLLf4zYwlw-W3kLlQ", title: "SaGA Music", handle: "@sagamusic3662",
+             only: ["【쉐키나 주일찬양】", "【쉐키나 라이브】"]),
+        // Hymns and songs sung, each signed so. Not the half-hours of piano.
+        Item(id: "UCXrHUng3QOT9g0JnIYUT7AQ", title: "Gina", handle: "@ginaworship", only: ["by Gina"]),
+    ]
+
+    /// Referred to the same way, but read into the catalog only — their
+    /// videos stand on a song's page and in 듣기, and the channel is not
+    /// put on a device: a church's channel uploads every week, and 최신
+    /// is for the teams' new songs (the same choice, 2026-11-27). Possible
+    /// since the catalog's videos show whatever channels a device has
+    /// (VideoIndex). Someone who wants one in 최신 adds it like any channel.
+    static let catalogOnly: [Item] = [
+        Item(id: "UCWgFhLyaWep3mH3TecxjIJQ", title: "FAITH WORSHIP", handle: "@faithworship"),
+        Item(id: "UCZb0kqrQd47-D6ZpEdNY1bw", title: "찬양의 빛", handle: "@찬양의빛"),
+        Item(id: "UCaEvxatHSuWQ9YtlNUH95kw", title: "은혜로워십", handle: "@passage-grace"),
+        Item(id: "UC56veFHRO58k6-FkBt8rc1Q", title: "Pneuma Worship", handle: "@pneumaworship"),
+    ]
+
+    /// The channels a device starts with.
+    static var all: [Item] { chosen + catalogTeams + referred }
+
+    /// The channels the catalog's videos are read from: a device's, and
+    /// the ones read for the catalog alone.
+    static var read: [Item] { all + catalogOnly }
+
+    private static let marks: [String: [String]] = Dictionary(
+        read.filter { !$0.only.isEmpty }.map { ($0.id, $0.only) }, uniquingKeysWith: { a, _ in a })
+
+    /// Whether a video of this channel is taken at all — by a device into
+    /// its feed (FeedStore), and by the catalog into its videos
+    /// (Tools/build-video-index.swift): one rule for both. Every video of
+    /// a channel taken whole, and of a channel not on the list; of one
+    /// with `only`, the videos whose titles are marked as its songs (user,
+    /// 2026-11-27: 「찬양곡 영상들만」).
+    static func keeps(title: String, of channelId: String?) -> Bool {
+        guard let channelId, let only = marks[channelId] else { return true }
+        return only.contains { title.range(of: $0, options: .caseInsensitive) != nil }
+    }
 }

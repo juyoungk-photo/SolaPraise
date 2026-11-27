@@ -98,7 +98,9 @@ final class FeedStore: ObservableObject {
                 if let items = try? await client.channelUploads(channelId: channel.youtubeChannelId, limit: depth),
                    !items.isEmpty {
                     for item in items {
-                        guard let videoId = item.videoId, !seenIds.contains(videoId) else { continue }
+                        // Of a channel taken for its songs alone, only those.
+                        guard let videoId = item.videoId, !seenIds.contains(videoId),
+                              WorshipChannelList.keeps(title: item.title, of: channel.youtubeChannelId) else { continue }
                         context.insert(CachedVideo(
                             videoId: videoId,
                             title: item.title,
@@ -133,7 +135,8 @@ final class FeedStore: ObservableObject {
                     channel.title = feedTitle
                 }
 
-                for video in feed.videos where !seenIds.contains(video.videoId) {
+                for video in feed.videos where !seenIds.contains(video.videoId)
+                    && WorshipChannelList.keeps(title: video.title, of: channel.youtubeChannelId) {
                     context.insert(CachedVideo(
                         videoId: video.videoId,
                         title: video.title,

@@ -57,12 +57,19 @@ enum DefaultChannels {
         SuggestedChannel(channelId: "UCkgmi4DRdECaM2N_ErJANPw",
                          title: "📺 Cornerstone TV", handle: "@c3sfbay-tv",
                          purpose: .fellowship, isPinned: false)
-    ] + catalogTeams
+    ] + catalogTeams + referred
 
     /// The catalog's worship teams, by their own channels
     /// (WorshipChannelList.catalogTeams says which and why). Seeded like any
     /// default — once a device, and a channel taken off stays off.
     static let catalogTeams: [SuggestedChannel] = WorshipChannelList.catalogTeams.map {
+        SuggestedChannel(channelId: $0.id, title: $0.title, handle: $0.handle, purpose: .worship, isPinned: false)
+    }
+
+    /// Teams referred to for how they sing a song
+    /// (WorshipChannelList.referred): seeded the same way. The ones read
+    /// for the catalog alone (catalogOnly) are not here, on purpose.
+    static let referred: [SuggestedChannel] = WorshipChannelList.referred.map {
         SuggestedChannel(channelId: $0.id, title: $0.title, handle: $0.handle, purpose: .worship, isPinned: false)
     }
 
