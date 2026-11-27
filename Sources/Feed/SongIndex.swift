@@ -285,6 +285,18 @@ enum SongIndex {
     /// - published: when the video went up, where it is one: a title that
     ///   names a later year is about what is coming (isAhead).
     static func songParts(_ raw: String, channel: String?, published: Date? = nil) -> [String] {
+        // Each title in a pool of its own. Reading one makes thousands of
+        // short-lived Foundation objects — a regular expression compiled
+        // for every rule, its matches, bridged strings — and they are
+        // autoreleased: in a loop over a device's videos, on a Swift
+        // task, nothing let them go until the whole index was built.
+        // Measured 2026-11-27: 0.8 GB for 400 videos in the simulator, so
+        // some 10 GB for the 4,400 a signed-in device has (an app the user
+        // had to quit); here, 6,000 titles peak at 116 MB, not 706.
+        autoreleasepool { readSongParts(raw, channel: channel, published: published) }
+    }
+
+    private static func readSongParts(_ raw: String, channel: String?, published: Date?) -> [String] {
         guard !isAboutTheMinistry(raw), !isAhead(raw, published: published) else { return [] }
         // Written whole: some uploads spell their Korean in separate jamo,
         // and nothing here took those for Korean — a whole album's lyric
@@ -293,20 +305,15 @@ enum SongIndex {
         var line = String(String.UnicodeScalarView(whole.unicodeScalars.filter { !(0xFE00...0xFE0F).contains($0.value) }))
         // A place in the service before the song: 「결단찬양 : 곡」「Ending. 곡」
         // 「축복. 곡」「결단찬양 곡」.
-        line = line.replacingOccurrences(
-            of: #"^\s*(?:(?:결단|헌신|헌금|파송|입례|여는|마무리|엔딩)\s*찬양|결단|헌신|파송|입례|엔딩|오프닝|축복|ending|opening|intro|outro|speaker)\s*[.:：]\s*"#,
-            with: "", options: [.regularExpression, .caseInsensitive])
-        line = line.replacingOccurrences(of: #"^\s*(?:결단|헌신|헌금|파송|입례|여는|마무리|엔딩)\s*찬양\s+(?=\S)"#,
-                                         with: "", options: .regularExpression)
+        line = line.replacingPattern(#"^\s*(?:(?:결단|헌신|헌금|파송|입례|여는|마무리|엔딩)\s*찬양|결단|헌신|파송|입례|엔딩|오프닝|축복|ending|opening|intro|outro|speaker)\s*[.:：]\s*"#, with: "", caseInsensitive: true)
+        line = line.replacingPattern(#"^\s*(?:결단|헌신|헌금|파송|입례|여는|마무리|엔딩)\s*찬양\s+(?=\S)"#, with: "")
         // A Japanese title beside the Korean — 「꽃들도 花も」 — is the same song.
-        line = line.replacingOccurrences(of: #"[\p{Hiragana}\p{Katakana}\p{Han}][\p{Hiragana}\p{Katakana}\p{Han}ー・\s]*"#,
-                                         with: " ", options: .regularExpression)
+        line = line.replacingPattern(#"[\p{Hiragana}\p{Katakana}\p{Han}][\p{Hiragana}\p{Katakana}\p{Han}ー・\s]*"#, with: " ")
         let split = PlanSongTitle.split(line, channel: channel)
         guard split.isRead else { return [] }
         // Marked as the song's own release, it is a song though it reads
         // as a question: 「가수 - 누가 주를 따라 섬기려는가 [Official Audio]」.
-        let official = raw.range(of: #"(?i)official\s*(?:audio|video|m/?v)|\[m/?v\]|lyric\s*video"#,
-                                 options: .regularExpression) != nil
+        let official = raw.rangeOfPattern(#"(?i)official\s*(?:audio|video|m/?v)|\[m/?v\]|lyric\s*video"#) != nil
         var parts: [String] = []
         for piece in split.title.components(separatedBy: "+") {
             // 「가나다 & 라마바」: two Korean titles; 「Me & You」 is one.
@@ -316,7 +323,7 @@ enum SongIndex {
             }
             for half in both ? halves : [piece] {
                 let song = half
-                    .replacingOccurrences(of: #"\s*(?:찬송가\s*)?편곡$|\s+메들리$"#, with: "", options: .regularExpression)
+                    .replacingPattern(#"\s*(?:찬송가\s*)?편곡$|\s+메들리$"#, with: "")
                     .trimmingCharacters(in: .whitespaces)
                 // A song the catalog has is no caption, however it ends:
                 // 「거기 너 있었는가」.
@@ -347,7 +354,7 @@ enum SongIndex {
         let lower = title.lowercased()
         if ministryWords.contains(where: { lower.contains($0) }) { return true }
         // 「메시지」 is a sermon — 「노래 메시지」 a song with a word to it.
-        if lower.range(of: #"(?<!노래 )메시지"#, options: .regularExpression) != nil { return true }
+        if lower.rangeOfPattern(#"(?<!노래 )메시지"#) != nil { return true }
         // A playlist is no one song, unless it names its songs: 「[고난주간
         // Playlist] 곡+곡+곡」 is a medley.
         return (lower.contains("playlist") || lower.contains("플레이리스트")) && !lower.contains("+")
@@ -396,8 +403,7 @@ enum SongIndex {
     static func isServicePart(_ title: String) -> Bool {
         if serviceParts.contains(SongSearchSuggestions.normalised(title)) { return true }
         // 「누구 누구 목사」 too: a guest by a longer name.
-        return title.range(of: #"^[가-힣]{2,4}\s*(?:목사|간사|교수|전도사|선교사|장로|강사|인도)님?$|(?:^|\s)[가-힣]{2,5}\s*(?:목사|전도사|선교사)님?$"#,
-                           options: .regularExpression) != nil
+        return title.rangeOfPattern(#"^[가-힣]{2,4}\s*(?:목사|간사|교수|전도사|선교사|장로|강사|인도)님?$|(?:^|\s)[가-힣]{2,5}\s*(?:목사|전도사|선교사)님?$"#) != nil
     }
 
     /// Read from a video, but not a song's title: a Short's caption —
@@ -415,7 +421,7 @@ enum SongIndex {
             if part.count > 30 || part.contains(" : ") || part.contains(": ") || part.contains("~~") { return true }
             guard !known else { return false }
             return part.count > 20 && part.rangeOfCharacter(from: CharacterSet(charactersIn: ",?!…~.")) != nil
-                || part.range(of: #"(?:일까|나요|는가|까요)$"#, options: .regularExpression) != nil
+                || part.rangeOfPattern(#"(?:일까|나요|는가|까요)$"#) != nil
                 || part.count >= 10 && (part.hasSuffix("이유") || part.hasSuffix("방법"))
         }
     }
@@ -470,12 +476,15 @@ enum SongIndex {
             guard !id.isEmpty else { return nil }
             if let index = at[id] { return index }
             // 「곡」 and 「곡 English Title」: one song, as SongGroups reads it.
-            if id.count >= 6, let known = at.first(where: { (key, _) in
-                key.count >= 6 && (id.hasPrefix(key) || key.hasPrefix(id))
-            }) {
-                return known.value
-            }
-            return nil
+            // Of several it could be, the first there was — the leader's
+            // or the team's before a video's, a newer video's before an
+            // older. Never whichever the dictionary happens to hold first:
+            // that changes from one launch to the next, and 「shalom」 was
+            // 「shalom shalom shalom」 on one and 「shalom! Peace of God」
+            // on another.
+            guard id.count >= 6 else { return nil }
+            return at.filter { key, _ in key.count >= 6 && (id.hasPrefix(key) || key.hasPrefix(id)) }
+                .map(\.value).min()
         }
 
         func add(_ title: String) -> Int? {
@@ -551,12 +560,14 @@ enum SongIndex {
         let boilerplate = channelBoilerplate(videos)
         var lyricHits: [Int: [String: Int]] = [:]
         let newestFirst = videos.sorted { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }
-        for video in newestFirst where video.isSong {
+        // Each video in a pool of its own, as each title is (songParts):
+        // what reading one leaves behind is let go before the next.
+        for video in newestFirst where video.isSong { autoreleasepool {
             // A title no song could be read out of — a dated meeting, a
             // notice, a sermon — is not a song, unless someone named it one.
             let parts = video.chosenTitle.map { $0.components(separatedBy: " + ") }
                 ?? songParts(video.title, channel: video.channel, published: video.published)
-            guard !parts.isEmpty else { continue }
+            guard !parts.isEmpty else { return }
             if parts.count > 1 {
                 let ids = parts.compactMap { add($0).map { entries[$0].id } }
                 if Set(ids).count > 1 {
@@ -585,12 +596,11 @@ enum SongIndex {
                 // The most a description has said, of all this song's videos.
                 for (name, lines) in seen { lyricHits[index, default: [:]][name] = max(lyricHits[index]?[name] ?? 0, lines) }
             }
-        }
-
+        } }
         // A channel's set list: its songs, and the key it gives each —
         // the key that team played it in, said by them.
-        for video in newestFirst {
-            guard let description = video.description else { continue }
+        for video in newestFirst { autoreleasepool {
+            guard let description = video.description else { return }
             var order: [(id: String, key: SongKey?)] = []
             for item in WorshipSetParser.parse(description) {
                 // 「예배 인도 : 누구」「[말씀]」 are in the list too.
@@ -611,8 +621,7 @@ enum SongIndex {
                 sets.append(SungSet(kind: .setList, videoId: video.videoId, channel: video.channel,
                                     date: video.published, songs: order))
             }
-        }
-
+        } }
         // A clip stands for a team's version of a song when the song is
         // known and that team has no video of it whole — its newest such
         // clip, alone.
@@ -636,24 +645,23 @@ enum SongIndex {
         // has named it (SongTitleChoices: put into a 콘티, or its title
         // confirmed) — a clip named by hand is wanted, whatever else is.
         var standIns: Set<String> = []
-        for video in newestFirst where video.isClip {
+        for video in newestFirst where video.isClip { autoreleasepool {
             let index: Int
             if let chosen = video.chosenTitle {
-                guard let named = add(chosen) else { continue }
+                guard let named = add(chosen) else { return }
                 index = named
             } else {
                 let parts = songParts(video.title, channel: video.channel, published: video.published)
                 guard parts.count == 1, let song = parts.first,
                       let known = slot(for: song) ?? (isKnownSong(song) ? add(song) : nil),
                       wholeBy[known, default: []].insert(video.channelId ?? video.channel ?? "").inserted
-                else { continue }
+                else { return }
                 index = known
             }
-            guard !entries[index].videos.contains(video.videoId) else { continue }
+            guard !entries[index].videos.contains(video.videoId) else { return }
             entries[index].videos.append(video.videoId)
             standIns.insert(video.videoId)
-        }
-
+        } }
         // What this device knows by title: a chart's key, 작업실's.
         for fact in known.sorted(by: { $0.source < $1.source }) {
             guard let index = slot(for: PlanSongTitle.split(fact.title).title),
@@ -666,7 +674,7 @@ enum SongIndex {
         let songsWithLyrics = max(lyricHits.count, 1)
         var spread: [String: Int] = [:]
         for hits in lyricHits.values { for name in hits.keys { spread[name, default: 0] += 1 } }
-        for index in entries.indices {
+        for index in entries.indices { autoreleasepool {
             var suggested = SongThemes.inTitle(entries[index].title)
             if let hits = lyricHits[index] {
                 var ranked: [(name: String, score: Double)] = []
@@ -681,7 +689,7 @@ enum SongIndex {
             entries[index].suggestedThemes = Array(suggested
                 .filter { !entries[index].confirmedThemes.contains($0) }
                 .prefix(max(0, 3 - entries[index].confirmedThemes.count)))
-        }
+        } }
 
         var built = Built(entries: entries, together: together, followed: followed)
         built.standIns = standIns
@@ -706,7 +714,7 @@ enum SongIndex {
         guard let found = SongKey.found(in: title) else { return nil }
         let said = title[found.range]
         if said.uppercased().replacingOccurrences(of: " ", with: "") == "(C)",
-           title.range(of: #"\(C\)\s*(?:19|20)\d{2}"#, options: [.regularExpression, .caseInsensitive]) != nil
+           title.rangeOfPattern(#"\(C\)\s*(?:19|20)\d{2}"#, caseInsensitive: true) != nil
             || title.contains("©") { return nil }
         return found.key
     }
@@ -717,7 +725,7 @@ enum SongIndex {
     static func statedKey(description: String) -> SongKey? {
         for line in description.components(separatedBy: .newlines) {
             guard line.count <= 60,
-                  line.range(of: #"(?i)(?<![a-z])key(?![a-z])|[A-G][#♯b♭]?m?\s*키|원키"#, options: .regularExpression) != nil,
+                  line.rangeOfPattern(#"(?i)(?<![a-z])key(?![a-z])|[A-G][#♯b♭]?m?\s*키|원키"#) != nil,
                   let key = afterOriginalKey(line) ?? startOfSteps(line) ?? SongKey.found(in: line)?.key else { continue }
             return key
         }
@@ -727,17 +735,16 @@ enum SongIndex {
     /// 「E-F Key」「F-Gb-G Key」: a song that steps up starts in the first.
     private static func startOfSteps(_ line: String) -> SongKey? {
         let note = #"[A-G][#♯b♭]?m?"#
-        guard let range = line.range(of: #"(?<![A-Za-z])"# + note + #"(?:\s*[-–—~→]\s*"# + note + #")+\s*(?i:key|키)(?![a-z])"#,
-                                     options: .regularExpression),
-              let first = line[range].range(of: note, options: .regularExpression) else { return nil }
+        guard let range = line.rangeOfPattern(#"(?<![A-Za-z])"# + note + #"(?:\s*[-–—~→]\s*"# + note + #")+\s*(?i:key|키)(?![a-z])"#),
+              let first = line[range].rangeOfPattern(note) else { return nil }
         return SongKey(String(line[range][first]))
     }
 
     /// 「원키 G」「원키: F#m」 — a key said after the word, which keyIn,
     /// reading keys said before 「키」, does not see.
     private static func afterOriginalKey(_ line: String) -> SongKey? {
-        guard let range = line.range(of: #"원키\s*[:：=-]?\s*[A-G][#♯b♭]?m?(?![A-Za-z])"#, options: .regularExpression) else { return nil }
-        let said = line[range].replacingOccurrences(of: #"^원키\s*[:：=-]?\s*"#, with: "", options: .regularExpression)
+        guard let range = line.rangeOfPattern(#"원키\s*[:：=-]?\s*[A-G][#♯b♭]?m?(?![A-Za-z])"#) else { return nil }
+        let said = line[range].replacingPattern(#"^원키\s*[:：=-]?\s*"#, with: "")
         return SongKey(said)
     }
 

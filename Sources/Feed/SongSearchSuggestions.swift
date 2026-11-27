@@ -206,7 +206,7 @@ enum SongSearchSuggestions {
             // 「A, B」 too, where the catalog says it is a list and not one
             // song: 「샬롬, 축복」. 「봄, 그 바람」 is one song.
             var listed = false
-            if medley.count == 1 {
+            if medley.count == 1, part.contains(",") {
                 // Whether the rest of the title could be the song, and this
                 // part its headline: 「나를 기념하라, 우리를 위해 흘리신 언약의
                 // 피 — 최후의 만찬」.
@@ -388,7 +388,7 @@ enum SongSearchSuggestions {
     }
 
     static func withoutAsides(_ text: String) -> String {
-        text.replacingOccurrences(of: #"[\[【(][^\]】)]*[\]】)]"#, with: " ", options: .regularExpression)
+        text.replacingPattern(#"[\[【(][^\]】)]*[\]】)]"#, with: " ")
             .trimmingCharacters(in: .whitespaces)
     }
 
@@ -402,7 +402,7 @@ enum SongSearchSuggestions {
         guard song.count >= 2, hangulShare(of: song) >= 0.8,
               song.rangeOfCharacter(from: .decimalDigits) == nil,
               !isPackaging(song, team: team),
-              aside.range(of: #"(?i)작사|작곡|편곡|원곡|인도|노래\.|곡\.|solo|feat|with"#, options: .regularExpression) == nil
+              aside.rangeOfPattern(#"(?i)작사|작곡|편곡|원곡|인도|노래\.|곡\.|solo|feat|with"#) == nil
         else { return false }
         // 「주님의 선하심」 reads as two names, each led by a surname; the
         // catalog says it is a song.
@@ -431,7 +431,7 @@ enum SongSearchSuggestions {
         var hymn = false
         guard !isKnown(cleanPart(part, hymn: &hymn)) else { return nil }
         var said = false
-        if let word = outside.range(of: #"(?i)\s*(?:메들리|medley)\s*$"#, options: .regularExpression) {
+        if let word = outside.rangeOfPattern(#"(?i)\s*(?:메들리|medley)\s*$"#) {
             outside.removeSubrange(word)
             said = true
         }
@@ -528,13 +528,11 @@ enum SongSearchSuggestions {
         }
         // A hyphen set tight between Korean words: 「광야-정동하」 is the
         // song and its singer, 「곡-반주음악」 the song and its kind.
-        text = text.replacingOccurrences(of: #"(?<=\p{Hangul})\s?-\s?(?=\p{Hangul})"#, with: mark + "T",
-                                         options: .regularExpression)
+        text = text.replacingPattern(#"(?<=\p{Hangul})\s?-\s?(?=\p{Hangul})"#, with: mark + "T")
         // " I " as a bar only after Korean: in 「나의 길이 되시네 He Is the
         // Path I Walk」 it is the word, and splitting there cut the English
         // title in half.
-        text = text.replacingOccurrences(of: #"(?<=[\p{Hangul})\]\x{E001}]) I "#, with: mark + "B",
-                                         options: .regularExpression)
+        text = text.replacingPattern(#"(?<=[\p{Hangul})\]\x{E001}]) I "#, with: mark + "B")
         // An emoji between words separates too: 「오직 예수로 가슴 뛰는 삶 🧡
         // 마커스목요예배」 is the song, then the service. One drawn as a
         // symbol as well — 「곡 ✝ 부제」, the heart of 「❤」.
@@ -577,54 +575,45 @@ enum SongSearchSuggestions {
     static func cleanPart(_ raw: String, hymn: inout Bool) -> String {
         var text = raw
         for pattern in [#"\[[^\]]*\]"#, #"\([^)]*\)"#, #"【[^】]*】"#, #"「|」|"|“|”"#] {
-            text = text.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
+            text = text.replacingPattern(pattern, with: " ")
         }
         // 「찬송가 543장」, a trailing 「543장」 — the song is what is left.
-        if text.range(of: #"(?:새|통일)?찬송가\s*\d{1,3}\s*장|\d{1,3}\s*장"#, options: .regularExpression) != nil {
+        if text.rangeOfPattern(#"(?:새|통일)?찬송가\s*\d{1,3}\s*장|\d{1,3}\s*장"#) != nil {
             hymn = true
-            text = text.replacingOccurrences(of: #"(?:새|통일)?찬송가\s*\d{1,3}\s*장|\d{1,3}\s*장"#,
-                                             with: " ", options: .regularExpression)
+            text = text.replacingPattern(#"(?:새|통일)?찬송가\s*\d{1,3}\s*장|\d{1,3}\s*장"#, with: " ")
         }
         // A series and its episode in front: 「찬송과 묵상 #35 우리 주 하나님」.
-        text = text.replacingOccurrences(of: #"^.*?#\d{1,4}\s+(?=\S)"#, with: "", options: .regularExpression)
+        text = text.replacingPattern(#"^.*?#\d{1,4}\s+(?=\S)"#, with: "")
         // A leading track number: 「01. 은혜」, 「3) 주님」, 「#2 임재」,
         // 「Track 5 은혜」 — never a year or a hymn, both handled above.
         // — and a volume's track, 「9-2 곡」.
-        text = text.replacingOccurrences(of: #"^\s*\d{1,2}-\d{1,2}\s+(?=\p{Hangul})"#, with: "", options: .regularExpression)
-        text = text.replacingOccurrences(of: #"^\s*(?:track\s*)?#?\d{1,3}\s*[.)_:\-]?\s+"#,
-                                         with: "", options: [.regularExpression, .caseInsensitive])
+        text = text.replacingPattern(#"^\s*\d{1,2}-\d{1,2}\s+(?=\p{Hangul})"#, with: "")
+        text = text.replacingPattern(#"^\s*(?:track\s*)?#?\d{1,3}\s*[.)_:\-]?\s+"#, with: "", caseInsensitive: true)
         // Packaging words inside the part.
         // Not \b: 「찬양Live」 has no word boundary before 「Live」, and
         // 「ver.」 kept its full stop, which kept the English title after it.
-        text = text.replacingOccurrences(of: #"(?i)^\s*찬양\s?live\s+(?=\S)"#, with: "", options: .regularExpression)
-        text = text.replacingOccurrences(
-            of: #"(?i)(?<![A-Za-z])(?:mr|inst|kor\s*sub|eng\s*sub|official|mv|m/v|m\.v\.?|lyrics?|live|version|ver\.?|acoustic|cover)(?![A-Za-z])|가사\s*포함|(?<!\p{Hangul})가사(?!\p{Hangul})|반주\s*음악|반주|교회에서 자유롭게 사용하세요|(?<!\p{Hangul})(?:일본어|영어|중국어)(?:\s*찬양)?(?!\p{Hangul})"#,
-            with: " ", options: .regularExpression)
+        text = text.replacingPattern(#"(?i)^\s*찬양\s?live\s+(?=\S)"#, with: "")
+        text = text.replacingPattern(#"(?i)(?<![A-Za-z])(?:mr|inst|kor\s*sub|eng\s*sub|official|mv|m/v|m\.v\.?|lyrics?|live|version|ver\.?|acoustic|cover)(?![A-Za-z])|가사\s*포함|(?<!\p{Hangul})가사(?!\p{Hangul})|반주\s*음악|반주|교회에서 자유롭게 사용하세요|(?<!\p{Hangul})(?:일본어|영어|중국어)(?:\s*찬양)?(?!\p{Hangul})"#, with: " ")
         // Hashtags left in the middle of a title: 「곡 #팀#특집」.
-        text = text.replacingOccurrences(of: #"#[\p{L}_][\p{L}\p{N}_]*"#, with: " ", options: .regularExpression)
+        text = text.replacingPattern(#"#[\p{L}_][\p{L}\p{N}_]*"#, with: " ")
         // Emoji and symbols.
         text = String(text.unicodeScalars.filter {
             !($0.properties.isEmojiPresentation || $0.properties.generalCategory == .otherSymbol)
         }.map(Character.init))
         // Who else sings, after a Korean title: 「곡 feat. 누구」 — and who
         // made the video: 「곡 by. 누구」.
-        text = text.replacingOccurrences(of: #"(?i)(?<=\p{Hangul})\s+(?:feat|ft|with)(?:\.\s*|\s+)\S.*$"#, with: "",
-                                         options: .regularExpression)
-        text = text.replacingOccurrences(of: #"(?i)(?<=\p{Hangul})\s+by(?:\.\s*|\s+)\S.*$"#, with: "",
-                                         options: .regularExpression)
+        text = text.replacingPattern(#"(?i)(?<=\p{Hangul})\s+(?:feat|ft|with)(?:\.\s*|\s+)\S.*$"#, with: "")
+        text = text.replacingPattern(#"(?i)(?<=\p{Hangul})\s+by(?:\.\s*|\s+)\S.*$"#, with: "")
         // An English translation trailing a Korean title.
-        if let range = text.range(of: #"(?<=\p{Hangul})[,\s]+[A-Za-z][A-Za-z0-9 ,'’!?.&]*$"#,
-                                  options: .regularExpression) {
+        if let range = text.rangeOfPattern(#"(?<=\p{Hangul})[,\s]+[A-Za-z][A-Za-z0-9 ,'’!?.&]*$"#) {
             text = String(text[..<range.lowerBound])
         }
         text = text
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .replacingPattern(#"\s+"#, with: " ")
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
         // How it is played, after the title: 「곡 라이브」, 「곡 피아노」,
         // 「곡 칼림바 찬양」.
-        return text.replacingOccurrences(
-            of: #"(?<=\p{Hangul})\s+(?:라이브|(?:피아노|칼림바|바이올린|통기타|첼로|오르간|플룻|색소폰)(?:\s*(?:찬양|연주|찬송가|버전))*)$"#,
-            with: "", options: .regularExpression)
+        return text.replacingPattern(#"(?<=\p{Hangul})\s+(?:라이브|(?:피아노|칼림바|바이올린|통기타|첼로|오르간|플룻|색소폰)(?:\s*(?:찬양|연주|찬송가|버전))*)$"#, with: "")
     }
 
     /// Words that mark a part as the team, the event, or the format rather
@@ -657,18 +646,16 @@ enum SongSearchSuggestions {
         // A church by its name, where the video was made: 「남양주
         // 엘림교회」, 「안동제일교회」 — the name set tight to 「교회」.
         // 「우리는 주의 교회」 is a song.
-        if lower.range(of: #"\p{Hangul}교회$"#, options: .regularExpression) != nil,
+        if lower.rangeOfPattern(#"\p{Hangul}교회$"#) != nil,
            part.split(separator: " ").count <= 3 { return true }
         // A gathering by its name: 「화요모임」, 「내일을 여는 모임」.
         if joined.hasSuffix("모임") { return true }
         // Who sings with whom: 「손경민 X 위미션」, 「누구x누구」.
-        if part.range(of: #"[\p{Hangul})]\s*[xX×]\s*\p{Hangul}|\s[xX×]\s"#, options: .regularExpression) != nil { return true }
+        if part.rangeOfPattern(#"[\p{Hangul})]\s*[xX×]\s*\p{Hangul}|\s[xX×]\s"#) != nil { return true }
         // A person by what they do: 「김영범 작곡가」, 「박은총 목사」.
-        if part.range(of: #"(?:^|\s)\p{Hangul}{2,4}\s*(?:작곡가|작사가|목사|전도사|선교사|간사|교수|대표)님?$"#,
-                      options: .regularExpression) != nil { return true }
+        if part.rangeOfPattern(#"(?:^|\s)\p{Hangul}{2,4}\s*(?:작곡가|작사가|목사|전도사|선교사|간사|교수|대표)님?$"#) != nil { return true }
         // An episode, a date, a key, a run time.
-        if lower.range(of: #"^ep\.?\s*\d|^\d{4}[-_.]|^20\d\d\b|^\d{1,2}\.\d{1,2}\.\d{2,4}|^[a-g][#b♭]?(?:-[a-g][#b♭]?)?\s*key$|^\d+\s*(시간|분)"#,
-                       options: .regularExpression) != nil { return true }
+        if lower.rangeOfPattern(#"^ep\.?\s*\d|^\d{4}[-_.]|^20\d\d\b|^\d{1,2}\.\d{1,2}\.\d{2,4}|^[a-g][#b♭]?(?:-[a-g][#b♭]?)?\s*key$|^\d+\s*(시간|분)"#) != nil { return true }
         return false
     }
 
@@ -685,12 +672,12 @@ enum SongSearchSuggestions {
         // A name written with a hyphen is one word, short as its halves
         // are: 「J-US」 — kept as written, and found as written.
         let hyphened = lower.components(separatedBy: .whitespaces)
-            .filter { $0.range(of: #"^[a-z0-9]+(?:-[a-z0-9]+)+$"#, options: .regularExpression) != nil && $0.count >= 4 }
+            .filter { $0.rangeOfPattern(#"^[a-z0-9]+(?:-[a-z0-9]+)+$"#) != nil && $0.count >= 4 }
         return hyphened + lower
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { word in
                 guard !common.contains(word) else { return false }
-                return word.range(of: #"\p{Hangul}"#, options: .regularExpression) != nil
+                return word.rangeOfPattern(#"\p{Hangul}"#) != nil
                     ? word.count >= 2 : word.count >= 4
             }
     }
@@ -706,14 +693,14 @@ enum SongSearchSuggestions {
         // 「주님의 사랑 평화의 노래」 — the first syllables of its words.
         let initials = String(text.split(separator: " ").compactMap(\.first))
         if team.contains(where: { name in
-            name.count >= 3 && name.range(of: #"^\p{Hangul}+$"#, options: .regularExpression) != nil
+            name.count >= 3 && name.rangeOfPattern(#"^\p{Hangul}+$"#) != nil
                 && initials.hasPrefix(name)
         }) { return true }
         // And the other way: the channel spelled out, the title using its
         // acronym — 「주사평 | 곡」 from 「주님의 사랑 평화의 노래」.
         let acronym = text.replacingOccurrences(of: " ", with: "")
         let teamInitials = String(team.compactMap(\.first))
-        return acronym.count >= 3 && acronym.range(of: #"^\p{Hangul}+$"#, options: .regularExpression) != nil
+        return acronym.count >= 3 && acronym.rangeOfPattern(#"^\p{Hangul}+$"#) != nil
             && teamInitials.hasPrefix(acronym)
     }
 
@@ -784,18 +771,15 @@ enum SongSearchSuggestions {
         }
         // Bracketed asides: [4k], (Live), 【MV】, (Official).
         for pattern in [#"\[[^\]]*\]"#, #"\([^)]*\)"#, #"【[^】]*】"#, #"「|」"#] {
-            text = text.replacingOccurrences(of: pattern, with: " ",
-                                             options: .regularExpression)
+            text = text.replacingPattern(pattern, with: " ")
         }
         // An English translation trailing a Korean title.
-        if let range = text.range(of: #"\s[A-Z][A-Za-z' ]{3,}$"#,
-                                  options: .regularExpression),
-           text[..<range.lowerBound].range(of: #"\p{Hangul}"#,
-                                           options: .regularExpression) != nil {
+        if let range = text.rangeOfPattern(#"\s[A-Z][A-Za-z' ]{3,}$"#),
+           text[..<range.lowerBound].rangeOfPattern(#"\p{Hangul}"#) != nil {
             text = String(text[..<range.lowerBound])
         }
         return text
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .replacingPattern(#"\s+"#, with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -860,12 +844,12 @@ enum SongSearchSuggestions {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { line in
                 guard (4...40).contains(line.count),
-                      line.range(of: #"\p{Hangul}"#, options: .regularExpression) != nil
+                      line.rangeOfPattern(#"\p{Hangul}"#) != nil
                 else { return false }
                 let lower = line.lowercased()
                 if lower.contains("http") || line.contains("@") || line.contains("#") { return false }
                 if line.contains(":") || line.contains("：") { return false }
-                if line.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil { return false }
+                if line.rangeOfPattern(#"\d{1,2}:\d{2}"#) != nil { return false }
                 if creditWords.contains(where: { lower.contains($0) }) { return false }
                 // An event or a team, not a lyric: 「예수전도단 화요모임」.
                 if isPackaging(line, team: []) { return false }
@@ -988,7 +972,7 @@ enum SongSearchSuggestions {
     /// For comparison only: no spaces, no punctuation, lowercased.
     static func normalised(_ text: String) -> String {
         text.lowercased()
-            .replacingOccurrences(of: #"[\s\p{P}]"#, with: "", options: .regularExpression)
+            .replacingPattern(#"[\s\p{P}]"#, with: "")
     }
 }
 
@@ -1014,8 +998,7 @@ enum ScriptureReferenceText {
             guard let regex = NSRegularExpression.cached(pattern),
                   let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
                   let whole = Range(match.range, in: text) else { continue }
-            return String(text[whole]).replacingOccurrences(of: #"\s+"#, with: " ",
-                                                             options: .regularExpression)
+            return String(text[whole]).replacingPattern(#"\s+"#, with: " ")
         }
         return nil
     }
@@ -1033,6 +1016,31 @@ extension NSRegularExpression {
         let compiled = try? NSRegularExpression(pattern: pattern)
         regexCache[pattern] = compiled
         return compiled
+    }
+}
+
+extension StringProtocol where Index == String.Index {
+    /// `replacingOccurrences(of:with:options: .regularExpression)`, with
+    /// the pattern compiled once and kept (NSRegularExpression.cached).
+    /// Foundation's own compiles it on every call and leaves the compiled
+    /// expression for the autorelease pool: reading one title ran some
+    /// sixty of them, and an index of a few thousand videos spent most of
+    /// its time compiling and hundreds of megabytes holding what was left
+    /// (measured 2026-11-27).
+    func replacingPattern(_ pattern: String, with template: String, caseInsensitive: Bool = false) -> String {
+        let text = String(self)
+        guard let regex = NSRegularExpression.cached(caseInsensitive ? "(?i)" + pattern : pattern) else { return text }
+        return regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
+    }
+
+    /// `range(of:options: .regularExpression)`, the same way. Of a part of
+    /// a string, the range is the whole string's, as Foundation's is.
+    func rangeOfPattern(_ pattern: String, caseInsensitive: Bool = false) -> Range<String.Index>? {
+        let text = String(self)
+        guard let regex = NSRegularExpression.cached(caseInsensitive ? "(?i)" + pattern : pattern),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        let lower = utf16.index(startIndex, offsetBy: match.range.location)
+        return lower..<utf16.index(lower, offsetBy: match.range.length)
     }
 }
 

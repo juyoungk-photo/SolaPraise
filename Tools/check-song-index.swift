@@ -405,6 +405,16 @@ enum CheckSongIndex {
                 && listed.sets.contains { $0.kind == .medley && $0.videoId == "medley" && $0.songs.count == 2 },
                "a comma medley is each of its songs, with the video on both and a set of the two: \(listed.entries.map { ($0.title, $0.videos) }), sets \(listed.sets.count)")
         SongSearchSuggestions.isKnownSong = nil
+        // A short title that two longer ones begin with joins the one that
+        // was there first — the newer video's — and the same one on every
+        // launch: it used to be whichever a dictionary gave first.
+        let near = SongIndex.build(services: [], videos: [
+            .init(videoId: "long-old", title: "green hill! Song of Dawn", channel: "어느 공장", published: day("2026-09-01")),
+            .init(videoId: "long-new", title: "green hill green hill", channel: "어느 공장", published: day("2026-10-01")),
+            .init(videoId: "short", title: "green hill", channel: "어느 공장", published: day("2026-08-01"))
+        ])
+        expect(near.entries.first { $0.videos.contains("short") }?.videos == ["long-new", "short"],
+               "a title two songs begin with joins the first of them: \(near.entries.map { ($0.title, $0.videos) })")
         expect(SongIndex.songParts("Window Session '거기 너 있었는가'", channel: "어느 가수").isEmpty,
                "and unknown, a title that ends as a question is still a caption")
         expect(SongIndex.isServicePart("나가사와 타카후미 목사"), "a guest by a longer name is not a song")

@@ -63,7 +63,7 @@ enum PlanSongTitle {
         // read as a song at all. Read without it; shown after.
         let yearPattern = #"(?<![0-9])(?:19|20)\d{2}(?![0-9])"#
         let years = matches(yearPattern, in: trimmed)
-        var text = trimmed.replacingOccurrences(of: yearPattern, with: " ", options: .regularExpression)
+        var text = trimmed.replacingPattern(yearPattern, with: " ")
         // Hashtags after the song — 「16. 믿음의 걸음 #어노인팅 #예배캠프」 —
         // are never its title, and with them on it the whole line was
         // taken for the song. A title of hashtags only is read as they are;
@@ -72,7 +72,7 @@ enum PlanSongTitle {
             // — also inside its brackets: 「[찬송과 묵상 #54] 곡」 lost its
             // closing bracket with the number, and the series stayed on
             // the song.
-            text = text.replacingOccurrences(of: #"(?<!\S)#(?!\d+(?=$|[\s\])】]))[^\s#]+"#, with: " ", options: .regularExpression)
+            text = text.replacingPattern(#"(?<!\S)#(?!\d+(?=$|[\s\])】]))[^\s#]+"#, with: " ")
         }
         let songs = SongSearchSuggestions.songTitles(title: text, description: "", channel: channel)
         guard !songs.isEmpty else { return Parts(title: trimmed, hymn: hymn, meta: [], isRead: false) }
@@ -151,15 +151,15 @@ enum PlanSongTitle {
 
         let team = SongSearchSuggestions.teamWords(channel: channel)
         let yearPattern = #"(?<![0-9])(?:19|20)\d{2}(?![0-9])"#
-        let text = trimmed.replacingOccurrences(of: yearPattern, with: " ", options: .regularExpression)
-            .replacingOccurrences(of: #"(?i)찬송가\s*\d+\s*장|\d+\s*장"#, with: " ", options: .regularExpression)
+        let text = trimmed.replacingPattern(yearPattern, with: " ")
+            .replacingPattern(#"(?i)찬송가\s*\d+\s*장|\d+\s*장"#, with: " ")
         func song(_ piece: String) -> Bool {
             let text = tidy(piece)
-            return text.range(of: #"[\p{Hangul}A-Za-z]"#, options: .regularExpression) != nil
+            return text.rangeOfPattern(#"[\p{Hangul}A-Za-z]"#) != nil
                 && !SongSearchSuggestions.isPackaging(text, team: team)
                 && !SongSearchSuggestions.mentionsTeam(text, team)
                 // Who wrote it — 「이름 사,곡」, 「작사 이름」 — is no song.
-                && text.range(of: #"(작사|작곡|편곡|사\s*[,/·]\s*곡|\s(사|곡)$)"#, options: .regularExpression) == nil
+                && text.rangeOfPattern(#"(작사|작곡|편곡|사\s*[,/·]\s*곡|\s(사|곡)$)"#) == nil
         }
         for part in SongSearchSuggestions.parts(of: text) {
             var rest = part
@@ -181,8 +181,8 @@ enum PlanSongTitle {
     /// title — 「YOU ARE HOLY」, 「Living Hope」.
     private static func isEnglishTitle(_ piece: String, team: [String]) -> Bool {
         let text = tidy(piece)
-        guard !text.isEmpty, text.range(of: #"[\p{Hangul}0-9]"#, options: .regularExpression) == nil,
-              text.range(of: #"[A-Za-z]"#, options: .regularExpression) != nil else { return false }
+        guard !text.isEmpty, text.rangeOfPattern(#"[\p{Hangul}0-9]"#) == nil,
+              text.rangeOfPattern(#"[A-Za-z]"#) != nil else { return false }
         return !SongSearchSuggestions.isPackaging(text, team: team) && !says(aboutVersion: text)
     }
 
@@ -190,9 +190,8 @@ enum PlanSongTitle {
     private static func says(aboutVersion piece: String) -> Bool {
         let text = tidy(piece)
         guard !text.isEmpty else { return false }
-        if text.range(of: #"[\p{Hangul}0-9]"#, options: .regularExpression) != nil { return true }
-        return text.range(of: #"(?i)\b(cover|by|feat|ft|solo|ver|version|live|acoustic|piano|inst|remix|arr)\b|\.ver"#,
-                          options: .regularExpression) != nil
+        if text.rangeOfPattern(#"[\p{Hangul}0-9]"#) != nil { return true }
+        return text.rangeOfPattern(#"(?i)\b(cover|by|feat|ft|solo|ver|version|live|acoustic|piano|inst|remix|arr)\b|\.ver"#) != nil
     }
 
     // MARK: - On the sheet
@@ -252,16 +251,13 @@ enum PlanSongTitle {
     /// numbers (shown beside the title), packaging words, quote marks.
     private static func tidy(_ piece: String) -> String {
         var text = piece
-        text = text.replacingOccurrences(of: #"(?:새|통일)?찬송가\s*\d{1,3}\s*장|(?<![\d])\d{1,3}\s*장"#,
-                                         with: " ", options: .regularExpression)
-        text = text.replacingOccurrences(
-            of: #"(?i)\b(?:official|mv|m/v|lyrics?(?:\s*video)?|audio|4k|hd|kor\s*sub|eng\s*sub|full\s*ver\.?)\b|가사\s*포함|가사|\bmr\b"#,
-            with: " ", options: .regularExpression)
-        text = text.replacingOccurrences(of: #"['‘’"“”「」『』]"#, with: " ", options: .regularExpression)
+        text = text.replacingPattern(#"(?:새|통일)?찬송가\s*\d{1,3}\s*장|(?<![\d])\d{1,3}\s*장"#, with: " ")
+        text = text.replacingPattern(#"(?i)\b(?:official|mv|m/v|lyrics?(?:\s*video)?|audio|4k|hd|kor\s*sub|eng\s*sub|full\s*ver\.?)\b|가사\s*포함|가사|\bmr\b"#, with: " ")
+        text = text.replacingPattern(#"['‘’"“”「」『』]"#, with: " ")
         // A channel's hashtag — 「#찬송가부르기」 — not a series number 「#35」.
-        text = text.replacingOccurrences(of: #"#[^\s\d#][^\s#]*"#, with: " ", options: .regularExpression)
+        text = text.replacingPattern(#"#[^\s\d#][^\s#]*"#, with: " ")
         return text
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .replacingPattern(#"\s+"#, with: " ")
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
     }
 }
