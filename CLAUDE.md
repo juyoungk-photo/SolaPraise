@@ -100,9 +100,10 @@ found by the user rather than by me:
 - Prefer a runnable check over an assertion for anything that parses or
   builds a string — those fail silently and look like "no data yet". See
   `Tools/check-sheet-urls.swift`, `check-church-sheet.swift`,
-  `check-episode-date.swift`, `check-song-structure.swift`, and
+  `check-episode-date.swift`, `check-song-structure.swift`,
   `check-score-ocr.swift`, which draws a score page and runs the real
-  chord recogniser on it.
+  chord recogniser on it, and `check-index-memory.swift`, which measures
+  what reading thousands of titles holds (Memory, below).
 - Report what was actually verified and what was only reasoned about. Rotation
   and microphone behaviour cannot be driven from here; say so rather than
   implying they were tested.
@@ -153,6 +154,66 @@ account, a failed read that looked like an empty week. So:
    identities to the sheet. Anything that asks "who is this" uses the
    acting account (`TeamStore.actingEmail`: church when connected, else
    the main sign-in). Never judge membership by the YouTube account alone.
+
+## Memory — what runs once for every video or song must not pile up
+
+An app the user had to quit at 10 GB (2026-11-27) had nothing wrong on
+screen and every check passing. Two things, neither visible alone:
+
+- Building the song index read each video's title with regular
+  expressions; every one compiled, every match and bridged string, was
+  autoreleased — in one loop, on a Swift task, which lets nothing go
+  until it ends. 0.8 GB for one index of a device's 4,400 videos. It grew
+  with every rule added to the title reading, and nobody measured it.
+- While a feed came in, channel by channel, every change began another
+  build. The one before was "cancelled", but cancelling a `Task` does not
+  stop a detached task inside it: twenty-eight were asked for on a first
+  launch, and a dozen ran at once.
+
+1. **A loop over videos, songs or titles gives back what each one took.**
+   Foundation work done per item — `replacingOccurrences(…, .regularExpression)`,
+   `NSRegularExpression`, `range(of:options:)`, `components`, bridged
+   strings — goes in an `autoreleasepool` around the work of *one* item
+   (`SongIndex.songParts`, `SongCatalog.match` are the model), never
+   around the whole loop: a pool around the loop drains when the damage
+   is done. A pattern used for every item is compiled once and kept
+   (`replacingPattern`, `rangeOfPattern`, `NSRegularExpression.cached`),
+   not handed to Foundation as a string to compile on every call: that
+   took the index of 4,427 videos from 31 s and 504 MB to 7 s and 61 MB.
+2. **What can be read once on the Mac is not read on the device.** That
+   is what the catalog and its videos are for: the channels' whole
+   history is read to songs where the catalog is built
+   (`Tools/build-video-index.sh`), and a device joins it in milliseconds.
+   A new source of thousands of rows comes in already read; the device
+   reads only what it fetched itself.
+3. **`Tools/check-index-memory.swift` holds the measure** (run-checks runs
+   it): 5,000 made-up titles read and matched to a catalog within a
+   budget, and nothing left behind per title. A new per-title or per-song
+   pass — a rule in the title reading, a join, a lens built over every
+   song — is added to that check's work when it is written. Its budgets
+   are lowered when the reading gets leaner and never raised to let a
+   change through.
+4. **A Debug build says what the index took, every time it is built**:
+   `[Memory] song index #K: N videos of this device's, peak +M MB`, and
+   `OVER` past its budget (`SongIndexStore.memoryBudget`). Read that line
+   when verifying anything in the 찬양 tab, and on a first launch after
+   a clean install (`simctl uninstall`, then install): that is when the
+   whole feed comes in and every build is asked for at once. The line
+   numbers the builds — `#28` after eleven lines is seventeen that gave
+   way.
+5. **When something is verified in a simulator, its memory is part of
+   what is reported**: the peak footprint of the app
+   (`sample <pid> 1 | grep "Physical footprint"`), beside the screenshot.
+   A number over 500 MB for this app is a finding, not a detail.
+6. **Work for "the newest state" runs one at a time.** A rebuild asked
+   for again while it runs waits its turn and gives way to a newer ask
+   (`SongIndexStore.update`: the first runs, then the last) — it is not
+   started beside the ones it replaces. `task.cancel()` is a request the
+   work must check for; a `Task.detached` inside never hears it.
+7. **Simulators a session boots, it shuts down** when the check is done.
+   Thirteen were left booted, most for days, each with the app in it;
+   the Mac's load average stood in the hundreds and a build that takes
+   three minutes took thirty.
 
 ## Secrets
 

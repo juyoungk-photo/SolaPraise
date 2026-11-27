@@ -290,9 +290,10 @@ enum SongIndex {
         // for every rule, its matches, bridged strings — and they are
         // autoreleased: in a loop over a device's videos, on a Swift
         // task, nothing let them go until the whole index was built.
-        // Measured 2026-11-27: 0.8 GB for 400 videos in the simulator, so
-        // some 10 GB for the 4,400 a signed-in device has (an app the user
-        // had to quit); here, 6,000 titles peak at 116 MB, not 706.
+        // Measured 2026-11-27: 0.8 GB for one index of a device's 4,400
+        // videos — and a dozen were built at once while a feed came in
+        // (SongIndexStore.update), which is the 10 GB at which the user
+        // quit the app. With the pool, 6,000 titles peak at 116 MB, not 706.
         autoreleasepool { readSongParts(raw, channel: channel, published: published) }
     }
 

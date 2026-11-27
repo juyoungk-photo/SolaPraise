@@ -393,6 +393,16 @@ struct SongCatalog {
     /// 「승리의 깃발」 and 「승리의 깃발을」 are two songs in one
     /// songbook, and a near title matched is a wrong 원키 lent.
     func match(_ title: String) -> Match? {
+        // In a pool of its own: the pieces and the hymn number are read by
+        // regular expressions, whose matches and strings are autoreleased
+        // — and this is asked for every song of an index, in one loop, on
+        // a task that lets nothing go until it ends (CLAUDE.md, Memory).
+        // The patterns themselves are compiled once and kept
+        // (NSRegularExpression.cached).
+        autoreleasepool { matchRead(title) }
+    }
+
+    private func matchRead(_ title: String) -> Match? {
         let whole = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !whole.isEmpty else { return nil }
         if let found = lookUp(whole, how: nil) { return found }
@@ -422,7 +432,7 @@ struct SongCatalog {
             (#"^\s*(\d{1,3})\s*장(?!\p{L})"#, false)
         ]
         for (pattern, unified) in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            guard let regex = NSRegularExpression.cached(pattern) else { continue }
             let ns = title as NSString
             if let found = regex.firstMatch(in: title, range: NSRange(location: 0, length: ns.length)),
                let number = Int(ns.substring(with: found.range(at: 1))), (1...700).contains(number) {
@@ -477,9 +487,9 @@ struct SongCatalog {
             out.append(trimmed)
         }
         let bracket = #"[\(\[【「『][^\)\]】」』]*[\)\]】」』]"#
-        let outside = title.replacingOccurrences(of: bracket, with: " ", options: .regularExpression)
+        let outside = title.replacingPattern(bracket, with: " ")
         add(outside)
-        if let regex = try? NSRegularExpression(pattern: bracket) {
+        if let regex = NSRegularExpression.cached(bracket) {
             let ns = title as NSString
             for found in regex.matches(in: title, range: NSRange(location: 0, length: ns.length)) {
                 add(String(ns.substring(with: found.range).dropFirst().dropLast()))
@@ -499,8 +509,8 @@ struct SongCatalog {
         let hangul = text.unicodeScalars.filter { (0xAC00...0xD7A3).contains($0.value) }.count
         let latin = text.unicodeScalars.filter { $0.isASCII && CharacterSet.letters.contains($0) }.count
         guard hangul >= 2, latin >= 3 else { return (nil, nil) }
-        let korean = text.replacingOccurrences(of: #"[A-Za-z][A-Za-z'’ ]*"#, with: " ", options: .regularExpression)
-        let english = text.replacingOccurrences(of: #"[\p{Hangul}]+"#, with: " ", options: .regularExpression)
+        let korean = text.replacingPattern(#"[A-Za-z][A-Za-z'’ ]*"#, with: " ")
+        let english = text.replacingPattern(#"[\p{Hangul}]+"#, with: " ")
         return (korean.trimmingCharacters(in: .whitespaces), english.trimmingCharacters(in: .whitespaces))
     }
 
@@ -690,7 +700,7 @@ struct SongCatalog {
             var segment = raw.trimmingCharacters(in: .whitespaces)
             guard segment.first.map({ !$0.isNumber }) == true else { continue }
             for book in books {
-                if let range = segment.range(of: #"^\#(book.short)\s*(?=\d)"#, options: .regularExpression) {
+                if let range = segment.rangeOfPattern(#"^\#(book.short)\s*(?=\d)"#) {
                     segment.replaceSubrange(range, with: book.full + " ")
                     break
                 }

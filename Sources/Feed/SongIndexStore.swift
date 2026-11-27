@@ -35,6 +35,8 @@ final class SongIndexStore: ObservableObject {
 
     private var builtFrom: Int?
     private var building: Task<Void, Never>?
+    /// How many builds have been asked for: the newest is the one wanted.
+    private var asked = 0
 
     /// Videos YouTube 전체 검색 brought back this session, by id: their
     /// songs and the keys they state join the index until the app quits.
@@ -126,34 +128,57 @@ final class SongIndexStore: ObservableObject {
             SongKey(song.key).map { SongIndex.KnownKey(title: song.title, key: $0, source: .studio) }
         }
         let services = Self.services(team)
-        building?.cancel()
+        // One build at a time, and the newest state last. Cancelling the
+        // task before did not stop its work — a detached task goes on —
+        // so while a feed came in, channel by channel, every change began
+        // another build beside the ones it replaced: a dozen at once, each
+        // holding what one build holds (the app the user quit at 10 GB,
+        // 2026-11-27). Now a build waits for the one before it, and gives
+        // way if a newer state has asked by then: the first runs, then the
+        // last.
+        asked += 1
+        let mine = asked
+        let before = building
         isBuilding = true
         building = Task {
+            await before?.value
+            guard mine == self.asked else { return }
             let built = await Task.detached(priority: .utility) {
+                #if DEBUG
+                // What building holds at its most (MemoryFootprint says why
+                // it is watched): said every time, loudly past the budget.
+                let gauge = MemoryFootprint.Peak()
+                defer {
+                    let grew = gauge.stop(), budget = Self.memoryBudget(videos: inputs.count)
+                    print("[Memory] song index #\(mine): \(inputs.count) videos of this device's, peak +\(Int(grew)) MB"
+                          + (grew > budget ? " — OVER the \(Int(budget)) MB it should stay under: something read for every video is piling up (CLAUDE.md, Memory)" : ""))
+                }
+                #endif
                 let catalog = SongCatalog.bundled
                 var built = SongIndex.build(notes: notes, services: services, videos: inputs,
                                             known: Self.chartKeys(charts) + known,
                                             isKnownSong: { catalog?.match($0) != nil })
-                // The channels' whole history, read to songs where the app
-                // was built — joined before the catalog lends its facts,
+                // The channels' whole history, read to songs where the
+                // catalog was built — joined before the catalog lends its facts,
                 // so a song added here gets them like any other.
                 #if DEBUG
                 let own = built.entries.count
                 #endif
-                if let index { built.add(index, channels: followed, besides: have) }
+                if let index { built.add(index, besides: have) }
                 #if DEBUG
                 if DebugHarness.args.contains("-dumpSongIndex") {
-                    print("[SongIndex] video index: \(index?.songs.count ?? 0) songs made \(index?.made ?? "-"), "
-                          + "\(followed.count) channels followed; \(own) songs of this device's → \(built.entries.count)")
+                    print("[SongIndex] catalog videos: \(index?.songs.count ?? 0) songs, \(index?.videos.count ?? 0) videos "
+                          + "read \(index?.made ?? "-"); \(own) songs of this device's → \(built.entries.count)")
                 }
                 #endif
                 if let catalog { built.lend(catalog) }
                 return built
             }.value
-            guard !Task.isCancelled else { return }
+            // Shown even when a newer state is waiting its turn: songs to
+            // look at while it builds.
             self.videos = facts
             self.built = built
-            self.isBuilding = false
+            self.isBuilding = mine != self.asked
             #if DEBUG
             if DebugHarness.args.contains("-dumpSongIndex") {
                 print("[SongIndex] \(built.entries.count) songs, \(built.entries.filter { !$0.themes.isEmpty }.count) with themes")
@@ -201,6 +226,16 @@ final class SongIndexStore: ObservableObject {
             }
             #endif
         }
+    }
+
+    /// The most memory building the index may add while it runs, in
+    /// megabytes: room for the catalog and its videos being read, and a
+    /// little for each of the device's own videos — measured 2026-11-27,
+    /// +1 to +51 MB for up to 4,389 videos, where it had been 800.
+    /// Tools/check-index-memory holds the reading of a title to the same
+    /// measure before a commit.
+    nonisolated static func memoryBudget(videos: Int) -> Double {
+        80 + Double(videos) * 0.01
     }
 
     /// Every service's songs — the Plan tab's 순서 where the team keeps one,
