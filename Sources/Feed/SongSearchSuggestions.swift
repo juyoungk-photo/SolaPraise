@@ -191,15 +191,33 @@ enum SongSearchSuggestions {
             /// Shared by parts that stand around a slash: 「A / B」.
             let group: Int
             let join: Character
+            /// One of a list written with commas: 「A, B」.
+            var listed = false
         }
         var candidates: [Candidate] = []
-        for (position, titlePart) in joinedParts(of: text).enumerated() {
+        let titleParts = joinedParts(of: text)
+        // A title with an emoji in it is written as a caption is, and a
+        // caption's comma is a breath: 「… 단 하나의 외침, 주님께 영광 🙌」.
+        let captioned = text.contains(where: isEmoji)
+        for (position, titlePart) in titleParts.enumerated() {
             let part = titlePart.text.precomposedStringWithCompatibilityMapping
             // 「A + B」 and 「A · B」: songs sung one after another.
             var medley = part.replacingOccurrences(of: " · ", with: " + ").components(separatedBy: " + ")
-            // 「A, B」 too, where the catalog has each and not the two as
-            // one: 「샬롬, 축복」. 「봄, 그 바람」 is one song.
-            if medley.count == 1, let songs = commaSongs(in: part) { medley = songs }
+            // 「A, B」 too, where the catalog says it is a list and not one
+            // song: 「샬롬, 축복」. 「봄, 그 바람」 is one song.
+            var listed = false
+            if medley.count == 1 {
+                // Whether the rest of the title could be the song, and this
+                // part its headline: 「나를 기념하라, 우리를 위해 흘리신 언약의
+                // 피 — 최후의 만찬」.
+                let alone = !captioned && !titleParts.enumerated().contains { other in
+                    other.offset != position && namesSong(other.element.text, team: team)
+                }
+                if let songs = commaSongs(in: part, team: team, alone: alone) {
+                    medley = songs
+                    listed = true
+                }
+            }
             for (medleyIndex, whole) in medley.enumerated() {
                 let inBrackets = asides(in: whole)
                 var hymn = false
@@ -273,7 +291,7 @@ enum SongSearchSuggestions {
                 let counted = known || asideKnown
                 candidates.append(Candidate(text: song, score: score + (counted ? 5 : 0), plain: score,
                                             position: position, medley: medleyIndex, known: counted,
-                                            group: titlePart.group, join: titlePart.join))
+                                            group: titlePart.group, join: titlePart.join, listed: listed))
             }
         }
         let isKorean: (Candidate) -> Bool = { hangulShare(of: $0.text) >= 0.5 }
@@ -299,8 +317,10 @@ enum SongSearchSuggestions {
         // Or standing after a headline: 「👑 문구 | Trust In God」.
         if let firstKorean = candidates.filter(isKorean).map(\.position).min() {
             let koreanKnown = candidates.contains { isKorean($0) && $0.known }
+            // Nor one named in a list between Korean songs: 「곡, Deep Cries
+            // Out, 곡」 is three songs.
             candidates.removeAll {
-                hangulShare(of: $0.text) < 0.2
+                hangulShare(of: $0.text) < 0.2 && !$0.listed
                     && !($0.known && !koreanKnown && ($0.position < firstKorean || opensWithHeadline))
             }
         }
@@ -389,18 +409,72 @@ enum SongSearchSuggestions {
         return isKnown(song) || (song.split(separator: " ").count >= 2 && !isNameList(song))
     }
 
-    /// 「A, B」 as the songs it lists — only where the catalog has every
-    /// one of them, and does not have the whole as one song.
-    static func commaSongs(in part: String) -> [String]? {
-        let outside = withoutAsides(part)
+    /// 「A, B」 as the songs it lists. A comma is as often inside one
+    /// song's name — 「봄, 그 바람」, 「낮엔 해처럼, 밤엔 달처럼」 — or a
+    /// breath in a caption, and nothing in the words tells those from a
+    /// list. The catalog does:
+    ///
+    /// - It has every piece, and not the whole as one song: 「샬롬, 축복」.
+    /// - It has one piece, a title of several words, and the others read
+    ///   as titles too: 「나는 하나님께 속한 자, 함께 지어져 가네 | 팀 CLIP」,
+    ///   where it has the second. One word is no anchor — 「예수, 우리의
+    ///   노래」 is one song, and 「예수」 another. Only where the part stands
+    ///   `alone`: no other part of the title could be the song (then this
+    ///   one is its headline), and the title is no caption.
+    /// - Or the title says so itself: 「A, B 메들리」.
+    ///
+    /// A piece in two scripts is one song's two names, and its comma the
+    /// English title's: 「주님의 임재를 I Love Your Presence, Lord」.
+    static func commaSongs(in part: String, team: [String] = [], alone: Bool = false) -> [String]? {
+        var outside = withoutAsides(part)
         guard outside.contains(","), isKnownSong != nil else { return nil }
         var hymn = false
-        let pieces = outside.components(separatedBy: ",").map { cleanPart($0, hymn: &hymn) }
+        guard !isKnown(cleanPart(part, hymn: &hymn)) else { return nil }
+        var said = false
+        if let word = outside.range(of: #"(?i)\s*(?:메들리|medley)\s*$"#, options: .regularExpression) {
+            outside.removeSubrange(word)
+            said = true
+        }
+        let raw = outside.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        let pieces = raw.map { cleanPart($0, hymn: &hymn) }
+        guard (2...4).contains(pieces.count), Set(pieces.map(normalised)).count == pieces.count,
+              pieces.allSatisfy({ $0.count >= 2 }) else { return nil }
+        let korean = pieces.map { hangulShare(of: $0) >= 0.5 }
         // Korean titles: 「ARISE, Shine」 is an album, and each word a song.
-        guard (2...4).contains(pieces.count),
-              pieces.allSatisfy({ $0.count >= 2 && hangulShare(of: $0) >= 0.5 && isKnown($0) }),
-              !isKnown(cleanPart(part, hymn: &hymn)) else { return nil }
+        if zip(pieces, korean).allSatisfy({ $1 && isKnown($0) }) { return pieces }
+
+        guard said || alone, korean.filter({ $0 }).count >= 2 else { return nil }
+        let words: (String) -> Int = { $0.split(separator: " ").count }
+        for (index, piece) in pieces.enumerated() {
+            // One script to a piece; a song's name is short, and has no
+            // number, team or kind in it.
+            let share = hangulShare(of: raw[index])
+            guard share >= 0.9 || share < 0.1, piece.count <= 20,
+                  piece.rangeOfCharacter(from: .decimalDigits) == nil,
+                  !isPackaging(piece, team: team) else { return nil }
+            if isKnown(piece) { continue }
+            if korean[index] {
+                // Unknown, it is a title by its several words — or by
+                // standing in a list of three: 「프레이즈, 날 세우시네, 오직 주」.
+                guard said || words(piece) >= 2 || pieces.count >= 3, !isNameList(piece) else { return nil }
+            } else {
+                guard words(piece) >= 2 else { return nil }
+            }
+        }
+        guard said || zip(pieces, korean).contains(where: { $1 && words($0) >= 2 && isKnown($0) }) else { return nil }
         return pieces
+    }
+
+    /// Whether a part of a title could be its song by itself: a Korean
+    /// title the catalog has, or one of several words that is no team,
+    /// event or list of names.
+    static func namesSong(_ part: String, team: [String]) -> Bool {
+        var hymn = false
+        let song = cleanPart(part.precomposedStringWithCompatibilityMapping, hymn: &hymn)
+        guard song.count >= 2, hangulShare(of: song) >= 0.5, !isPackaging(song, team: team),
+              !isPackaging(withoutAsides(part), team: team) else { return false }
+        return isKnown(song) || (song.split(separator: " ").count >= 2 && !isNameList(song)
+                                    && song.rangeOfCharacter(from: .decimalDigits) == nil)
     }
 
     /// Whether a title is a song known apart from the video it is read out

@@ -346,6 +346,22 @@ struct CheckSongSuggestions {
             ("[SKY Worship] 모르는 노래 하나 / 푸른 언덕", "Sky Worship", ["모르는 노래 하나", "푸른 언덕"]),
             ("푸른 언덕, 아침 / Green Hill, Morning l SKY WORSHIP X 한밤의 노래", "Sky Worship", ["푸른 언덕", "아침"]),
             ("봄, 그 바람 l SKY WORSHIP", "Sky Worship", ["봄, 그 바람"]),
+            // A list by its commas, where the catalog has one of its
+            // songs by a title of several words — and the title is no
+            // caption, and nothing else in it could be the song.
+            ("모르는 노래 하나, 푸른 언덕 | SKY CLIP", "Sky Worship", ["모르는 노래 하나", "푸른 언덕"]),
+            ("푸른 언덕(바람이 분다), 저 들에 뛰놀리 l SKY WORSHIP X 한밤의 노래", "Sky Worship", ["푸른 언덕", "저 들에 뛰놀리"]),
+            ("푸른 언덕, Deep Water Calls, 바람의 기도 l SKY WORSHIP X 한밤의 노래", "Sky Worship",
+             ["푸른 언덕", "Deep Water Calls", "바람의 기도"]),
+            ("하늘빛, 날 세우는 손, 푸른 언덕 / Skylight, Wake, Hill l SKY WORSHIP", "Sky Worship", ["하늘빛", "날 세우는 손", "푸른 언덕"]),
+            ("모르는 노래 하나, 또 모르는 노래 메들리  |  배달 프로젝트 Ep.2 - 가나구 다라교회", "배달 프로젝트",
+             ["모르는 노래 하나", "또 모르는 노래"]),
+            // One word the catalog has is no anchor: one song's name.
+            ("아침, 우리의 노래 (Official) | 하늘워십", "하늘워십", ["아침, 우리의 노래"]),
+            ("낮엔 푸른 언덕, 밤엔 달처럼 | 어느 찬송, 대림절", "어느 찬송", ["낮엔 푸른 언덕, 밤엔 달처럼"]),
+            // A headline before the song, and an English title's comma.
+            ("[어느 주간 3일] 푸른 언덕, 우리를 위해 흘리신 눈물 — 바람의 기도", "어느 선교단", ["바람의 기도"]),
+            ("푸른 언덕 I Love Your Hill, Lord | 하늘워십", "하늘워십", ["푸른 언덕"]),
             // An album of two words, each of them some song's name.
             ("02 Keep on Running | 케이어스 K-US | RISE, Shout (KOR / ENG Sub)", "K-US Ministry", ["Keep on Running"]),
             // The quoted words name the concert; the catalog has the song.

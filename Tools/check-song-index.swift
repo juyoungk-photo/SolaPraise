@@ -389,6 +389,21 @@ enum CheckSongIndex {
         expect(SongIndex.songParts("Window Session '거기 너 있었는가'", channel: "어느 가수") == ["거기 너 있었는가"],
                "a known hymn that ends as a question is a song: \(SongIndex.songParts("Window Session '거기 너 있었는가'", channel: "어느 가수"))")
         expect(SongIndex.isSentence("말씀 : 광야에서", known: true), "a theme with a colon is not a song, known or not")
+        // A list written with commas is its songs, where the catalog has
+        // one of them; a caption with a comma in it is still a caption.
+        SongSearchSuggestions.isKnownSong = { SongSearchSuggestions.normalised($0) == "함께걷는길" }
+        expect(SongIndex.songParts("나는 들판에 선 자, 함께 걷는 길 | SKY CLIP", channel: "Sky Worship") == ["나는 들판에 선 자", "함께 걷는 길"],
+               "a comma list with one known song is two songs: \(SongIndex.songParts("나는 들판에 선 자, 함께 걷는 길 | SKY CLIP", channel: "Sky Worship"))")
+        expect(SongIndex.songParts("우리 마음의 단 하나의 외침, 함께 걷는 길 🙌", channel: "어느 뮤직").isEmpty,
+               "a caption that ends on a known song is no list: \(SongIndex.songParts("우리 마음의 단 하나의 외침, 함께 걷는 길 🙌", channel: "어느 뮤직"))")
+        let listed = SongIndex.build(services: [], videos: [
+            .init(videoId: "medley", title: "나는 들판에 선 자, 함께 걷는 길 | SKY CLIP", channel: "Sky Worship",
+                  published: day("2026-11-01"), isSong: true)
+        ], isKnownSong: { $0 == "함께 걷는 길" })
+        expect(listed.entries.map(\.title).sorted() == ["나는 들판에 선 자", "함께 걷는 길"]
+                && listed.entries.allSatisfy { $0.videos == ["medley"] }
+                && listed.sets.contains { $0.kind == .medley && $0.videoId == "medley" && $0.songs.count == 2 },
+               "a comma medley is each of its songs, with the video on both and a set of the two: \(listed.entries.map { ($0.title, $0.videos) }), sets \(listed.sets.count)")
         SongSearchSuggestions.isKnownSong = nil
         expect(SongIndex.songParts("Window Session '거기 너 있었는가'", channel: "어느 가수").isEmpty,
                "and unknown, a title that ends as a question is still a caption")
