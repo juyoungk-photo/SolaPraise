@@ -29,32 +29,32 @@ struct HomeView: View {
     @Query(sort: [SortDescriptor(\Channel.sortOrder), SortDescriptor(\Channel.addedAt)])
     private var channels: [Channel]
 
-    @Query(sort: [SortDescriptor(\CachedVideo.publishedAt, order: .reverse)])
-    private var allVideos: [CachedVideo]
+    // No `@Query` of every cached video here: the store reads such a list
+    // again after each save, and this screen shows a handful of channels'
+    // (HomeVideos). Each card asks for its channel's.
 
-    /// `allVideos` by channel, kept from one drawing to the next.
+    /// The channels' videos asked for so far, kept between saves.
     ///
     /// Every card asked for its channel's videos by filtering all of them
     /// — twice a card, once for its line and once for its picture — and
-    /// the screen is drawn again with every video a refresh saves, shown
+    /// the screen was drawn again with every video a refresh saved, shown
     /// or not. That was nothing with a few hundred videos; with the 찬양
     /// tab's thousands it was the most the main thread did while another
-    /// tab was opening (3.6 of 25 s, 2026-11-27). Grouped once for each
-    /// change in what is cached; newest first within a channel, as
-    /// `allVideos` is.
-    private final class VideosByChannel {
-        var of = ""
-        var videos: [String: [CachedVideo]] = [:]
-    }
-    @State private var byChannel = VideosByChannel()
+    /// tab was opening (3.6 of 25 s, 2026-11-27).
+    @State private var kept = HomeVideos.Kept()
+    /// Counts the times a save changed which videos those channels have:
+    /// what draws the screen again, as the query of every video did.
+    @State private var videosChanged = 0
 
     private func videos(ofChannel id: String) -> [CachedVideo] {
-        let now = "\(allVideos.count)|\(allVideos.first?.videoId ?? "")|\(allVideos.last?.videoId ?? "")"
-        if byChannel.of != now {
-            byChannel.videos = Dictionary(grouping: allVideos, by: { $0.channelId ?? "" })
-            byChannel.of = now
-        }
-        return byChannel.videos[id] ?? []
+        _ = videosChanged
+        return kept.videos(ofChannel: id, in: modelContext)
+    }
+
+    /// Asks the store now whether what is kept still stands — after a
+    /// save, and before code that has just saved reads what it saved.
+    private func lookAgainAtVideos() {
+        if kept.letGoOfChanged(in: modelContext) { videosChanged &+= 1 }
     }
 
     @State private var showSettings = false
@@ -299,6 +299,7 @@ struct HomeView: View {
                 ReadingView { showReading = false }
             }
             .feedRefreshable { await refreshFeeds() }
+            .onReceive(HomeVideos.saved) { lookAgainAtVideos() }
             .task {
                 seedDefaultsIfEmpty()
                 removeObsoleteSearchCards()
@@ -313,7 +314,7 @@ struct HomeView: View {
                 // opened the app that day and did not appear until tomorrow.
                 let stale = feed.lastRefreshedAt
                     .map { Date().timeIntervalSince($0) > 3 * 3600 } ?? true
-                if allVideos.isEmpty || stale { await refreshFeeds() }
+                if HomeVideos.none(in: modelContext) || stale { await refreshFeeds() }
                 #if DEBUG
                 if DebugHarness.showHomeSearch { showSearch = true }
                 #endif
@@ -928,6 +929,7 @@ struct HomeView: View {
     /// just produce a video: not caution about the playlist, caution about
     /// the search.
     private func autoFindPsalmVideo() async {
+        lookAgainAtVideos()
         guard psalmAudioVideo == nil, auth.canReadYouTube, !isFindingPsalm else { return }
         // The ingest refuses to repeat once the channel is cached, but a
         // channel with few readings would retry on every step otherwise.
@@ -963,6 +965,7 @@ struct HomeView: View {
         let client = AppServices.client(auth: auth, quota: quota)
         // Try the free route first: the channel's own psalm playlist.
         _ = await feed.ingestPsalmPlaylist(context: modelContext, client: client)
+        lookAgainAtVideos()
         #if DEBUG
         let pls = (try? modelContext.fetch(FetchDescriptor<CachedPlaylist>())) ?? []
         let mine = pls.filter { $0.channelId == DefaultChannels.psalmAudioChannelId }
