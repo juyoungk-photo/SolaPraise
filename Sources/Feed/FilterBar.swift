@@ -216,54 +216,5 @@ struct WorshipFeedFilters: View {
     }
 }
 
-/// How long a video runs, as a thing you can ask for.
-///
-/// The 찬양 feed carries both four-minute songs and three-hour continuous
-/// sets, and they are wanted at different moments: one to learn or rehearse,
-/// the other to leave playing. Read from the video's own duration, so unlike
-/// the genre filter it does not depend on an uploader having written the
-/// right word in the title.
-enum WorshipLength: String, CaseIterable, Identifiable {
-    /// 찬양곡 first: the usual, and the menu's top line (user, 2026-11-20).
-    /// 소식·기타 last: what the channels put up that is no song — a
-    /// conference's invitation, an arrangement's tutorial, a sermon clip.
-    /// Out of the songs, and kept where they can be found (user,
-    /// 2026-11-25).
-    case song, all, set, news
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .song: return "찬양곡"
-        case .all:  return "모든 길이"
-        case .set:  return "긴 묶음"
-        case .news: return "소식·기타"
-        }
-    }
-
-    /// What the menu's chip shows: a song, everything, a long set — not a
-    /// clock, as it chooses what kind of video rather than a time.
-    var symbol: String {
-        switch self {
-        case .song: return "music.note"
-        case .all:  return "square.grid.2x2"
-        case .set:  return "music.note.list"
-        case .news: return "megaphone"
-        }
-    }
-
-    /// A song, a set, or anything, by the video's length — and for a
-    /// song by its title too: a clip that says 「#shorts」 is not a song to
-    /// sing, a minute long or two (FeedFilter.isSongLength).
-    func matches(seconds: Int?, title: String) -> Bool {
-        switch self {
-        case .all:  return true
-        case .song: return FeedFilter.isSongLength(seconds: seconds, title: title)
-        case .set:  return (seconds ?? 0) > FeedFilter.longestSongSeconds
-        // Any length but a Short's: a Short is a song's clip, not news.
-        // Which of them is no song is the index's to say (LatestSong.others).
-        case .news: return (seconds ?? .max) > FeedFilter.shortsSeconds && !FeedFilter.saysShort(title)
-        }
-    }
-}
+// WorshipLength — 찬양곡 · 모든 길이 · 긴 묶음 · 소식·기타 — is in
+// WorshipVideos.swift, with the feed it narrows.

@@ -29,7 +29,13 @@ struct WorshipFeedView: View {
     @StateObject private var feed = FeedStore()
     /// The tab by song rather than by upload — 주제, 키, 빠르기, 자리, 팀
     /// 기억, 지도 (SongIndex). 최신 is the feed as it was.
-    @AppStorage("worship.lens") private var lens: SongIndex.Built.Lens = .latest
+    ///
+    /// Kept as last chosen — read when the tab is made and written when it
+    /// changes (`kept`), not `@AppStorage`: that draws the whole tab again
+    /// whenever anything at all is written to the defaults, and the quota
+    /// ledger writes there at every API call. Seventy-four of eighty-nine
+    /// drawings through one refresh were for that (2026-11-27).
+    @State private var lens: SongIndex.Built.Lens = kept("worship.lens", or: .latest)
     @ObservedObject private var songIndex = SongIndexStore.shared
     /// Per lens, the theme or key chosen from its chips (ShelfPicker).
     @State private var shelfPicks: [String: String] = [:]
@@ -47,15 +53,18 @@ struct WorshipFeedView: View {
     @Query(sort: [SortDescriptor(\TopicSearch.sortOrder), SortDescriptor(\TopicSearch.createdAt)])
     private var topics: [TopicSearch]
 
-    @Query(sort: [SortDescriptor(\CachedVideo.publishedAt, order: .reverse)])
-    private var allVideos: [CachedVideo]
+    // No `@Query` of every cached video here. The store reads such a list
+    // again after each save, and a feed coming in saves channel by channel:
+    // thousands of rows, dozens of times, while the tab opened. Each use
+    // asks the store for what it needs instead (WorshipVideos).
 
     /// Long-form sets kept at the top. Excluded from the feed below so they
     /// are not listed twice.
     ///
-    /// Asked of the store, not picked out of `allVideos`: that went through
-    /// every cached video — thousands — each time the page was drawn, twice
-    /// over, for the two or three that are pinned.
+    /// Asked of the store, not picked out of every cached video — thousands
+    /// gone through each time the page was drawn, for the two or three that
+    /// are pinned. And what draws the page again when the store is saved
+    /// to: the list below is asked for as the page is drawn.
     @Query(filter: #Predicate<CachedVideo> { $0.isPinned },
            sort: [SortDescriptor(\CachedVideo.publishedAt, order: .reverse)])
     private var pinnedVideos: [CachedVideo]
@@ -94,13 +103,45 @@ struct WorshipFeedView: View {
     @State private var addTarget: PlayableVideo?
     /// 곡 by default — the tab is for finding a song to sing; a three-hour
     /// set and a 20-second clip are a choice away. Kept as last chosen.
-    @AppStorage("worship.length") private var length: WorshipLength = .song
+    /// (As `lens` is: in the defaults, and not `@AppStorage`.)
+    @State private var length: WorshipLength = kept("worship.length", or: .song)
+
+    /// A choice as the defaults keep it, or the usual.
+    private static func kept<Choice: RawRepresentable>(_ key: String, or usual: Choice) -> Choice
+    where Choice.RawValue == String {
+        UserDefaults.standard.string(forKey: key).flatMap(Choice.init(rawValue:)) ?? usual
+    }
     /// videoId → (duration, views), filled by one videos.list after a search.
     @State private var resultDetail: [String: (Int?, Int?)] = [:]
     /// videoId → the key a result's title or description states.
     @State private var resultKeys: [String: SongKey] = [:]
     /// Searches the index has taken in this session — rebuilds it.
     @State private var searchedCount = 0
+    /// `searchTitles`, kept between letters. A box the page does not watch:
+    /// filling it while drawing draws nothing again.
+    @State private var searchKept = SearchKept()
+    /// `browseVideos`, kept between saves; a box like `searchKept`.
+    @State private var browseKept = BrowseKept()
+
+    private final class BrowseKept {
+        struct Key: Equatable {
+            var scope: WorshipVideos.Browse
+            var saves: Int
+            var count: Int
+            var pinned: [String]
+        }
+        var key: Key?
+        var videos: [CachedVideo] = []
+        // Listening before anything is kept: a save not heard would
+        // leave what was kept standing.
+        init() { WorshipVideos.watchSaves() }
+    }
+
+    private final class SearchKept {
+        var count = -1
+        var channels: Set<String> = []
+        var titles: [WorshipVideos.Title] = []
+    }
 
     private var channels: [Channel] {
         allChannels.filter { $0.purposeRaw == Purpose.worship.rawValue }
@@ -129,7 +170,10 @@ struct WorshipFeedView: View {
                     suggestions: suggestions,
                     onSubmit: { Task { await runRemoteSearch() } }
                 )
-                .task(id: poolKey) { buildCompletionPool() }
+                .task(id: poolKey) {
+                    guard await settled(0.3) else { return }
+                    buildCompletionPool()
+                }
                 .onChange(of: searchText) { _, newValue in
                     if newValue.isEmpty { remoteResults = []; searchError = nil }
                 }
@@ -154,7 +198,16 @@ struct WorshipFeedView: View {
                     }
                 }
                 .task { await refreshIfNeeded() }
-                .task(id: indexKey) { updateSongIndex() }
+                .task(id: indexKey) {
+                    // The first ask at once; one that comes while an index
+                    // is being built waits for the asks to stop — it would
+                    // wait its turn in the store anyway, having read every
+                    // video to ask.
+                    if songIndex.isBuilding {
+                        guard await settled(1) else { return }
+                    }
+                    updateSongIndex()
+                }
                 // The team's 곡 정보 (the sheet's hidden 곡정보 tab), read once
                 // the team is, and again when who this is changes.
                 .task(id: "\(team.services.count)|\(team.isSignedUpMember)") {
@@ -176,6 +229,10 @@ struct WorshipFeedView: View {
                 // came to be one — stored, or asked for at launch.
                 .onChange(of: lens, initial: true) { _, now in
                     if !SongIndex.Built.Lens.shown.contains(now) { lens = .latest }
+                    else { UserDefaults.standard.set(now.rawValue, forKey: "worship.lens") }
+                }
+                .onChange(of: length) { _, now in
+                    UserDefaults.standard.set(now.rawValue, forKey: "worship.length")
                 }
                 #if DEBUG
                 .onAppear {
@@ -277,8 +334,21 @@ struct WorshipFeedView: View {
         }
     }
 
+    /// How many videos the store holds: what is built from all of them is
+    /// built again when this changes. The store counts; no row is read.
+    private var videoCount: Int { WorshipVideos.count(in: modelContext) }
+
     private var poolKey: String {
-        "\(allVideos.count)|\(team.songs.count)|\(team.services.count)|\(history.entries.count)"
+        "\(videoCount)|\(team.songs.count)|\(team.services.count)|\(history.entries.count)"
+    }
+
+    /// A moment for the asks to stop, for what is built from every video: a
+    /// feed coming in changes the count channel by channel, and each change
+    /// asked for the whole of it again, on the main thread. A newer ask
+    /// cancels the wait. False when it gave way.
+    private func settled(_ seconds: Double) async -> Bool {
+        try? await Task.sleep(for: .seconds(seconds))
+        return !Task.isCancelled
     }
 
     private func buildCompletionPool() {
@@ -316,7 +386,7 @@ struct WorshipFeedView: View {
             .init(text: query, source: .history, weight: (history.entries.count - index) * 3)
         }
         var seen = Set<String>()
-        for video in worshipVideos.prefix(500) {
+        for video in WorshipVideos.all(channels: worshipChannelIds, limit: 500, in: modelContext) {
             let title = SongTitleChoices.title(for: video.videoId)
                 ?? PlanSongTitle.split(video.title, channel: video.channelTitle).title
             guard title.count <= 40, seen.insert(title).inserted else { continue }
@@ -804,14 +874,14 @@ struct WorshipFeedView: View {
             noted.combine(note.title); noted.combine(note.key); noted.combine(note.tempo); noted.combine(note.tags)
         }
         let charts = team.attachments.values.reduce(0) { $0 + $1.count }
-        return "\(allVideos.count)|\(noted.finalize())|\(team.services.count)|\(team.songs.count)|\(charts)|\(savedSongs.count)|\(searchedCount)"
+        return "\(videoCount)|\(noted.finalize())|\(team.services.count)|\(team.songs.count)|\(charts)|\(savedSongs.count)|\(searchedCount)"
     }
 
     /// The songs of this tab's videos — sets read for their set lists
     /// only, notices left out — with the leader's notes, the team's 순서 and its
     /// charts, 작업실's keys and this session's searches.
     private func updateSongIndex() {
-        let videos = worshipVideos.filter { video in
+        let videos = WorshipVideos.all(channels: worshipChannelIds, in: modelContext).filter { video in
             !video.isUpcoming && !FeedFilter.isNotice(video.title)
         }
         let studio = savedSongs.compactMap { song in song.keyLabel.map { (title: song.title, key: $0) } }
@@ -963,23 +1033,30 @@ struct WorshipFeedView: View {
         Set(channels.map(\.youtubeChannelId))
     }
 
-    /// Cached videos relevant to this tab: worship channels plus topic results.
-    private var worshipVideos: [CachedVideo] {
-        let ids = worshipChannelIds
-        return allVideos.filter { video in
-            video.sourceRaw == CachedVideo.Source.topicSearch.rawValue
-                || (video.channelId.map { ids.contains($0) } ?? false)
+    /// The tab's videos by title — worship channels plus topic results —
+    /// for a search to go through at each letter: read when a search first
+    /// asks, and again when the store's count or the channels have changed.
+    /// Titles, not the store's rows: a row kept past a save can be one the
+    /// store has dropped.
+    private var searchTitles: [WorshipVideos.Title] {
+        let count = videoCount, ids = worshipChannelIds
+        if searchKept.count != count || searchKept.channels != ids {
+            searchKept.titles = WorshipVideos.titles(channels: ids, in: modelContext)
+            searchKept.count = count
+            searchKept.channels = ids
         }
+        return searchKept.titles
     }
 
     private var localMatches: [CachedVideo] {
         // Spaces, half-typed syllables and initials, as completion reads
         // them: 「주경외함」 finds 「주 경외함으로」.
         let needle = searchText.lowercased()
-        return worshipVideos
+        let found = searchTitles.lazy
             .filter { $0.title.lowercased().contains(needle) || SongCompletion.matches(searchText, title: $0.title) }
             .prefix(20)
-            .map { $0 }
+            .map(\.id)
+        return WorshipVideos.videos(ids: Array(found), in: modelContext)
     }
 
     /// Playlists pinned to 찬양 by link.
@@ -1058,56 +1135,30 @@ struct WorshipFeedView: View {
                   source: filter == nil ? .init(playlistId: playlist.playlistId, title: playlist.title) : nil)
     }
 
-    /// The browse feed: every worship video the cache holds, newest first,
-    /// narrowed by the topic, channel and length chips.
-    /// One pass that stops at the cap: the first 120 that pass, not every
-    /// cached video filtered five times over on each redraw — which, with
-    /// the feed refreshing at launch, was each new row saved. A loop, not
-    /// `lazy.filter.prefix`: that asked each video twice, once to count
-    /// and once to copy.
+    /// The browse feed: the tab's videos, newest first, narrowed by the
+    /// topic, channel and length chips — the first 120 the store has of
+    /// them, asked for as the page is drawn (WorshipVideos.browse), not
+    /// picked out of every cached video on each redraw.
     private var browseVideos: [CachedVideo] {
-        let channelIds = Set(channels.map(\.youtubeChannelId))
-        let topic = topicFilter.flatMap { $0.isEmpty ? nil : $0.lowercased() }
-        let skipsNotices = FeedFilter.skipsNotices
-        let topicSearch = CachedVideo.Source.topicSearch.rawValue
-        let standIns = songIndex.built.standIns
-        let cap = length == .news ? Self.newsReach : Self.browseCap
-        func belongs(_ video: CachedVideo) -> Bool {
-            if video.isPinned { return false }
-            if let channelFilter {
-                guard video.channelId == channelFilter else { return false }
-            } else {
-                // Topic-search results belong here too: they were fetched
-                // for 찬양 and have no channel in the whitelist.
-                let inFeed = video.channelId.map(channelIds.contains) ?? false || video.sourceRaw == topicSearch
-                guard inFeed else { return false }
-                if let topic, !video.title.lowercased().contains(topic) { return false }
-            }
-            // A clip standing for a song that has no full upload is that
-            // song here, under 찬양곡 as under 모든 길이.
-            guard length.matches(seconds: video.durationSeconds, title: video.title)
-                    || (length == .song && standIns.contains(video.videoId)) else { return false }
-            // A stream not yet aired has no length and is not a song; one
-            // live now is a set, not a song.
-            switch length {
-            case .all: break
-            case .song: if video.isUpcoming || video.broadcastRaw == "live" { return false }
-            case .set: if video.isUpcoming { return false }
-            // 소식·기타 is where a notice belongs: the setting keeps
-            // them out of the songs, not out of here.
-            case .news: return true
-            }
-            // 안내 · 공지 · 예고편 out, as 설정 › 피드·찬양 검색 says.
-            return !(skipsNotices && FeedFilter.isNotice(video.title))
+        let scope = WorshipVideos.Browse(
+            channels: worshipChannelIds,
+            channel: channelFilter,
+            topic: topicFilter.flatMap { $0.isEmpty ? nil : $0.lowercased() },
+            length: length,
+            standIns: songIndex.built.standIns,
+            skipsNotices: FeedFilter.skipsNotices)
+        // Asked once a save, not once a drawing: the page is drawn twice
+        // and more for each save of a feed coming in. The count and the
+        // pinned stand beside the saves heard, so a row come, gone or
+        // pinned is seen whatever was heard.
+        let key = BrowseKept.Key(scope: scope, saves: WorshipVideos.saves, count: videoCount,
+                                 pinned: pinnedVideos.map(\.videoId))
+        if browseKept.key != key {
+            browseKept.videos = WorshipVideos.browse(
+                scope, cap: length == .news ? Self.newsReach : Self.browseCap, in: modelContext)
+            browseKept.key = key
         }
-
-        var shown: [CachedVideo] = []
-        shown.reserveCapacity(cap)
-        for video in allVideos where belongs(video) {
-            shown.append(video)
-            if shown.count == cap { break }
-        }
-        return shown
+        return browseKept.videos
     }
 
     /// How far back 소식·기타 looks for what is no song: most of a feed

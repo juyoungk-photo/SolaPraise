@@ -34,6 +34,9 @@ final class FeedStore: ObservableObject {
     private let rss: YouTubeRSSClient
     private static let lastRefreshKey = "feed.lastRefreshedAt"
 
+    /// How often a refresh writes what its channels brought (`refresh`).
+    private static let writeEvery: TimeInterval = 2
+
     /// When a feed was last fetched, by purpose: a fetch of 말씀 says nothing
     /// about 찬양. A fetch of everything counts for each.
     static func lastFetched(_ purpose: Purpose) -> Date? {
@@ -73,6 +76,25 @@ final class FeedStore: ObservableObject {
         var failures: [String] = []
         var seenIds = existingVideoIds(context: context)
 
+        // What the channels brought is written every couple of seconds, not
+        // channel by channel. Each channel touched the store — its videos,
+        // and the hour it was read — and every list of channels or videos
+        // on screen was read and drawn again for each, twice (the change,
+        // then the autosave): 117 drawings of the 찬양 tab through one
+        // refresh of thirty-odd channels, and the seconds before a scroll
+        // went smoothly (user, 2026-11-27). `seenIds` is still marked at
+        // once, so a video two channels list is taken once.
+        var writes: [() -> Void] = []
+        var wroteAt = Date()
+        func write(now: Bool = false) {
+            guard now || Date().timeIntervalSince(wroteAt) >= Self.writeEvery else { return }
+            wroteAt = Date()
+            guard !writes.isEmpty else { return }
+            for apply in writes { apply() }
+            writes.removeAll()
+            try? context.save()
+        }
+
         for channel in channels {
             // Prefer the API when we have a token: RSS is free but flaky, and
             // one unit per channel is a rounding error against 10,000/day.
@@ -97,28 +119,37 @@ final class FeedStore: ObservableObject {
                 let depth = (isPsalmChannel && !alreadyDeep) ? 1000 : worshipDeep ? Self.worshipDepth : 15
                 if let items = try? await client.channelUploads(channelId: channel.youtubeChannelId, limit: depth),
                    !items.isEmpty {
-                    for item in items {
-                        // Of a channel taken for its songs alone, only those.
+                    // Of a channel taken for its songs alone, only those.
+                    let fresh = items.filter { item in
                         guard let videoId = item.videoId, !seenIds.contains(videoId),
-                              WorshipChannelList.keeps(title: item.title, of: channel.youtubeChannelId) else { continue }
-                        context.insert(CachedVideo(
-                            videoId: videoId,
-                            title: item.title,
-                            channelId: channel.youtubeChannelId,
-                            channelTitle: item.channelTitle ?? channel.title,
-                            thumbnailURLString: item.thumbnailURL?.absoluteString,
-                            publishedAt: item.contentDetails?.videoPublishedAt,
-                            source: .rss
-                        ))
-                        if let last = try? context.fetch(FetchDescriptor<CachedVideo>(
-                            predicate: #Predicate { $0.videoId == videoId }
-                        )).first {
-                            last.descriptionText = item.descriptionText
-                        }
+                              WorshipChannelList.keeps(title: item.title, of: channel.youtubeChannelId) else { return false }
                         seenIds.insert(videoId)
+                        return true
                     }
-                    channel.lastRefreshedAt = Date()
-                    if worshipDeep { UserDefaults.standard.set(true, forKey: Self.deepKey(channel.youtubeChannelId)) }
+                    writes.append {
+                        for item in fresh {
+                            guard let videoId = item.videoId else { continue }
+                            context.insert(CachedVideo(
+                                videoId: videoId,
+                                title: item.title,
+                                channelId: channel.youtubeChannelId,
+                                channelTitle: item.channelTitle ?? channel.title,
+                                thumbnailURLString: item.thumbnailURL?.absoluteString,
+                                publishedAt: item.contentDetails?.videoPublishedAt,
+                                source: .rss
+                            ))
+                            if let last = try? context.fetch(FetchDescriptor<CachedVideo>(
+                                predicate: #Predicate { $0.videoId == videoId }
+                            )).first {
+                                last.descriptionText = item.descriptionText
+                            }
+                        }
+                        channel.lastRefreshedAt = Date()
+                        // With its videos, not before them: marked deep and
+                        // then cut short, the catalogue was never read again.
+                        if worshipDeep { UserDefaults.standard.set(true, forKey: Self.deepKey(channel.youtubeChannelId)) }
+                    }
+                    write()
                     #if DEBUG
                     print("[SolaPraise] API OK \(channel.title): \(items.count) videos")
                     #endif
@@ -129,26 +160,34 @@ final class FeedStore: ObservableObject {
             do {
                 let feed = try await rss.fetch(channelId: channel.youtubeChannelId)
 
-                // The feed knows the channel's real title; adopt it if ours is
-                // a placeholder from a hand-typed id.
-                if let feedTitle = feed.channelTitle, !feedTitle.isEmpty {
-                    channel.title = feedTitle
-                }
-
-                for video in feed.videos where !seenIds.contains(video.videoId)
-                    && WorshipChannelList.keeps(title: video.title, of: channel.youtubeChannelId) {
-                    context.insert(CachedVideo(
-                        videoId: video.videoId,
-                        title: video.title,
-                        channelId: video.channelId ?? channel.youtubeChannelId,
-                        channelTitle: video.authorName ?? channel.title,
-                        thumbnailURLString: video.thumbnailURL?.absoluteString,
-                        publishedAt: video.published,
-                        source: .rss
-                    ))
+                let fresh = feed.videos.filter { video in
+                    guard !seenIds.contains(video.videoId),
+                          WorshipChannelList.keeps(title: video.title, of: channel.youtubeChannelId) else { return false }
                     seenIds.insert(video.videoId)
+                    return true
                 }
-                channel.lastRefreshedAt = Date()
+                writes.append {
+                    // The feed knows the channel's real title; adopt it if
+                    // ours is a placeholder from a hand-typed id. Only when
+                    // it differs: writing the same title is still a change,
+                    // and every list of channels is read again for it.
+                    if let feedTitle = feed.channelTitle, !feedTitle.isEmpty, feedTitle != channel.title {
+                        channel.title = feedTitle
+                    }
+                    for video in fresh {
+                        context.insert(CachedVideo(
+                            videoId: video.videoId,
+                            title: video.title,
+                            channelId: video.channelId ?? channel.youtubeChannelId,
+                            channelTitle: video.authorName ?? channel.title,
+                            thumbnailURLString: video.thumbnailURL?.absoluteString,
+                            publishedAt: video.published,
+                            source: .rss
+                        ))
+                    }
+                    channel.lastRefreshedAt = Date()
+                }
+                write()
                 #if DEBUG
                 print("[SolaPraise] RSS OK \(channel.title): \(feed.videos.count) videos")
                 #endif
@@ -160,6 +199,7 @@ final class FeedStore: ObservableObject {
             }
         }
 
+        write(now: true)
         try? context.save()
         await fillMissingDurations(context: context, client: client)
         await refreshChannelPlaylists(channels: channels, context: context, client: client)
@@ -354,26 +394,40 @@ final class FeedStore: ObservableObject {
     ) async {
         guard let client else { return }
 
-        let existing = (try? context.fetch(FetchDescriptor<CachedPlaylist>())) ?? []
-        var known = Set(existing.map(\.playlistId))
-
+        // Every channel is asked first, and the store written once after —
+        // and only what differs. Written as each channel answered, with a
+        // count set again whether or not it had changed, every playlist
+        // counted as changed for every channel: the lists of playlists on
+        // screen (홈, 찬양, 보관함) were read and drawn again thirty-odd
+        // times through one refresh (user, 2026-11-27: seconds before a
+        // scroll went smoothly).
+        var read: [(channelId: String, playlists: [YTPlaylist])] = []
         for channel in channels {
             guard let playlists = try? await client.channelPlaylists(channelId: channel.youtubeChannelId) else {
                 continue
             }
+            read.append((channel.youtubeChannelId, playlists))
+        }
+
+        // Read after the asking: a playlist dropped meanwhile is not written to.
+        let existing = (try? context.fetch(FetchDescriptor<CachedPlaylist>())) ?? []
+        let cachedById = Dictionary(existing.map { ($0.playlistId, $0) }, uniquingKeysWith: { first, _ in first })
+        var known = Set(cachedById.keys)
+        for (channelId, playlists) in read {
             for playlist in playlists {
                 // Known ones are refreshed rather than skipped: a series
                 // grows week by week, and a count frozen at the day it was
                 // first seen made a live series look abandoned.
-                if let cached = existing.first(where: { $0.playlistId == playlist.id }) {
-                    cached.itemCount = playlist.itemCount
-                    cached.publishedAt = playlist.snippet?.publishedAt
+                if let cached = cachedById[playlist.id] {
+                    if cached.itemCount != playlist.itemCount { cached.itemCount = playlist.itemCount }
+                    let published = playlist.snippet?.publishedAt
+                    if cached.publishedAt != published { cached.publishedAt = published }
                     continue
                 }
                 guard !known.contains(playlist.id) else { continue }
                 let cached = CachedPlaylist(
                     playlistId: playlist.id,
-                    channelId: channel.youtubeChannelId,
+                    channelId: channelId,
                     title: playlist.title,
                     thumbnailURLString: playlist.thumbnailURL?.absoluteString,
                     itemCount: playlist.itemCount
