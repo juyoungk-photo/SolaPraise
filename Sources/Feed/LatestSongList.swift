@@ -35,14 +35,8 @@ struct LatestSong: Identifiable {
     /// in, stands as itself.
     @MainActor
     static func from(_ videos: [CachedVideo], index: SongIndex.Built) -> (songs: [LatestSong], left: Int) {
-        var byVideo: [String: [SongIndex.Entry]] = [:]
-        for entry in index.entries { for id in entry.videos { byVideo[id, default: []].append(entry) } }
+        let (byVideo, medleys) = songs(of: index)
         let hasIndex = !byVideo.isEmpty
-        // A medley is a video of several songs: a row of its own, named
-        // by all of them in the order sung — not one of them, whichever
-        // the index came to last.
-        var medleys: [String: [String]] = [:]
-        for set in index.sets where set.kind == .medley { medleys[set.videoId] = set.songs.map(\.id) }
         var order: [String] = []
         var groups: [String: (video: CachedVideo, entry: SongIndex.Entry?, title: String?, count: Int)] = [:]
         var left = 0
@@ -94,17 +88,37 @@ struct LatestSong: Identifiable {
     /// first, each as itself under its own title — what `from` leaves out.
     @MainActor
     static func others(_ videos: [CachedVideo], index: SongIndex.Built, limit: Int) -> [LatestSong] {
-        var indexed = Set<String>()
-        for entry in index.entries { indexed.formUnion(entry.videos) }
+        let indexed = songs(of: index).byVideo
         let hasIndex = !indexed.isEmpty
         var out: [LatestSong] = []
-        for video in videos where !indexed.contains(video.videoId) {
+        for video in videos where indexed[video.videoId] == nil {
             guard case .left = place(video, entry: nil, hasIndex: hasIndex) else { continue }
             out.append(LatestSong(video: video, title: video.title, key: nil, uploads: 1))
             if out.count >= limit { break }
         }
         return out
     }
+
+    /// The index's songs by video, and its medleys' songs in the order
+    /// sung — a medley is a video of several songs: a row of its own, named
+    /// by all of them, not one of them, whichever the index came to last.
+    ///
+    /// Worked out once for a build (its stamp), not on every draw: the list
+    /// is drawn again with every row a refresh saves, and going through
+    /// every song's every video each time was a fifth of what opening 찬양
+    /// cost on an iPad (measured 2026-11-27).
+    @MainActor
+    private static func songs(of index: SongIndex.Built) -> (byVideo: [String: [SongIndex.Entry]], medleys: [String: [String]]) {
+        if let kept, kept.stamp == index.stamp { return (kept.byVideo, kept.medleys) }
+        var byVideo: [String: [SongIndex.Entry]] = [:]
+        for entry in index.entries { for id in entry.videos { byVideo[id, default: []].append(entry) } }
+        var medleys: [String: [String]] = [:]
+        for set in index.sets where set.kind == .medley { medleys[set.videoId] = set.songs.map(\.id) }
+        kept = (index.stamp, byVideo, medleys)
+        return (byVideo, medleys)
+    }
+
+    @MainActor private static var kept: (stamp: UUID, byVideo: [String: [SongIndex.Entry]], medleys: [String: [String]])?
 
     /// Where a video stands, remembered while there is no index: the list
     /// is drawn again with every row the refresh saves, and reading a

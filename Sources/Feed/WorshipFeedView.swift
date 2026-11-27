@@ -50,6 +50,16 @@ struct WorshipFeedView: View {
     @Query(sort: [SortDescriptor(\CachedVideo.publishedAt, order: .reverse)])
     private var allVideos: [CachedVideo]
 
+    /// Long-form sets kept at the top. Excluded from the feed below so they
+    /// are not listed twice.
+    ///
+    /// Asked of the store, not picked out of `allVideos`: that went through
+    /// every cached video — thousands — each time the page was drawn, twice
+    /// over, for the two or three that are pinned.
+    @Query(filter: #Predicate<CachedVideo> { $0.isPinned },
+           sort: [SortDescriptor(\CachedVideo.publishedAt, order: .reverse)])
+    private var pinnedVideos: [CachedVideo]
+
     @State private var searchText = ""
     /// What completion draws from, built once per change of what it is
     /// built from — reading song titles out of video titles is not free.
@@ -983,12 +993,6 @@ struct WorshipFeedView: View {
             .sorted { ($0.isPinned ? 0 : 1, $0.title) < ($1.isPinned ? 0 : 1, $1.title) }
     }
 
-    /// Long-form sets kept at the top. Excluded from the feed below so they
-    /// are not listed twice.
-    private var pinnedVideos: [CachedVideo] {
-        allVideos.filter { $0.isPinned }
-    }
-
     /// A video's long-press: pin, and the song's 악보 · 음원 · 콘티 — by the
     /// song a person named (곡 제목 확인, the team's 순서), not the
     /// upload's title, as the player does.
@@ -1056,16 +1060,19 @@ struct WorshipFeedView: View {
 
     /// The browse feed: every worship video the cache holds, newest first,
     /// narrowed by the topic, channel and length chips.
-    /// One lazy pass that stops at the cap: the first 120 that pass, not
-    /// every cached video filtered five times over on each redraw — which,
-    /// with the feed refreshing at launch, was each new row saved.
+    /// One pass that stops at the cap: the first 120 that pass, not every
+    /// cached video filtered five times over on each redraw — which, with
+    /// the feed refreshing at launch, was each new row saved. A loop, not
+    /// `lazy.filter.prefix`: that asked each video twice, once to count
+    /// and once to copy.
     private var browseVideos: [CachedVideo] {
         let channelIds = Set(channels.map(\.youtubeChannelId))
         let topic = topicFilter.flatMap { $0.isEmpty ? nil : $0.lowercased() }
         let skipsNotices = FeedFilter.skipsNotices
         let topicSearch = CachedVideo.Source.topicSearch.rawValue
         let standIns = songIndex.built.standIns
-        return Array(allVideos.lazy.filter { video in
+        let cap = length == .news ? Self.newsReach : Self.browseCap
+        func belongs(_ video: CachedVideo) -> Bool {
             if video.isPinned { return false }
             if let channelFilter {
                 guard video.channelId == channelFilter else { return false }
@@ -1092,7 +1099,15 @@ struct WorshipFeedView: View {
             }
             // 안내 · 공지 · 예고편 out, as 설정 › 피드·찬양 검색 says.
             return !(skipsNotices && FeedFilter.isNotice(video.title))
-        }.prefix(length == .news ? Self.newsReach : Self.browseCap))
+        }
+
+        var shown: [CachedVideo] = []
+        shown.reserveCapacity(cap)
+        for video in allVideos where belongs(video) {
+            shown.append(video)
+            if shown.count == cap { break }
+        }
+        return shown
     }
 
     /// How far back 소식·기타 looks for what is no song: most of a feed

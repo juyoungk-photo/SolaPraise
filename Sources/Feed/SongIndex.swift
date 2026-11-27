@@ -212,6 +212,11 @@ enum SongIndex {
     }
 
     struct Built {
+        /// Which build this is: its own for every index made. A build is
+        /// finished before it is shown and replaced whole after, so what is
+        /// worked out of one — its songs by video (LatestSong) — can be
+        /// kept under this and never asked whether it still holds.
+        let stamp = UUID()
         var entries: [Entry]
         /// id → id → services both were in.
         var together: [String: [String: Int]]
