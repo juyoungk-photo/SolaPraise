@@ -43,13 +43,17 @@ struct CatalogLensView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @ObservedObject private var draft = SongDraft.shared
 
+    // The lens's choices are `@Kept`, not `@AppStorage`: the lens was laid
+    // out again at every write to the defaults, fifty-five times through
+    // one feed refresh (KeptDefault).
+
     /// 「flow」, 「hymns」, a book's source id, or 「teams」.
-    @AppStorage("catalog.mode") private var mode = "all"
-    @AppStorage("catalog.axisX") private var axisX: CatalogSpace.Axis = .era
-    @AppStorage("catalog.axisY") private var axisY: CatalogSpace.Axis = .mood
-    @AppStorage("catalog.dotX") private var dotX = 0.7
-    @AppStorage("catalog.dotY") private var dotY = 0.6
-    @AppStorage("catalog.weights") private var weightsText = "theme:0.6,scripture:0.4,key:0.6,together:0.8,people:0.3"
+    @Kept("catalog.mode") private var mode = "all"
+    @Kept("catalog.axisX") private var axisX: CatalogSpace.Axis = .era
+    @Kept("catalog.axisY") private var axisY: CatalogSpace.Axis = .mood
+    @Kept("catalog.dotX") private var dotX = 0.7
+    @Kept("catalog.dotY") private var dotY = 0.6
+    @Kept("catalog.weights") private var weightsText = "theme:0.6,scripture:0.4,key:0.6,together:0.8,people:0.3"
 
     @State private var space: CatalogSpace?
     @State private var spaceToken = ""
@@ -688,7 +692,7 @@ struct CatalogTeamsView: View {
     let onCatalog: (SongCatalog.Song) -> Void
     let onPlay: ([(title: String, video: String)]) -> Void
 
-    @AppStorage("catalog.team") private var team = ""
+    @Kept("catalog.team") private var team = ""
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     struct Album: Identifiable {
@@ -852,8 +856,8 @@ struct CatalogBrowseView: View {
         var id: String { rawValue }
     }
 
-    @AppStorage("catalog.order") private var order: Order = .title
-    @AppStorage("catalog.page") private var pageText = ""
+    @Kept("catalog.order") private var order: Order = .title
+    @Kept("catalog.page") private var pageText = ""
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     struct Page: Identifiable {

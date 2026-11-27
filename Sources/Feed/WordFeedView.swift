@@ -59,7 +59,10 @@ struct WordFeedView: View {
     /// 「요 3:16」: the Bible opened where it is typed (BibleOpenView).
     @State private var bibleTyped = ""
     @State private var bibleOpening: BibleOpening?
-    @AppStorage("bible.lastOpened") private var lastOpened = ""
+    /// `@Kept`, not `@AppStorage`: this tab was drawn again at every write
+    /// to the defaults, behind whichever tab was refreshing (KeptDefault).
+    /// BibleOpenView writes the key; it is followed as before.
+    @Kept("bible.lastOpened") private var lastOpened = ""
 
     /// What 성경 펴기 opens on: the books, a book's chapters, or a place.
     struct BibleOpening: Identifiable {

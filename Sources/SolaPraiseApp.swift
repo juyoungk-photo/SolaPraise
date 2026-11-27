@@ -18,9 +18,17 @@ import GoogleSignIn
 struct SolaPraiseApp: App {
 
     @StateObject private var auth = GoogleAuthManager()
-    @StateObject private var quota = QuotaLedger()
+    /// Held, not observed (`@State`, not `@StateObject`): the ledger
+    /// publishes at every call to YouTube, and observed here it drew the
+    /// app's root again for each — sixty-four times through one feed
+    /// refresh (2026-11-27). The root shows nothing of it; the views that
+    /// do observe it themselves, from the environment (Unobserved).
+    @State private var quota = QuotaLedger()
     @StateObject private var daily = DailyReading()
-    @AppStorage("app.appearance") private var appearanceRaw = AppAppearance.system.rawValue
+    /// `@Kept`, not `@AppStorage`: the root was drawn again at every write
+    /// to the defaults — sixty-four times through one feed refresh
+    /// (KeptDefault). It still follows 설정 when the appearance is chosen.
+    @Kept("app.appearance") private var appearanceRaw = AppAppearance.system.rawValue
 
     private var appearance: AppAppearance {
         AppAppearance(rawValue: appearanceRaw) ?? .system

@@ -30,12 +30,12 @@ struct WorshipFeedView: View {
     /// The tab by song rather than by upload — 주제, 키, 빠르기, 자리, 팀
     /// 기억, 지도 (SongIndex). 최신 is the feed as it was.
     ///
-    /// Kept as last chosen — read when the tab is made and written when it
-    /// changes (`kept`), not `@AppStorage`: that draws the whole tab again
-    /// whenever anything at all is written to the defaults, and the quota
-    /// ledger writes there at every API call. Seventy-four of eighty-nine
-    /// drawings through one refresh were for that (2026-11-27).
-    @State private var lens: SongIndex.Built.Lens = kept("worship.lens", or: .latest)
+    /// Kept as last chosen — `@Kept`, not `@AppStorage`: that draws the
+    /// whole tab again whenever anything at all is written to the defaults,
+    /// and the quota ledger writes there at every API call. Seventy-four of
+    /// eighty-nine drawings through one refresh were for that (2026-11-27;
+    /// KeptDefault).
+    @Kept("worship.lens") private var lens: SongIndex.Built.Lens = .latest
     @ObservedObject private var songIndex = SongIndexStore.shared
     /// Per lens, the theme or key chosen from its chips (ShelfPicker).
     @State private var shelfPicks: [String: String] = [:]
@@ -103,14 +103,8 @@ struct WorshipFeedView: View {
     @State private var addTarget: PlayableVideo?
     /// 곡 by default — the tab is for finding a song to sing; a three-hour
     /// set and a 20-second clip are a choice away. Kept as last chosen.
-    /// (As `lens` is: in the defaults, and not `@AppStorage`.)
-    @State private var length: WorshipLength = kept("worship.length", or: .song)
-
-    /// A choice as the defaults keep it, or the usual.
-    private static func kept<Choice: RawRepresentable>(_ key: String, or usual: Choice) -> Choice
-    where Choice.RawValue == String {
-        UserDefaults.standard.string(forKey: key).flatMap(Choice.init(rawValue:)) ?? usual
-    }
+    /// (`@Kept`, as `lens` is.)
+    @Kept("worship.length") private var length: WorshipLength = .song
     /// videoId → (duration, views), filled by one videos.list after a search.
     @State private var resultDetail: [String: (Int?, Int?)] = [:]
     /// videoId → the key a result's title or description states.
@@ -229,10 +223,6 @@ struct WorshipFeedView: View {
                 // came to be one — stored, or asked for at launch.
                 .onChange(of: lens, initial: true) { _, now in
                     if !SongIndex.Built.Lens.shown.contains(now) { lens = .latest }
-                    else { UserDefaults.standard.set(now.rawValue, forKey: "worship.lens") }
-                }
-                .onChange(of: length) { _, now in
-                    UserDefaults.standard.set(now.rawValue, forKey: "worship.length")
                 }
                 #if DEBUG
                 .onAppear {
