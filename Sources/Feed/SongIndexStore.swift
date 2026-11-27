@@ -37,6 +37,10 @@ final class SongIndexStore: ObservableObject {
     private var building: Task<Void, Never>?
     /// How many builds have been asked for: the newest is the one wanted.
     private var asked = 0
+    /// Whether a build is at work now.
+    private var running = false
+    /// How long a build that had to wait lets the asks settle, in seconds.
+    private static let settle = 1.5
 
     /// Videos YouTube 전체 검색 brought back this session, by id: their
     /// songs and the keys they state join the index until the app quits.
@@ -136,13 +140,29 @@ final class SongIndexStore: ObservableObject {
         // 2026-11-27). Now a build waits for the one before it, and gives
         // way if a newer state has asked by then: the first runs, then the
         // last.
+        //
+        // And not at once after it: a feed coming in asks again every
+        // second or two, and each build is seconds of a core and a new
+        // list for every view of the tab to draw. One that had to wait
+        // waits a little longer for the asks to stop — the first runs at
+        // once, a few through a long refresh, the last when it is over
+        // (ten ran through one first refresh before this, 2026-11-27).
         asked += 1
         let mine = asked
         let before = building
+        let waits = running
         isBuilding = true
         building = Task {
             await before?.value
+            // Only the newest waits out the asks; the ones it replaced
+            // step aside at once, or their waits would run end to end.
             guard mine == self.asked else { return }
+            if waits {
+                try? await Task.sleep(for: .seconds(Self.settle))
+                guard mine == self.asked else { return }
+            }
+            self.running = true
+            defer { self.running = false }
             let built = await Task.detached(priority: .utility) {
                 #if DEBUG
                 // What building holds at its most (MemoryFootprint says why

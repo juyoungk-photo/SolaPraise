@@ -32,6 +32,31 @@ struct HomeView: View {
     @Query(sort: [SortDescriptor(\CachedVideo.publishedAt, order: .reverse)])
     private var allVideos: [CachedVideo]
 
+    /// `allVideos` by channel, kept from one drawing to the next.
+    ///
+    /// Every card asked for its channel's videos by filtering all of them
+    /// — twice a card, once for its line and once for its picture — and
+    /// the screen is drawn again with every video a refresh saves, shown
+    /// or not. That was nothing with a few hundred videos; with the 찬양
+    /// tab's thousands it was the most the main thread did while another
+    /// tab was opening (3.6 of 25 s, 2026-11-27). Grouped once for each
+    /// change in what is cached; newest first within a channel, as
+    /// `allVideos` is.
+    private final class VideosByChannel {
+        var of = ""
+        var videos: [String: [CachedVideo]] = [:]
+    }
+    @State private var byChannel = VideosByChannel()
+
+    private func videos(ofChannel id: String) -> [CachedVideo] {
+        let now = "\(allVideos.count)|\(allVideos.first?.videoId ?? "")|\(allVideos.last?.videoId ?? "")"
+        if byChannel.of != now {
+            byChannel.videos = Dictionary(grouping: allVideos, by: { $0.channelId ?? "" })
+            byChannel.of = now
+        }
+        return byChannel.videos[id] ?? []
+    }
+
     @State private var showSettings = false
     @State private var showAddCard = false
     @State private var showAlarm = false
@@ -612,8 +637,8 @@ struct HomeView: View {
     /// The days the cached 매일성경 readings are for, in order.
     private var qtDays: [Date] {
         guard let id = qtChannelId else { return [] }
-        let days = allVideos
-            .filter { $0.channelId == id && ScriptureReference.passage(in: $0.title) != nil }
+        let days = videos(ofChannel: id)
+            .filter { ScriptureReference.passage(in: $0.title) != nil }
             .compactMap { EpisodeDate.inTitle($0.title) }
         return Array(Set(days)).sorted()
     }
@@ -656,12 +681,11 @@ struct HomeView: View {
     /// deep — the individual psalm readings sit far behind its daily
     /// 30분 신구약 uploads, so a shallow fetch never reaches them.
     private var psalmAudioVideo: CachedVideo? {
-        allVideos.first { video in
-            // The same channel the 시편 듣기 sheet is set to. Hard-coding the
-            // default here meant a reading found after changing the channel
-            // there never reached this card.
-            video.channelId == psalmChannelId
-                && ScriptureReference.psalmChapter(in: video.title) == daily.chapter
+        // The same channel the 시편 듣기 sheet is set to. Hard-coding the
+        // default here meant a reading found after changing the channel
+        // there never reached this card.
+        videos(ofChannel: psalmChannelId).first { video in
+            ScriptureReference.psalmChapter(in: video.title) == daily.chapter
         }
     }
 
@@ -688,7 +712,7 @@ struct HomeView: View {
     private func episode(fromChannel id: String,
                          on day: Date? = nil,
                          needingPassage: Bool = false) -> CachedVideo? {
-        var episodes = allVideos.filter { $0.channelId == id }
+        var episodes = videos(ofChannel: id)
         guard !episodes.isEmpty else { return nil }
 
         // 매일성경 interleaves book introductions and 묵상 among the daily

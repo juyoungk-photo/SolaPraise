@@ -88,11 +88,8 @@ struct VideoIndex {
     /// at the end of the file — the quick way, which a build checks it
     /// can take (build-video-index --verify). nil for a catalog without.
     static func section(ofCatalog data: Data) -> (json: Data, atEnd: Bool)? {
-        if let found = data.range(of: opening, options: .backwards),
-           let close = data.lastIndex(of: UInt8(ascii: "}")), close > found.upperBound {
-            // From the videos' own brace to the one before the catalog's.
-            let json = data.subdata(in: (found.upperBound - 1)..<close)
-            if (try? JSONSerialization.jsonObject(with: json)) is [String: Any] { return (json, true) }
+        if let json = tail(ofCatalog: data), (try? JSONSerialization.jsonObject(with: json)) is [String: Any] {
+            return (json, true)
         }
         // Written some other way — another key after them, spacing: the
         // whole file, read once.
@@ -102,9 +99,25 @@ struct VideoIndex {
         return (json, false)
     }
 
-    /// The videos of a catalog, from the catalog file's bytes.
+    /// What stands at the end of a catalog's file where the videos are
+    /// written: from their own brace to the one before the catalog's. Not
+    /// yet known to be the videos, or JSON at all.
+    private static func tail(ofCatalog data: Data) -> Data? {
+        guard let found = data.range(of: opening, options: .backwards),
+              let close = data.lastIndex(of: UInt8(ascii: "}")), close > found.upperBound else { return nil }
+        return data.subdata(in: (found.upperBound - 1)..<close)
+    }
+
+    /// The videos of a catalog, from the catalog file's bytes. The end of
+    /// the file is read as the videos straight away — once, not once to
+    /// see that it is JSON and again to read it (0.4 s of a launch) — and
+    /// only a file written some other way is searched whole.
     init(catalog data: Data) throws {
-        guard let section = Self.section(ofCatalog: data) else { throw CocoaError(.fileReadCorruptFile) }
+        if let json = Self.tail(ofCatalog: data), let read = try? VideoIndex(data: json) {
+            self = read
+            return
+        }
+        guard let section = Self.section(ofCatalog: data), !section.atEnd else { throw CocoaError(.fileReadCorruptFile) }
         try self.init(data: section.json)
     }
 
