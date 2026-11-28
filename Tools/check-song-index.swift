@@ -18,7 +18,8 @@
 //          Sources/Feed/SongKey.swift Sources/Feed/SongNote.swift \
 //          Sources/Feed/SongThemes.swift Sources/Feed/SongIndex.swift Sources/Feed/SongQuery.swift \
 //          Sources/Feed/SongFlowMap.swift Sources/Feed/PassageThemes.swift \
-//          Sources/Chords/WorshipSetParser.swift Tools/check-song-index.swift
+//          Sources/Chords/WorshipSetParser.swift Sources/Feed/SongIndexJoin.swift \
+//          Tools/check-song-index.swift
 //      /tmp/songindex
 //
 
@@ -713,6 +714,85 @@ expect(!SongIndex.sameSong("새벽의 노래", nil, "바람의 기도", nil), "d
         expect(hymn.shelves(.theme).first { $0.title == "위로" }?.subtitle?.contains("찬송가 1") == true,
                "the 주제 shelf says how many the hymnal gave")
 
+        joinedByCatalog()
+
         if failures == 0 { print("all song index checks passed") } else { print("\(failures) failed"); exit(1) }
+    }
+
+    /// One catalog song under several titles is one song in the index
+    /// (SongIndexJoin): a lens showed it once for each title, its videos
+    /// split between the cards.
+    static func joinedByCatalog() {
+        func built(team: Bool) -> SongIndex.Built {
+            SongIndex.build(services: team ? [
+                SongIndex.Service(date: day("2026-03-01"), songs: [.init(title: "별빛 아래 서서", key: "G"), .init(title: "강가의 아침")]),
+                SongIndex.Service(date: day("2026-03-08"), songs: [.init(title: "새벽 별 노래"), .init(title: "강가의 아침")]),
+            ] : [], videos: [
+                .init(videoId: "own-1", title: "새벽 별 노래 | 어느 팀", channel: "어느 팀", published: day("2026-11-05"), isSong: true),
+                .init(videoId: "english", title: "Morning Star Song | 다른 팀", channel: "다른 팀", published: day("2026-11-04"), isSong: true),
+                .init(videoId: "second", title: "별빛 아래 서서 | 셋째 팀", channel: "셋째 팀", published: day("2026-11-03"), isSong: true),
+                .init(videoId: "medley", title: "별빛 아래 서서 + 강가의 아침 | 셋째 팀", channel: "셋째 팀", published: day("2026-11-02"), isSong: true),
+                .init(videoId: "itself", title: "새벽 별 노래 + Morning Star Song | 어느 팀", channel: "어느 팀", published: day("2026-11-01"), isSong: true),
+                .init(videoId: "other", title: "푸른 언덕 | 어느 팀", channel: "어느 팀", published: day("2026-10-30"), isSong: true),
+            ])
+        }
+        // The catalog's one song for three of the titles; 「새벽 별 노래」
+        // is its own title.
+        let star: Set<String> = ["새벽별노래", "morningstarsong", "별빛아래서서"]
+        func same(_ index: SongIndex.Built) -> [String?] { index.entries.map { star.contains($0.id) ? "c1" : nil } }
+        @discardableResult
+        func join(_ index: inout SongIndex.Built) -> [Int] {
+            let those = same(index)
+            let own = Set(index.entries.indices.filter { index.entries[$0].id == "새벽별노래" })
+            return index.join(same: those, isOwnTitle: own.contains)
+        }
+
+        var plain = built(team: false)
+        let before = plain.entries.map(\.id)
+        expect(Set(before).isSuperset(of: star) && before.count == 5, "the fixture reads three titles of one song: \(before)")
+        let stayed = join(&plain)
+        expect(plain.entries.count == 3 && stayed.count == 3 && stayed == stayed.sorted(),
+               "three titles of one catalog song are one entry: \(plain.entries.map(\.title))")
+        let one = plain.entries.first { star.contains($0.id) }
+        expect(one?.id == "새벽별노래", "with no team, the catalog's own title is the one kept: \(String(describing: one?.title))")
+        expect(Set(one?.videos ?? []) == ["own-1", "english", "second", "medley", "itself"] && one?.videos.count == 5,
+               "its videos are all of theirs, a medley's once: \(one?.videos ?? [])")
+        expect(plain.sets.contains { $0.videoId == "medley" && $0.songs.map(\.id) == ["새벽별노래", "강가의아침"] },
+               "a medley names the song by the id it now has: \(plain.sets.map { ($0.videoId, $0.songs.map(\.id)) })")
+        expect(!plain.sets.contains { $0.videoId == "itself" }, "a medley of one song's two titles is no set")
+        expect(plain.setsWith["새벽별노래"]?.count == 1 && plain.setsWith["별빛아래서서"] == nil,
+               "the sets are found under the id kept")
+        expect(plain.positions["새벽별노래"].map { plain.entries[$0].id } == "새벽별노래" && plain.positions["morningstarsong"] == nil
+               && plain.positions.count == 3, "places are of the entries that stayed")
+        expect(plain.entry("푸른언덕")?.videos == ["other"], "a song that is no part of it is untouched")
+
+        // The same build joined again changes nothing, and two builds
+        // join the same way — by rule, not by a dictionary's order.
+        var again = plain
+        join(&again)
+        expect(again.entries == plain.entries, "joined twice, the same")
+        var other = built(team: false)
+        join(&other)
+        expect(other.entries == plain.entries, "two builds join alike")
+
+        // The team's own title is the one kept, with what the team sang
+        // under either: the Sundays, who it was sung with, the key.
+        var team = built(team: true)
+        join(&team)
+        let sung = team.entries.first { star.contains($0.id) }
+        expect(sung?.id == "별빛아래서서" && sung?.sung.count == 2,
+               "the team's title stays, sung on both Sundays: \(String(describing: sung?.title)) \(sung?.sung.count ?? 0)")
+        expect(sung?.teamKey?.name == "G", "with the key the team sang it in")
+        expect(team.together["별빛아래서서"]?["강가의아침"] == 2 && team.together["새벽별노래"] == nil
+               && team.together["강가의아침"]?["별빛아래서서"] == 2,
+               "who it was sung with is counted under the one id: \(team.together)")
+        expect(team.teamSets.allSatisfy { $0 == ["별빛아래서서", "강가의아침"] }, "the team's services name it by the id kept: \(team.teamSets)")
+
+        // Nothing to join, or a list that is not the entries': untouched.
+        var untouched = built(team: false)
+        let was = untouched.entries
+        untouched.join(same: Array(repeating: nil, count: was.count), isOwnTitle: { _ in false })
+        untouched.join(same: ["c1"], isOwnTitle: { _ in false })
+        expect(untouched.entries == was, "nothing the same, nothing joined")
     }
 }

@@ -358,8 +358,15 @@ extension SongIndex.Built {
     /// rule (exact, never one letter off). Lent only: KnownKey would join
     /// by the index's looser prefix rule, and the catalog adds no songs.
     mutating func lend(_ catalog: SongCatalog) {
+        // Each song asked of the catalog once — it reads a title with
+        // patterns — and one catalog song under two titles made one song
+        // first (SongIndexJoin), so what is lent below is lent once.
+        let matches = entries.map { catalog.match($0.title) }
+        let stayed = join(same: matches.map { $0.flatMap { $0.how == .part ? nil : $0.song.id } },
+                          isOwnTitle: { matches[$0]?.how == .title })
+        catalogPositions = [:]
         for i in entries.indices {
-            guard let song = catalog.match(entries[i].title)?.song else { continue }
+            guard let song = matches[stayed[i]]?.song else { continue }
             entries[i].catalogID = song.id
             if catalogPositions[song.id] == nil { catalogPositions[song.id] = i }
             if let number = catalog.hymnalNumber(song) { entries[i].hymn = number }

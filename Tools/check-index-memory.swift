@@ -33,7 +33,8 @@
 //          Sources/Chords/WorshipSetParser.swift Sources/Player/FeedFilter.swift \
 //          Sources/Bible/ScriptureReference.swift Sources/Feed/SongCatalog.swift \
 //          Sources/Feed/SongScripture.swift Sources/Feed/VideoIndex.swift \
-//          Sources/Feed/VideoIndexSongs.swift Sources/MemoryFootprint.swift \
+//          Sources/Feed/VideoIndexSongs.swift Sources/Feed/SongIndexJoin.swift \
+//          Sources/MemoryFootprint.swift \
 //          Tools/check-index-memory.swift
 //      /tmp/index-memory-check
 //
@@ -119,9 +120,12 @@ enum CheckIndexMemory {
         // a longer title — the ones asked whether the catalog has them
         // apart (SongIndex.ownStart).
         built.add(others, besides: [])
-        // As SongIndex.Built.lend asks, once a song.
-        var known = 0
-        for entry in built.entries where catalog.match(entry.title) != nil { known += 1 }
+        // As SongIndex.Built.lend asks, once a song — and joins the
+        // entries that are one catalog song (SongIndexJoin).
+        let matches = built.entries.map { catalog.match($0.title) }
+        let known = matches.filter { $0 != nil }.count
+        built.join(same: matches.map { $0.flatMap { $0.how == .part ? nil : $0.song.id } },
+                   isOwnTitle: { matches[$0]?.how == .title })
         built.entries.removeAll(keepingCapacity: false)
         return (gauge.stop(), known)
     }

@@ -350,7 +350,16 @@ struct SongCatalogPanel: View {
         var parts: [String] = []
         if counts.posts > 0 { parts.append("모은 악보 \(counts.posts)개") }
         if counts.books > 0 { parts.append("찬양집 \(counts.books)권") }
-        if let sung = song.sung, !sung.isEmpty { parts.append("찬양팀 \(sung.count)곳") }
+        // The teams whose channels have a video of it, counted from every
+        // video the catalog holds for the song — the channels the catalog
+        // reads, the ones a device does not follow among them: this line
+        // says what the catalog has, not what this device shows. `sung`
+        // was one video a channel from an older reading and knew nothing of
+        // the channels read since; it is the count only where a catalog
+        // was built without its videos.
+        let channels = Set((song.videos ?? []).compactMap { VideoIndex.bundled?.video($0)?.channelId })
+        let teams = channels.isEmpty ? (song.sung?.count ?? 0) : channels.count
+        if teams > 0 { parts.append("찬양팀 \(teams)곳") }
         return (parts + ["카탈로그 \(catalog.made)"]).joined(separator: " · ")
     }
 }
