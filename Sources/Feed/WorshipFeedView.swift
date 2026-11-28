@@ -320,6 +320,7 @@ struct WorshipFeedView: View {
         case .team:    return "music.note.list"
         case .chosen:  return "checkmark.seal"
         case .history: return "clock.arrow.circlepath"
+        case .song:    return "music.note"
         case .video:   return "play.rectangle"
         }
     }
@@ -329,7 +330,7 @@ struct WorshipFeedView: View {
     private var videoCount: Int { WorshipVideos.count(in: modelContext) }
 
     private var poolKey: String {
-        "\(videoCount)|\(team.songs.count)|\(team.services.count)|\(history.entries.count)"
+        "\(videoCount)|\(team.songs.count)|\(team.services.count)|\(history.entries.count)|\(songIndex.built.stamp)"
     }
 
     /// A moment for the asks to stop, for what is built from every video: a
@@ -374,6 +375,14 @@ struct WorshipFeedView: View {
         pool += SongTitleChoices.all.map { .init(text: $0, source: .chosen) }
         pool += history.entries.enumerated().map { index, query in
             .init(text: query, source: .history, weight: (history.entries.count - index) * 3)
+        }
+        // The index's songs — every one a search would show as a card,
+        // the catalog's videos' among them: the more videos, the likelier.
+        // A song the team has sung is already above, under its own title.
+        for entry in songIndex.built.entries where !entry.videos.isEmpty && entry.title.count <= 40 {
+            pool.append(.init(text: entry.title, source: .song,
+                              detail: [entry.key?.name, "영상 \(entry.videos.count)"].compactMap { $0 }.joined(separator: " · "),
+                              weight: min(entry.videos.count * 3, 45)))
         }
         var seen = Set<String>()
         for video in WorshipVideos.all(channels: worshipChannelIds, limit: 500, in: modelContext) {

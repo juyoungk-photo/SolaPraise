@@ -54,6 +54,20 @@ struct CheckSongCompletion {
         expect(SongCompletion.suggest("ㄴ", from: pool).isEmpty, true, "one initial is too little")
         expect(SongCompletion.suggest("  ", from: pool).isEmpty, true, "nothing typed")
         expect(SongCompletion.suggest("빛의 노래", from: pool).isEmpty, true, "what is typed is not suggested back")
+        // The index's songs, before a video's title that begins the same:
+        // typing the start of four songs offered one medley's title alone.
+        let songs: [SongCompletion.Candidate] = pool + [
+            .init(text: "들판에서 부르는 노래+바람의 기도", source: .video),
+            .init(text: "들판에서 부르는 노래", source: .song, detail: "영상 2", weight: 6),
+            .init(text: "들판에서 만난 이", source: .song, detail: "G · 영상 9", weight: 27),
+            .init(text: "들판에 선 자", source: .song, detail: "영상 1", weight: 3),
+        ]
+        expect(SongCompletion.suggest("들판에", from: songs).map(\.text),
+               ["들판에서 만난 이", "들판에서 부르는 노래", "들판에 선 자", "들판에서 부르는 노래+바람의 기도"],
+               "songs before a video's title, the ones with more videos first")
+        expect(SongCompletion.suggest("들판에", from: songs).first?.detail, "G · 영상 9", "with its key and how many videos")
+        expect(SongCompletion.suggest("빛", from: songs + [.init(text: "빛의 노래", source: .song, weight: 30)]).first?.source,
+               .team, "the team's own still first")
         expect(SongCompletion.matches("주경외함", title: "[찬양] 주 경외함으로 | 하늘팀"), true, "the feed's search too")
         expect(SongCompletion.matches("ㅂㅇ", title: "빛의 노래"), true, "the feed by initials")
         expect(SongCompletion.matches("파도", title: "빛의 노래"), false, "no match")

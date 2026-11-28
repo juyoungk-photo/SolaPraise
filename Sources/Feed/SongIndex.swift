@@ -261,6 +261,27 @@ enum SongIndex {
         SongSearchSuggestions.normalised(PlanSongTitle.split(title).title)
     }
 
+    /// The catalog's song a title begins with — the longest run of its
+    /// first words that is a song by its whole title — as an identity;
+    /// nil where it begins with none. For telling two songs that begin
+    /// alike apart, where titles are joined by how they begin (`build`,
+    /// and the catalog's videos joined to a device's songs). Asked only of
+    /// titles that begin as another does, and kept: the catalog reads a
+    /// title with patterns.
+    static func ownStart(_ title: String, kept: inout [String: String?]) -> String? {
+        if let known = kept[title] { return known }
+        let words = title.split(separator: " ")
+        var found: String?
+        for count in stride(from: words.count, to: 0, by: -1) {
+            let start = words.prefix(count).joined(separator: " ")
+            let id = identity(start)
+            guard id.count >= 2 else { break }
+            if SongSearchSuggestions.isKnown(start) { found = id; break }
+        }
+        kept[title] = found
+        return found
+    }
+
     /// One song written two ways: the same identity, or — four letters or
     /// more — one letter apart in the same key, as 「새벽의 노래」 and
     /// 「새벽에 노래」 are. For showing a song once where two spellings would
@@ -489,9 +510,21 @@ enum SongIndex {
             // 「shalom shalom shalom」 on one and 「shalom! Peace of God」
             // on another.
             guard id.count >= 6 else { return nil }
-            return at.filter { key, _ in key.count >= 6 && (id.hasPrefix(key) || key.hasPrefix(id)) }
-                .map(\.value).min()
+            let near = at.filter { key, _ in key.count >= 6 && (id.hasPrefix(key) || key.hasPrefix(id)) }
+            guard let first = near.map(\.value).min() else { return nil }
+            // Not two songs the catalog has apart: 「하나님이 세상을
+            // 사랑하사」 begins as 「하나님이 세상을」 does and is another
+            // song — its videos stood under the shorter one, and the
+            // catalog's own song of that name had none (user, 2026-11-28).
+            // A title is the song it begins with by the catalog's
+            // reckoning (ownStart); one the catalog does not know joins as
+            // before.
+            guard let own = ownStart(title) else { return first }
+            return near.values.filter { (ownStart(entries[$0].title) ?? own) == own }.min()
         }
+
+        var ownStarts: [String: String?] = [:]
+        func ownStart(_ title: String) -> String? { Self.ownStart(title, kept: &ownStarts) }
 
         func add(_ title: String) -> Int? {
             let split = PlanSongTitle.split(title)

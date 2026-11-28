@@ -32,7 +32,8 @@
 //          Sources/Feed/SongFlowMap.swift Sources/Feed/PassageThemes.swift \
 //          Sources/Chords/WorshipSetParser.swift Sources/Player/FeedFilter.swift \
 //          Sources/Bible/ScriptureReference.swift Sources/Feed/SongCatalog.swift \
-//          Sources/Feed/SongScripture.swift Sources/MemoryFootprint.swift \
+//          Sources/Feed/SongScripture.swift Sources/Feed/VideoIndex.swift \
+//          Sources/Feed/VideoIndexSongs.swift Sources/MemoryFootprint.swift \
 //          Tools/check-index-memory.swift
 //      /tmp/index-memory-check
 //
@@ -92,11 +93,32 @@ enum CheckIndexMemory {
         return try! SongCatalog(data: Data(file.utf8))
     }
 
+    /// The catalog's videos as a device is given them: `count` songs, each
+    /// with one video, every other one under its title and an English one.
+    static func joined(_ count: Int) -> VideoIndex {
+        let videos = (0..<count).map { i in #"["j\#(i)","\#(song(i * 7)) | \#(teams[i % teams.count])",0,"2026-01-01",240]"# }
+        let songs = (0..<count).map { i -> String in
+            let title = i % 2 == 0 ? song(i * 7) : "\(song(i * 7)) \(english[i % english.count])"
+            return #"["\#(SongIndex.identity(title))","\#(title)",0,"",[],[\#(i)]]"#
+        }
+        let file = #"{"version":1,"made":"2026-01-01","channels":[["UCj","들판워십"]],"videos":["#
+            + videos.joined(separator: ",") + #"],"songs":["# + songs.joined(separator: ",") + "]}"
+        return try! VideoIndex(data: Data(file.utf8))
+    }
+
     /// What reading `count` titles holds at its most, in megabytes.
     static func growth(reading count: Int, with catalog: SongCatalog) -> (megabytes: Double, songs: Int) {
         let inputs = videos(count)
+        // Made before the gauge: a device is handed the catalog's videos
+        // already read; what is measured is joining them.
+        let others = joined(count / 2)
         let gauge = MemoryFootprint.Peak(every: 0.01)
         var built = SongIndex.build(services: [], videos: inputs, isKnownSong: { catalog.match($0) != nil })
+        // As a device joins the catalog's videos to its own songs
+        // (SongIndex.Built.add): a row for every song, half of them under
+        // a longer title — the ones asked whether the catalog has them
+        // apart (SongIndex.ownStart).
+        built.add(others, besides: [])
         // As SongIndex.Built.lend asks, once a song.
         var known = 0
         for entry in built.entries where catalog.match(entry.title) != nil { known += 1 }

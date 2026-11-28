@@ -300,25 +300,42 @@ struct SongTitleResults: View {
     /// Catalog rows shown before 「더 보기」.
     private static let firstRows = 6
 
-    var body: some View {
-        let catalog = SongCatalog.bundled
-        let found = catalog?.search(text) ?? []
-        let foundIDs = Set(found.map(\.id))
-        let wanted = SongCatalog.key(text)
+    /// The songs the text names: the team's and the feed's as entries, and
+    /// the catalog's that are none of those.
+    ///
+    /// A medley's title is its songs: 「곡+곡」 typed, or taken from a
+    /// suggestion, named no one song and showed no card — the songs it is
+    /// made of, with every team's versions of each, are what is looked for
+    /// (user, 2026-11-28).
+    private func answer(_ catalog: SongCatalog?) -> (entries: [SongIndex.Entry], others: [SongCatalog.Song]) {
+        let pieces = SongIndex.songParts(text, channel: nil)
+        let asked = pieces.count > 1 ? pieces : [text]
+        var foundIDs = Set<String>()
+        let found = asked.flatMap { catalog?.search($0) ?? [] }.filter { foundIDs.insert($0.id).inserted }
+        let wanteds = asked.map(SongCatalog.key).filter { $0.count >= 2 }
         let built = store.built
+        // How well a title answers what was asked: it, beginning with it,
+        // or having it inside — the best of a medley's songs.
+        func rank(_ key: String) -> Int {
+            wanteds.map { key == $0 ? 0 : key.hasPrefix($0) ? 1 : key.contains($0) ? 2 : 3 }.min() ?? 3
+        }
         // The team's and the feed's: by its own title, or by a name the
         // catalog knows it by — its English title, a second title.
-        let entries = wanted.count < 2 || !showsEntries ? [] : built.entries.filter { entry in
-            SongCatalog.key(entry.title).contains(wanted) || entry.catalogID.map(foundIDs.contains) == true
+        let entries = wanteds.isEmpty || !showsEntries ? [] : built.entries.filter { entry in
+            rank(SongCatalog.key(entry.title)) < 3 || entry.catalogID.map(foundIDs.contains) == true
         }.sorted { a, b in
-            let (x, y) = (SongCatalog.key(a.title), SongCatalog.key(b.title))
-            let (rx, ry) = (x == wanted ? 0 : x.hasPrefix(wanted) ? 1 : 2, y == wanted ? 0 : y.hasPrefix(wanted) ? 1 : 2)
+            let (rx, ry) = (rank(SongCatalog.key(a.title)), rank(SongCatalog.key(b.title)))
             if rx != ry { return rx < ry }
             if a.isTeamSong != b.isTeamSong { return a.isTeamSong }
             return a.videos.count > b.videos.count
         }
         let known = Set(built.entries.compactMap(\.catalogID))
-        let others = found.filter { !known.contains($0.id) }
+        return (entries, found.filter { !known.contains($0.id) })
+    }
+
+    var body: some View {
+        let catalog = SongCatalog.bundled
+        let (entries, others) = answer(catalog)
         if !entries.isEmpty || !others.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {

@@ -404,6 +404,38 @@ enum CheckSongIndex {
                 && listed.entries.allSatisfy { $0.videos == ["medley"] }
                 && listed.sets.contains { $0.kind == .medley && $0.videoId == "medley" && $0.songs.count == 2 },
                "a comma medley is each of its songs, with the video on both and a set of the two: \(listed.entries.map { ($0.title, $0.videos) }), sets \(listed.sets.count)")
+        // Two songs the catalog has apart are not one for beginning alike:
+        // the longer title's videos stood under the shorter song, and the
+        // catalog's own song of the longer name had none.
+        let alike: [SongIndex.Video] = [
+            .init(videoId: "short", title: "고요한 들판에서 | 어느 팀", channel: "어느 팀", published: day("2026-11-03"), isSong: true),
+            .init(videoId: "long", title: "고요한 들판에서 부르는 노래 Song In The Field | 다른 팀", channel: "다른 팀",
+                  published: day("2026-11-02"), isSong: true),
+            .init(videoId: "long-medley", title: "고요한 들판에서 부르는 노래 + 바람의 기도 | 다른 팀", channel: "다른 팀",
+                  published: day("2026-11-01"), isSong: true),
+            .init(videoId: "short-english", title: "고요한 들판에서 In The Quiet Field | 셋째 팀", channel: "셋째 팀",
+                  published: day("2026-10-30"), isSong: true),
+        ]
+        SongSearchSuggestions.isKnownSong = {
+            ["고요한들판에서", "고요한들판에서부르는노래"].contains(SongSearchSuggestions.normalised($0))
+        }
+        let apart = SongIndex.build(services: [], videos: alike)
+        expect(apart.entry(titled: "고요한 들판에서")?.videos == ["short", "short-english"],
+               "the shorter song keeps its own videos, its English-titled one too: \(String(describing: apart.entry(titled: "고요한 들판에서")?.videos))")
+        expect(apart.entries.first { $0.videos.contains("long") }.map { ($0.videos, SongIndex.identity($0.title).hasPrefix("고요한들판에서부르는노래")) }
+                .map { $0.0 == ["long", "long-medley"] && $0.1 } == true,
+               "the longer song the catalog has is its own, with its video and its medley: \(apart.entries.map { ($0.title, $0.videos) })")
+        // The catalog knowing only the shorter one, the longer title is
+        // that song with more written after it — one song, as before.
+        SongSearchSuggestions.isKnownSong = { SongSearchSuggestions.normalised($0) == "고요한들판에서" }
+        let joined = SongIndex.build(services: [], videos: alike)
+        expect(joined.entry(titled: "고요한 들판에서")?.videos.contains("long") == true,
+               "a longer title the catalog does not know joins the song it begins with: \(joined.entries.map { ($0.title, $0.videos) })")
+        // And knowing neither, as before too.
+        SongSearchSuggestions.isKnownSong = nil
+        let neither = SongIndex.build(services: [], videos: alike)
+        expect(neither.entries.first { $0.videos.contains("short") }?.videos.contains("long") == true,
+               "titles the catalog knows nothing of join by how they begin: \(neither.entries.map { ($0.title, $0.videos) })")
         SongSearchSuggestions.isKnownSong = nil
         // A short title that two longer ones begin with joins the one that
         // was there first — the newer video's — and the same one on every

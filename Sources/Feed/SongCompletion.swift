@@ -35,6 +35,11 @@ enum SongCompletion {
         case chosen
         /// Searched for before.
         case history
+        /// A song of the index: one the channels' videos, the team or the
+        /// catalog's videos have — what a search for it will show as a
+        /// card. Typing 「하나님이」 offered one video's title, a medley,
+        /// and none of the four songs that begin so (user, 2026-11-28).
+        case song
         /// In a video's title in the feed.
         case video
 
@@ -91,7 +96,7 @@ enum SongCompletion {
         for candidate in candidates {
             guard let match = score(typed: typed, query: query, candidate),
                   candidate.letters != typed else { continue }
-            let score = match + (3 - candidate.source.rawValue) * 60 + min(candidate.weight, 50)
+            let score = match + (Source.video.rawValue - candidate.source.rawValue) * 60 + min(candidate.weight, 50)
             let key = String(String.UnicodeScalarView(candidate.letters))
             if let kept = best[key], kept.score >= score { continue }
             best[key] = (score, candidate)

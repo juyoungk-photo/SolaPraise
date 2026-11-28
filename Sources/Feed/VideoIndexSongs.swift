@@ -35,14 +35,23 @@ extension SongIndex.Built {
         // found without looking at every song.
         let ordered = at.keys.sorted()
 
-        func place(of id: String) -> Int? {
+        // Not two songs the catalog has apart, as in SongIndex.build:
+        // 「하나님이 세상을 사랑하사」, read apart on the Mac, was joined
+        // here again to the device's 「하나님이 세상을」.
+        var ownStarts: [String: String?] = [:]
+        func same(_ title: String, as found: Int) -> Bool {
+            guard let own = SongIndex.ownStart(title, kept: &ownStarts) else { return true }
+            return (SongIndex.ownStart(entries[found].title, kept: &ownStarts) ?? own) == own
+        }
+
+        func place(of id: String, titled title: String) -> Int? {
             if let found = at[id] { return found }
             let letters = Array(id)
             guard letters.count >= 6 else { return nil }
             // A song the device has whose id this one begins with.
             var length = letters.count - 1
             while length >= 6 {
-                if let found = at[String(letters[..<length])] { return found }
+                if let found = at[String(letters[..<length])], same(title, as: found) { return found }
                 length -= 1
             }
             // A song the device has whose id begins with this one.
@@ -51,7 +60,8 @@ extension SongIndex.Built {
                 let middle = (low + high) / 2
                 if ordered[middle] < id { low = middle + 1 } else { high = middle }
             }
-            if low < ordered.count, ordered[low].hasPrefix(id) { return at[ordered[low]] }
+            if low < ordered.count, ordered[low].hasPrefix(id), let found = at[ordered[low]],
+               same(title, as: found) { return found }
             return nil
         }
 
@@ -63,7 +73,7 @@ extension SongIndex.Built {
             }
             guard !videos.isEmpty else { continue }
             let key = song.key.flatMap(SongKey.init)
-            if let found = place(of: song.id) {
+            if let found = place(of: song.id, titled: song.title) {
                 for id in videos where !entries[found].videos.contains(id) { entries[found].videos.append(id) }
                 if entries[found].hymn == nil { entries[found].hymn = song.hymn }
                 if entries[found].otherKeys[.video] == nil, let key { entries[found].otherKeys[.video] = key }

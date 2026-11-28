@@ -132,6 +132,32 @@ enum CheckVideoIndex {
         } else {
             expect(false, "the fixture's longer title was not read as expected: \(long.entries.map(\.title))")
         }
+
+        // But not two songs the catalog has apart: the device's longer
+        // title and the index's shorter one are each their own, and the
+        // other way about — the index's songs are no longer joined on the
+        // device to a song they were read apart from on the Mac.
+        SongSearchSuggestions.isKnownSong = {
+            [lamp, SongIndex.identity("등불을 들고서 걸어가리")].contains(SongSearchSuggestions.normalised($0))
+        }
+        var apart = long
+        apart.add(index, besides: [])
+        expect(apart.entries.count == 4 && apart.entries[0].videos == ["d-long"]
+               && apart.entries.contains { $0.id == lamp && $0.videos == ["i-lamp", "i-lamp2"] },
+               "two songs the catalog has apart stay apart: \(apart.entries.map { ($0.title, $0.videos) })")
+        let shorter = SongIndex.build(services: [], videos: [
+            SongIndex.Video(videoId: "d-lamp", title: "등불을 들고서 | 새벽워십", channel: "새벽워십", channelId: "UCaaa"),
+        ])
+        let longer = Self.index(#"{"version":1,"made":"2026-11-25","channels":[["UCbbb","들판워십"]],"videos":[["i-walk","등불을 들고서 걸어가리 | 들판워십",0,"2026-11-20",240]],"songs":[["\#(SongIndex.identity("등불을 들고서 걸어가리"))","등불을 들고서 걸어가리",0,"",[],[0]]]}"#)
+        if let longer {
+            var both = shorter
+            both.add(longer, besides: [])
+            expect(both.entries.count == 2 && both.entries[0].videos == ["d-lamp"] && both.entries[1].videos == ["i-walk"],
+                   "the index's longer song is not the device's shorter one: \(both.entries.map { ($0.title, $0.videos) })")
+        } else {
+            expect(false, "the longer song's index did not read")
+        }
+        SongSearchSuggestions.isKnownSong = nil
     }
 
     /// The videos inside a catalog's file, as the builder writes them and
