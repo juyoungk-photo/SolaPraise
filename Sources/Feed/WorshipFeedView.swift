@@ -534,7 +534,13 @@ struct WorshipFeedView: View {
         // sat 8pt lower until the page moved, and went down with the page
         // on a pull.
         ScrollView {
-                LazyVStack(alignment: .leading, spacing: 26) {
+                // A plain stack: it holds the page's few parts — this week,
+                // the pinned, the filters, one lens — and the lens inside is
+                // the lazy one (a grid, a list of rows, the shelves). Lazy
+                // itself, it was a lazy list around a lazy list, each told
+                // the other's guess at its height: the shape that hung the
+                // Mac in the search results (searchScroll, 2026-11-27).
+                VStack(alignment: .leading, spacing: 26) {
                     Group {
                     thisWeek
 

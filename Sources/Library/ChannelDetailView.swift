@@ -47,7 +47,11 @@ struct ChannelDetailView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
+            // A plain stack: three or four parts, and the grid of videos
+            // inside is the lazy one. A lazy stack around a lazy grid is
+            // the shape that hung the Mac in 찬양's search results
+            // (WorshipFeedView.searchScroll, 2026-11-27).
+            VStack(alignment: .leading, spacing: 20) {
                 // The church's list is sealed and this device cannot open it
                 // yet: say so where the missing services would be.
                 if channel.purpose == .fellowship, listLocked {

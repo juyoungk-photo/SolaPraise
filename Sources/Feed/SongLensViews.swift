@@ -66,6 +66,30 @@ struct SongCard: View {
     var width: CGFloat = 156
     var now = Date()
 
+    /// As tall as a card of this width can be — the picture, a title of two
+    /// lines, the themes when any card of the row has them, the line under
+    /// them — and nothing drawn: what a row of cards is measured by
+    /// (SongCardRow). The same stack as `body` below, in the same fonts:
+    /// a line added to one is added to the other.
+    struct Tallest: View {
+        let width: CGFloat
+        var themes = true
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 5) {
+                Color.clear.frame(width: width, height: width * 9 / 16)
+                Text("가\n가")
+                    .font(.dense(.subheadline).weight(.medium))
+                    .lineLimit(2)
+                if themes { Color.clear.frame(height: 16) }
+                Text("가")
+                    .font(.dense(.caption2))
+                    .lineLimit(1)
+            }
+            .frame(width: width, alignment: .leading)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             ZStack(alignment: .bottomLeading) {
@@ -154,55 +178,59 @@ struct SongShelvesView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
         } else {
-            LazyVStack(alignment: .leading, spacing: 22) {
-                ForEach(shelves) { shelf in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(shelf.title)
-                                .font(.dense(.headline))
-                            if let subtitle = shelf.subtitle {
-                                Text(subtitle)
-                                    .font(.dense(.caption))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if shelf.entries.contains(where: { !$0.videos.isEmpty }) {
-                                Button { onPlay(shelf.entries) } label: {
-                                    Image(systemName: "play.circle")
-                                        .font(.title3)
-                                }
-                                .accessibilityLabel("\(shelf.title) 이어 듣기")
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        if showsWhole {
-                            // Near the row's sizes, chosen so the columns
-                            // all but fill an iPhone (2) and an iPad (4).
-                            let width: CGFloat = sizeClass == .regular ? 185 : 170
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width),
-                                                         spacing: 12, alignment: .top)],
-                                      alignment: .leading, spacing: 16) {
-                                ForEach(shelf.entries) { entry in
-                                    SongCardButton(entry: entry, width: width,
-                                                   onListen: { onListen(entry) },
-                                                   onOpen: { onOpen(entry) })
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                        } else {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(alignment: .top, spacing: 12) {
-                                ForEach(shelf.entries.prefix(Self.perShelf)) { entry in
-                                    SongCardButton(entry: entry, width: sizeClass == .regular ? 200 : 150,
-                                                   onListen: { onListen(entry) },
-                                                   onOpen: { onOpen(entry) })
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                        }
-                        }
+            // One shelf picked: a plain stack around its grid — the grid
+            // is the lazy one, and a lazy stack of one shelf around it was
+            // a lazy list inside a lazy list for nothing (SongCardRow).
+            if showsWhole {
+                VStack(alignment: .leading, spacing: 22) {
+                    ForEach(shelves) { shelf($0) }
+                }
+            } else {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    ForEach(shelves) { shelf($0) }
+                }
+            }
+        }
+    }
+
+    private func shelf(_ shelf: SongIndex.Built.Shelf) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(shelf.title)
+                    .font(.dense(.headline))
+                if let subtitle = shelf.subtitle {
+                    Text(subtitle)
+                        .font(.dense(.caption))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if shelf.entries.contains(where: { !$0.videos.isEmpty }) {
+                    Button { onPlay(shelf.entries) } label: {
+                        Image(systemName: "play.circle")
+                            .font(.title3)
+                    }
+                    .accessibilityLabel("\(shelf.title) 이어 듣기")
+                }
+            }
+            .padding(.horizontal, 16)
+            if showsWhole {
+                // Near the row's sizes, chosen so the columns
+                // all but fill an iPhone (2) and an iPad (4).
+                let width: CGFloat = sizeClass == .regular ? 185 : 170
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width),
+                                             spacing: 12, alignment: .top)],
+                          alignment: .leading, spacing: 16) {
+                    ForEach(shelf.entries) { entry in
+                        SongCardButton(entry: entry, width: width,
+                                       onListen: { onListen(entry) },
+                                       onOpen: { onOpen(entry) })
                     }
                 }
+                .padding(.horizontal, 16)
+            } else {
+                SongCardRow(entries: Array(shelf.entries.prefix(Self.perShelf)),
+                            width: sizeClass == .regular ? 200 : 150,
+                            onListen: onListen, onOpen: onOpen)
             }
         }
     }
@@ -302,21 +330,8 @@ struct SongTitleResults: View {
                 }
                 .padding(.horizontal, 16)
                 if !entries.isEmpty {
-                    // All thirty at once, not lazily: a lazy row is as
-                    // tall as the cards it has made so far, so a first
-                    // card of two lines cut the third line — 「영상 N개」
-                    // under the tags — off the cards after it, and the
-                    // row's height was the search page's to guess at
-                    // (WorshipFeedView.searchScroll).
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 12) {
-                            ForEach(entries.prefix(30)) { entry in
-                                SongCardButton(entry: entry, width: sizeClass == .regular ? 200 : 150,
-                                               onListen: { onListen(entry) }, onOpen: { onOpen(entry) })
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                    }
+                    SongCardRow(entries: Array(entries.prefix(30)), width: sizeClass == .regular ? 200 : 150,
+                                onListen: onListen, onOpen: onOpen)
                 }
                 if let catalog, !others.isEmpty {
                     VStack(spacing: 0) {
@@ -412,6 +427,43 @@ struct SongCardButton: View {
     }
 }
 
+/// A row of song cards that scrolls sideways, each card made as the row
+/// comes to it.
+///
+/// As tall as its tallest card can be, said before any card is made. A
+/// lazy row by itself is as tall as the cards it has made so far: a first
+/// card of one line cut 「영상 N개」 off the cards with themes after it,
+/// and the list the row stood in was told a height that could change as
+/// the row was scrolled — a lazy list inside a lazy list, each guessing at
+/// the other. That shape, in the search results, is where the Mac placed
+/// three sections four million times and never drew again (2026-11-27;
+/// WorshipFeedView.searchScroll). The cards keep their own height, tops
+/// in a line; what is reserved is under the shorter ones.
+struct SongCardRow: View {
+    let entries: [SongIndex.Entry]
+    let width: CGFloat
+    let onListen: (SongIndex.Entry) -> Void
+    let onOpen: (SongIndex.Entry) -> Void
+
+    var body: some View {
+        SongCard.Tallest(width: width, themes: entries.contains { !$0.themes.isEmpty })
+            .hidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .topLeading) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(entries) { entry in
+                            SongCardButton(entry: entry, width: width,
+                                           onListen: { onListen(entry) },
+                                           onOpen: { onOpen(entry) })
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+    }
+}
+
 /// 「beta」 in a dashed capsule: a feature kept only if it proves useful —
 /// said beside its name rather than as words in a title (user, 2026-11-19).
 struct BetaChip: View {
@@ -485,16 +537,8 @@ struct SongFinderSection: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 12) {
-                        ForEach(found.prefix(40)) { entry in
-                            SongCardButton(entry: entry, width: sizeClass == .regular ? 200 : 150,
-                                           onListen: { onListen(entry) },
-                                           onOpen: { onOpen(entry) })
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
+                SongCardRow(entries: Array(found.prefix(40)), width: sizeClass == .regular ? 200 : 150,
+                            onListen: onListen, onOpen: onOpen)
             }
         }
     }
