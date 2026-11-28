@@ -740,9 +740,18 @@ struct WorshipFeedView: View {
 
     // MARK: - Search
 
+    /// A plain stack, not a lazy one: it holds three or four sections, not
+    /// rows, so there was nothing for laziness to save — and on a Mac a
+    /// lazy stack here placed its sections over and over without end the
+    /// moment a result was played (the app at 100% and "not responding";
+    /// the stack had placed its three sections 4.2 million times when it
+    /// was looked into, 2026-11-27). Nothing of ours ran in that loop, and
+    /// it did not happen in a simulator, so why it never settled there is
+    /// not known; a lazy row of cards, as tall as the cards it had made so
+    /// far, sat inside the first section (SongTitleResults — plain now too).
     private var searchScroll: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 22) {
                 let asked = SongQuery.parse(trimmedSearch)
                 // A title that reads as a theme too — 「하나님의 은혜」 — and
                 // finds nothing as one: the songs by title alone, without

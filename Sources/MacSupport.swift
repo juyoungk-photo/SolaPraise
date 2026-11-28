@@ -22,7 +22,17 @@ import SwiftUI
 import UIKit
 
 enum MacSupport {
-    static var isMac: Bool { ProcessInfo.processInfo.isiOSAppOnMac }
+    /// -uiTestMac makes a simulator lay itself out as the Mac — the scaled
+    /// window and its points that are no whole number, the larger text, the
+    /// field — without a Mac build and its question about the developer.
+    /// Not all of the Mac: the hang of 2026-11-27 (WorshipFeedView's
+    /// searchScroll) did not happen here, where text is set a little wider.
+    static var isMac: Bool {
+        #if DEBUG
+        if DebugHarness.args.contains("-uiTestMac") { return true }
+        #endif
+        return ProcessInfo.processInfo.isiOSAppOnMac
+    }
 
     /// The plain search field in place of `.searchable` (see the note above).
     /// -uiTestMacSearch puts it on a simulator: a Mac build asks about the

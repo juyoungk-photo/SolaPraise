@@ -302,8 +302,14 @@ struct SongTitleResults: View {
                 }
                 .padding(.horizontal, 16)
                 if !entries.isEmpty {
+                    // All thirty at once, not lazily: a lazy row is as
+                    // tall as the cards it has made so far, so a first
+                    // card of two lines cut the third line — 「영상 N개」
+                    // under the tags — off the cards after it, and the
+                    // row's height was the search page's to guess at
+                    // (WorshipFeedView.searchScroll).
                     ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 12) {
+                        HStack(alignment: .top, spacing: 12) {
                             ForEach(entries.prefix(30)) { entry in
                                 SongCardButton(entry: entry, width: sizeClass == .regular ? 200 : 150,
                                                onListen: { onListen(entry) }, onOpen: { onOpen(entry) })
