@@ -1872,8 +1872,10 @@ def attach_references(references, mentions, clusters, review, merges):
 
 # What identifies a song, and how strongly: a songbook's or the hymnal's
 # number, a CCLI number and a blog post are the song's alone; a title can
-# be two songs'.
-ID_WEIGHTS = {"h": 6, "c": 6, "b": 5, "p": 3, "a": 2, "t": 2, "v": 1}
+# be two songs'. So is a recording on a named album: two English classics
+# of one title (two writers' 「Morning Song」) have no number or post,
+# and by title alone took new ids at every build (2026-11-28).
+ID_WEIGHTS = {"h": 6, "c": 6, "b": 5, "p": 3, "r": 3, "a": 2, "t": 2, "v": 1}
 ID_MIN_SCORE = 2
 
 
@@ -1888,6 +1890,8 @@ def id_keys(song):
     keys |= {f"p:{c['src']}:{c['post']}" for c in song.get("charts", []) if c.get("post") is not None}
     keys |= {f"a:{a['video']}" for a in song.get("albums", []) if a.get("video")}
     keys |= {f"a:{x['video']}" for x in song.get("sung", []) if x.get("video")}
+    keys |= {f"r:{r['src']}:{norm(r['album'])}:{norm(song['title'])}"
+             for r in song.get("releases", []) if r.get("src") and r.get("album")}
     return keys
 
 
@@ -1924,7 +1928,7 @@ def seed_registry(previous):
 # Keys that are one song's alone, when no other id has them: what may
 # carry an id over, or make an old id another's alias. A title or a video
 # (a medley's, a service's) is evidence, never enough by itself.
-OWN_KINDS = ("h", "c", "b", "p")
+OWN_KINDS = ("h", "c", "b", "p", "r")
 
 
 def assign_ids(songs, registry):
@@ -1950,9 +1954,15 @@ def assign_ids(songs, registry):
         for k in keys:
             holders = by_key.get(k, ())
             kind = k.split(":", 1)[0]
+            # A key a live id shares only with retired ids is the live
+            # id's: a retired twin (an id the song once took and lost)
+            # must not make the song's own number nobody's.
+            # Its weight is shared among those it is theirs: twelve twins
+            # had split one song's number to nothing (2026-11-28).
+            owners = {sid for sid in holders if sid in live_before} or holders
             for sid in holders:
-                score[sid] += ID_WEIGHTS[kind] / len(holders)
-                if len(holders) == 1:
+                score[sid] += ID_WEIGHTS[kind] / (len(owners) if sid in owners else len(holders))
+                if len(owners) == 1 and sid in owners:
                     own[sid].add(kind)
         for sid, value in score.items():
             if value < ID_MIN_SCORE or id_conflict(keys, set(registry["songs"][sid])):
@@ -1981,6 +1991,27 @@ def assign_ids(songs, registry):
     for value, index, sid in pairs:
         if sid not in taken and sid not in registry["aliases"] and own_hits[(index, sid)] & set(OWN_KINDS):
             registry["aliases"][sid] = songs[index]["id"]
+            counts["merged"] += 1
+    # A retired id whose own keys and title all sit with one song now:
+    # that song, under an id it took when this one was lost — an alias, so
+    # what was stored under it still reaches the song. (Without the title,
+    # a medley post's other song would be taken for it.)
+    # An alias made before a rule that now calls the two songs apart (two
+    # numbers in one songbook, 11-20) may be re-pointed the same way.
+    live_keys = {song["id"]: song_keys[i] for i, song in enumerate(songs)}
+    for sid, keys in registry["songs"].items():
+        if sid in taken:
+            continue
+        target = registry["aliases"].get(sid)
+        if target is not None and not (target in live_keys and id_conflict(set(keys), live_keys[target])):
+            continue
+        own_keys = {k for k in keys if k.split(":", 1)[0] in OWN_KINDS}
+        if not own_keys:
+            continue
+        own_keys |= {k for k in keys if k.startswith("t:")}
+        homes = [i for i, ks in enumerate(song_keys) if own_keys <= ks]
+        if len(homes) == 1 and songs[homes[0]]["id"] != sid:
+            registry["aliases"][sid] = songs[homes[0]]["id"]
             counts["merged"] += 1
     for index, song in enumerate(songs):
         registry["songs"][song["id"]] = sorted(song_keys[index])
@@ -2094,6 +2125,33 @@ def cmd_check_ids():
     b_ = [song("책 노래", books=[{"book": "k", "no": 3}]), song("책 노래 ", books=[{"book": "k", "no": 4}])]
     reg, _ = assign_ids(b_, reg)
     expect(b_[0]["id"] == a[0]["id"] and b_[1]["id"] != a[0]["id"], "another number in one songbook is another song")
+    # Two songs of one title, no number, each on its own album: each keeps
+    # its id, rebuild after rebuild (2026-11-28).
+    def twins():
+        return [song("Same Title", releases=[{"src": "x", "album": "First Album"}]),
+                song("Same Title", releases=[{"src": "x", "album": "Second Album"}])]
+    reg = {"next": 1, "songs": {}, "aliases": {}}
+    t1 = twins(); reg, _ = assign_ids(t1, reg)
+    t2 = twins()[::-1]; reg, counts = assign_ids(t2, reg)
+    expect({s["releases"][0]["album"]: s["id"] for s in t1} == {s["releases"][0]["album"]: s["id"] for s in t2}
+           and counts["new"] == 0, f"one title on two albums: ids stay ({counts})")
+    # A retired twin holding the same number: the live id keeps it, and
+    # the twin is its alias.
+    reg = {"next": 1, "songs": {f"c{n:04d}": ["b:k:7", "t:책노래"] for n in range(1, 14)},
+           "aliases": {}, "live": ["c0002"]}
+    again = [song("책 노래", books=[{"book": "k", "no": 7}])]
+    reg, counts = assign_ids(again, reg)
+    expect(again[0]["id"] == "c0002" and reg["aliases"].get("c0001") == "c0002" and reg["aliases"].get("c0013") == "c0002",
+           f"retired twins neither take the number nor are lost: {again[0]['id']}, {reg['aliases']}")
+    # An old alias to a song another number in the same book calls apart
+    # goes to the song that has its number.
+    reg = {"next": 4, "songs": {"c0001": ["b:k:7", "t:책노래"], "c0002": ["b:k:9", "t:다른책노래"],
+                                "c0003": ["b:k:7", "t:책노래"]},
+           "aliases": {"c0001": "c0002"}, "live": ["c0002", "c0003"]}
+    both = [song("다른 책 노래", books=[{"book": "k", "no": 9}]), song("책 노래", books=[{"book": "k", "no": 7}])]
+    reg, _ = assign_ids(both, reg)
+    expect(both[1]["id"] == "c0003" and reg["aliases"].get("c0001") == "c0003",
+           f"an old wrong alias goes to its own song: {both[1]['id']}, {reg['aliases']}")
 
     # The team's 곡정보: a row saved under an id that has since merged
     # reaches the song it merged into, whatever the row's title says.
@@ -2722,6 +2780,13 @@ def cmd_build(config, out_path):
         review.append(f"ids: registry seeded from {os.path.basename(out_path)}")
     else:
         registry = {"next": 1, "songs": {}, "aliases": {}}
+    if os.path.exists(out_path):
+        # What the catalog last built says of each id it handed out, read
+        # again: a key kind added since (releases, 11-28) holds its id
+        # from the first build that knows it.
+        for old in json.load(open(out_path, encoding="utf-8")).get("songs", []):
+            if old.get("id") in registry["songs"]:
+                registry["songs"][old["id"]] = sorted(set(registry["songs"][old["id"]]) | id_keys(old))
     registry, id_counts = assign_ids(songs, registry)
     review.append("ids: " + ", ".join(f"{k} {v}" for k, v in sorted(id_counts.items())))
     old_index = {}
