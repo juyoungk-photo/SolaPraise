@@ -2,7 +2,8 @@
 //  HomeVideos.swift
 //  SolaPraise
 //
-//  The home screen's videos, asked of the store by channel.
+//  The home screen's videos, asked of the store by channel — and the 말씀
+//  tab's, which had the same list for the same few channels.
 //
 //  WHY THIS EXISTS: the home screen held every cached video — a `@Query`
 //  of the whole table — for the handful of channels its cards and bars

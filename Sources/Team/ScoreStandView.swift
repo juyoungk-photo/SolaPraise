@@ -112,7 +112,10 @@ struct ScoreStandView: View {
     /// 곡 정보 for a song, from the stand: its 진행 written where it is
     /// read. Given the song and how to close it; nil where it cannot be.
     var songInfo: ((String, @escaping () -> Void) -> AnyView?)?
-    @AppStorage(SongForm.showsKey) private var showsForm = true
+    // `@Kept`, not `@AppStorage`, for every stored choice of the stand:
+    // that draws the stand again at every write to the defaults, whatever
+    // the key — while someone plays from it (KeptDefault).
+    @Kept(SongForm.showsKey) private var showsForm = true
     @State private var infoSong: StandSong?
     /// Names the whole-set PDF: 「10월 12일 주일예배」.
     var setTitle: String?
@@ -226,7 +229,7 @@ struct ScoreStandView: View {
     @State private var padBars = PhoneBars()
     struct PhoneBars { var top: CGFloat = 0; var bottom: CGFloat = 0 }
     /// How far apart the 코드표's lyrics sit, apart from their size.
-    @AppStorage("score.chartSpacing") private var chartSpacing: Double = 1.35
+    @Kept("score.chartSpacing") private var chartSpacing: Double = 1.35
     static let spacings: [(title: String, value: Double)] = [
         ("촘촘", 0.85), ("기본", 1.0), ("넓게", 1.35), ("아주 넓게", 1.7)
     ]
@@ -234,14 +237,14 @@ struct ScoreStandView: View {
     @GestureState private var pinch: CGFloat = 1
     /// 코드표: the page read as bars of chords and lyrics, instead of the
     /// page itself. Remembered on this device.
-    @AppStorage("score.showsChart") private var chartChosen = false
+    @Kept("score.showsChart") private var chartChosen = false
     /// 코드표 is a beta, off unless turned on in 설정 (user, 2026-10-31:
     /// "베타로만" — the reading is good, the line breaking not yet sure).
     /// Off, the 악보·코드표 switch and the ChordPro export are hidden, and a
     /// 코드표 chosen before opens as 악보. Both devices alike. A debug build
     /// also shows it with -uiTestChart, for the simulators.
     static let betaKey = "score.chartBeta"
-    @AppStorage(ScoreStandView.betaKey) private var chartBeta = false
+    @Kept(ScoreStandView.betaKey) private var chartBeta = false
     static var chartEnabled: Bool {
         #if DEBUG
         if DebugHarness.showChart { return true }
@@ -261,8 +264,8 @@ struct ScoreStandView: View {
     #endif
     /// 어둡게 보기 with 가사 외 흐리게: the page's printed chords go grey
     /// with the rest, so the chords are read and drawn clean over them.
-    @AppStorage(DarkPages.key) private var darkPages = false
-    @AppStorage(DarkPages.staffOnKey) private var darkShading = true
+    @Kept(DarkPages.key) private var darkPages = false
+    @Kept(DarkPages.staffOnKey) private var darkShading = true
     @State private var entry: ChordEntry?
     /// A 코드표 line being corrected.
     @State private var editingLyrics: LyricLine?
@@ -2310,8 +2313,8 @@ private struct ScorePageView: View {
     /// The chord being dragged and how far, in view points.
     @State private var dragging: (id: UUID, by: CGSize)?
 
-    @AppStorage(DarkPages.key) private var darkPages = false
-    @AppStorage(DarkPages.chordTintKey) private var chordTint = DarkTint.white.rawValue
+    @Kept(DarkPages.key) private var darkPages = false
+    @Kept(DarkPages.chordTintKey) private var chordTint = DarkTint.white.rawValue
 
     private var dark: Bool { darkPages && !original }
 

@@ -106,7 +106,9 @@ struct WatchScreen: View {
     @ObservedObject private var draft = SongDraft.shared
     /// A chart already up for a song, on the stand.
     @State private var standChart: ScoreStandItem?
-    @AppStorage("word.series.direction") private var seriesDirection = DailySeries.Direction.off.rawValue
+    // `@Kept`, not `@AppStorage`: that draws the whole player again at
+    // every write to the defaults, whatever the key (KeptDefault).
+    @Kept("word.series.direction") private var seriesDirection = DailySeries.Direction.off.rawValue
     @State private var leadSheet: SavedSong?
     /// A channel whose page is open, from tapping its name.
     @State private var channelPage: ChannelRef?

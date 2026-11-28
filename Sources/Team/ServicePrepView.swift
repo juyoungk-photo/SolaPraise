@@ -128,9 +128,12 @@ struct ServicePrepView: View {
         service.map { Calendar.current.isDate($0.date, inSameDayAs: candidate.date) } ?? false
     }
 
+    // `@Kept`, not `@AppStorage`, here and below: that draws this whole
+    // tab again at every write to the defaults, whatever the key, and the
+    // quota ledger writes at each call to YouTube (KeptDefault).
     /// The part you usually take, remembered by ResponseSheet. Lets the
     /// switch answer on its own instead of making every yes a two-step.
-    @AppStorage("team.usualRole") private var usualRole = ""
+    @Kept("team.usualRole") private var usualRole = ""
 
     @StateObject private var archiveStore = ServiceArchive()
 
@@ -159,7 +162,7 @@ struct ServicePrepView: View {
     @State private var didLandOnUpcoming = false
     /// Months folded or opened by hand, kept on this device — "2026-10:0"
     /// folded, ":1" open, one a line — see monthHeader.
-    @AppStorage("team.monthFolds") private var monthFoldsRaw = ""
+    @Kept("team.monthFolds") private var monthFoldsRaw = ""
     /// A chart the team already made, opened from a 콘티 row.
     @State private var openChart: SavedSong?
     /// The song a picked audio file will be analysed as.
@@ -193,7 +196,7 @@ struct ServicePrepView: View {
     /// The service whose 지난 예배 record is being previewed.
     @State private var recording: TeamService?
     /// Assignments already seen on this device, so each is said once.
-    @AppStorage("team.seenAssignments") private var seenAssignmentsRaw = ""
+    @Kept("team.seenAssignments") private var seenAssignmentsRaw = ""
     /// A 콘티 version asked to be taken off, waiting for 「지우기」.
     @State private var removingConti: (file: Attachment, service: TeamService)?
     /// 「콘티 vN 내리기」, asked before it is done.

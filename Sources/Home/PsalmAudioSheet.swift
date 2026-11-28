@@ -22,8 +22,15 @@ struct PsalmAudioSheet: View {
 
     @StateObject private var feed = FeedStore()
 
-    @Query(sort: [SortDescriptor(\CachedVideo.publishedAt, order: .reverse)])
-    private var allVideos: [CachedVideo]
+    // The chosen channel's videos, asked of the store — not every cached
+    // video held and gone through for one channel's (HomeVideos).
+    @State private var kept = HomeVideos.Kept()
+    @State private var videosChanged = 0
+
+    private var channelVideos: [CachedVideo] {
+        _ = videosChanged
+        return kept.videos(ofChannel: channelId, in: modelContext)
+    }
 
     @Query(sort: [SortDescriptor(\Channel.sortOrder), SortDescriptor(\Channel.addedAt)])
     private var channels: [Channel]
@@ -37,10 +44,7 @@ struct PsalmAudioSheet: View {
     @State private var autoTask: Task<Void, Never>?
 
     private var match: CachedVideo? {
-        allVideos.first {
-            $0.channelId == channelId
-                && ScriptureReference.psalmChapter(in: $0.title) == chapter
-        }
+        channelVideos.first { ScriptureReference.psalmChapter(in: $0.title) == chapter }
     }
 
     var body: some View {
@@ -55,6 +59,9 @@ struct PsalmAudioSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("닫기") { dismiss() }
                 }
+            }
+            .onReceive(HomeVideos.saved) {
+                if kept.letGoOfChanged(in: modelContext) { videosChanged &+= 1 }
             }
             .task {
                 if chapter == 1 { chapter = daily.chapter }
@@ -167,9 +174,10 @@ struct PsalmAudioSheet: View {
     /// Counts distinct chapters held locally, not videos: a channel may post
     /// the same psalm more than once.
     private func describeDownloaded() {
-        let psalms = allVideos.filter {
-            $0.channelId == channelId && $0.title.contains("시편")
-        }
+        // What has just been fetched is read at once, not at the next
+        // look at the store.
+        if kept.letGoOfChanged(in: modelContext) { videosChanged &+= 1 }
+        let psalms = kept.videos(ofChannel: channelId, in: modelContext).filter { $0.title.contains("시편") }
         let chapters = Set(psalms.compactMap { ScriptureReference.psalmChapter(in: $0.title) })
         downloaded = chapters.isEmpty ? "없음" : "\(chapters.count)편"
     }

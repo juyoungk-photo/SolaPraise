@@ -23,8 +23,10 @@ struct ChannelDetailView: View {
     @EnvironmentObject private var channelManager: ChannelManagerAuth
     @StateObject private var feed = FeedStore()
 
-    @Query(sort: [SortDescriptor(\CachedVideo.publishedAt, order: .reverse)])
-    private var allVideos: [CachedVideo]
+    // This channel's videos, asked of the store — not every cached video
+    // held and gone through for one channel's (HomeVideos).
+    @State private var kept = HomeVideos.Kept()
+    @State private var videosChanged = 0
 
     @Query private var allPlaylists: [CachedPlaylist]
     @State private var isLoadingPlaylist = false
@@ -37,7 +39,8 @@ struct ChannelDetailView: View {
     @State private var year: Int?
 
     private var videos: [CachedVideo] {
-        allVideos.filter { $0.channelId == channel.youtubeChannelId }
+        _ = videosChanged
+        return kept.videos(ofChannel: channel.youtubeChannelId, in: modelContext)
     }
     private var playlists: [CachedPlaylist] {
         allPlaylists.filter { $0.channelId == channel.youtubeChannelId }
@@ -135,6 +138,9 @@ struct ChannelDetailView: View {
         }
         .feedRefreshable { await refresh() }
         .task { if videos.isEmpty { await refresh() } }
+        .onReceive(HomeVideos.saved) {
+            if kept.letGoOfChanged(in: modelContext) { videosChanged &+= 1 }
+        }
         .task(id: channelManager.isSignedIn || auth.isSignedIn) {
             managesChannel = SharedListPublisher.knownManagedChannels.contains(channel.youtubeChannelId)
             guard channelManager.isSignedIn || auth.isSignedIn else { managesChannel = false; return }

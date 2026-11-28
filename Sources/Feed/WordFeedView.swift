@@ -41,8 +41,21 @@ struct WordFeedView: View {
         allChannels.filter { $0.purposeRaw == Purpose.word.rawValue }
     }
 
-    @Query(sort: [SortDescriptor(\CachedVideo.publishedAt, order: .reverse)])
-    private var allVideos: [CachedVideo]
+    // No `@Query` of every cached video here: the store reads such a list
+    // again after each save, and this tab shows its own channels' — a few
+    // hundred of the thousands the 찬양 tab's channels bring (HomeVideos,
+    // where the home screen was the same). Each channel's are asked for
+    // when first wanted and kept until a save changes which it has.
+    @State private var kept = HomeVideos.Kept()
+    /// Counts the times a save changed which videos those channels have:
+    /// what draws the tab again, as the query of every video did.
+    @State private var videosChanged = 0
+
+    /// A channel's videos, newest first.
+    private func videos(ofChannel id: String) -> [CachedVideo] {
+        _ = videosChanged
+        return kept.videos(ofChannel: id, in: modelContext)
+    }
 
     @Query(sort: [SortDescriptor(\CachedPlaylist.title)])
     private var allPlaylists: [CachedPlaylist]
@@ -142,16 +155,19 @@ struct WordFeedView: View {
             .feedRefreshable { await refresh() }
             .task {
                 #if DEBUG
-                print("[SolaPraise] WordFeed channels=\(channels.count) allChannels=\(allChannels.count) videos=\(allVideos.count)")
+                print("[SolaPraise] WordFeed channels=\(channels.count) allChannels=\(allChannels.count)")
                 #endif
                 // Only auto-refresh when there is nothing to show; otherwise
                 // the cached feed is already correct and a fetch is waste.
-                if !channels.isEmpty && allVideos.isEmpty { await refresh() }
+                if !channels.isEmpty && HomeVideos.none(in: modelContext) { await refresh() }
+            }
+            .onReceive(HomeVideos.saved) {
+                if kept.letGoOfChanged(in: modelContext) { videosChanged &+= 1 }
             }
             .onChange(of: channels.count) { _, count in
                 // First channel just added — fill the feed straight away
                 // rather than making the user pull to refresh.
-                guard count > 0, allVideos.isEmpty else { return }
+                guard count > 0, HomeVideos.none(in: modelContext) else { return }
                 Task { await refresh() }
             }
         }
@@ -452,12 +468,17 @@ struct WordFeedView: View {
     /// know the week's shape.
     private var pinnedVideo: CachedVideo? {
         guard let pinned = channels.first(where: \.isPinned) else { return nil }
-        return allVideos.first { $0.channelId == pinned.youtubeChannelId }
+        return videos(ofChannel: pinned.youtubeChannelId).first
     }
 
-    /// The most recent Sunday sermon cut, by the church's own title marker.
+    /// The most recent Sunday sermon cut, by the church's own title marker
+    /// — among this tab's channels, where the church's is filed
+    /// (DefaultChannels): the newest of each channel's newest.
     private var latestSermon: CachedVideo? {
-        allVideos.first { $0.title.contains("코너스톤교회-") }
+        channels.compactMap { channel in
+            videos(ofChannel: channel.youtubeChannelId).first { $0.title.contains("코너스톤교회-") }
+        }
+        .max { ($0.publishedAt ?? .distantPast) < ($1.publishedAt ?? .distantPast) }
     }
 
     /// Playlists added to 말씀 by link, from channels that have no section
@@ -500,10 +521,9 @@ struct WordFeedView: View {
     /// Latest N for a channel, minus whatever is already a hero card.
     private func videos(for channel: Channel) -> [CachedVideo] {
         let heroIds = Set([pinnedVideo?.videoId, latestSermon?.videoId].compactMap { $0 })
-        return allVideos
-            .filter { $0.channelId == channel.youtubeChannelId && !heroIds.contains($0.videoId) }
-            .prefix(Self.perChannelCap)
-            .map { $0 }
+        return Array(videos(ofChannel: channel.youtubeChannelId).lazy
+            .filter { !heroIds.contains($0.videoId) }
+            .prefix(Self.perChannelCap))
     }
 
     // MARK: - Actions
