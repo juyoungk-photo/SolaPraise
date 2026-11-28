@@ -42,7 +42,7 @@ SYSTEM = """You know Korean worship songs (찬양, 복음성가, CCM), Korean hy
 - "different": two songs whose titles happen to begin alike, or a hymn and a chorus that share a phrase.
 - "unsure": you do not know these songs well enough to say. Prefer this to a guess: a wrong "same" merges two songs for good.
 
-What you are given for each entry: its title, other titles it goes by, where it appears (a book id and number, e.g. "cm 299"; ids are opaque), writers, English title and the keys printed. Two entries of the same book with different numbers are never asked. Give a short reason in Korean."""
+What you are given for each entry: its title, other titles it goes by, where it appears (a book id and number, e.g. "cm 299", or "hymnal 125" for the Korean hymnal's number; ids are opaque, and an id with no number is a list of charts, albums or videos), writers, English title, the teams that recorded it and the keys printed. An entry known only from a team's recording may carry a title shortened or lengthened by that team. Two entries of the same book with different numbers are never asked. Give a short reason in Korean."""
 
 SCHEMA = {
     "type": "object",

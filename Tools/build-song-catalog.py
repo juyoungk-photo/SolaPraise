@@ -833,6 +833,129 @@ def close_titles(mentions, union, books, judged):
     return merges, ask
 
 
+def close_songs(mentions, clusters, judged):
+    """Close titles across everything, once the hymnal, album tracks and
+    classics are in: close_titles sees only the songbooks, so a hymn whose
+    songbook entry prints its first words (「새벽 별」, 「새벽 별 노래하네」)
+    or a team's album track under a shortened title stayed a song of its
+    own (2026-11-28). The same rules: one title starts the other, joined
+    on evidence (an English title, a composer, a song group) or a kept
+    judgement, never into two numbers of one book or two hymns. Joins
+    `clusters` in place; returns what was joined and the pairs to judge."""
+    def numbers(ids):
+        out = set()
+        for i in ids:
+            m = mentions[i]
+            if m.get("number"):
+                out.add((m["src"], str(m["number"])))
+            for src, no in m.get("places") or []:
+                out.add((src, str(no)))
+        return out
+    def hymns(ids):
+        return {mentions[i]["hymn"] for i in ids if mentions[i].get("reference") and mentions[i].get("hymn")}
+    def apart(a_ids, b_ids):
+        left, right = numbers(a_ids), numbers(b_ids)
+        if any(s == t and n != m for s, n in left for t, m in right):
+            return True
+        x, y = hymns(a_ids), hymns(b_ids)
+        return bool(x and y and not x & y)
+    # A medley — a post of two songs, a video 「가 & 나」 — lends each of
+    # its songs the other's group and English title: no evidence, and no
+    # title to be close to.
+    medley_title = re.compile(r"[&+/]| , |\bmedley\b|메들리", re.I)
+    numbered_title = re.compile(r"\(\S+ \d+\)$")
+    def single(i):
+        m = mentions[i]
+        return not m.get("medley") and not medley_title.search(m["title"])
+    def witness(a_ids, b_ids):
+        left = [mentions[i] for i in a_ids if single(i)]
+        right = [mentions[i] for i in b_ids if single(i)]
+        groups = {m["group"] for m in left if m.get("group")}
+        if any(m.get("group") in groups for m in right if m.get("group")):
+            return "song group"
+        # Two different words at least: 「Hallelujah!」 and 「Holy, Holy,
+        # Holy」 name a dozen songs.
+        def telling(e):
+            return len(norm(e)) >= 6 and len(set(re.findall(r"[a-z]+", e.lower()))) >= 2
+        x = {norm(e) for m in left for e in m["english"] if telling(e)}
+        y = {norm(e) for m in right for e in m["english"] if telling(e)}
+        if x & y or any(len(min(e, f, key=len)) >= 10 and (e.startswith(f) or f.startswith(e)) for e in x for f in y):
+            return "English title"
+        if set(split_names([b for m in left for b in m["by"]])) & set(split_names([b for m in right for b in m["by"]])):
+            return "composer"
+        return None
+
+    root_of = {root: root for root in clusters}
+    def find(r):
+        while root_of[r] != r:
+            root_of[r] = root_of[root_of[r]]
+            r = root_of[r]
+        return r
+    keys_of = defaultdict(set)
+    for root, ids in clusters.items():
+        for i in ids:
+            if not single(i):
+                continue
+            for t in [mentions[i]["title"]] + mentions[i]["alts"]:
+                k = norm(t)
+                # 「사랑합니다 (노래책 206)」 names none of a book's songs of
+                # that title (close_titles).
+                if len(k) >= 5 and hangul(t) and not medley_title.search(t) and not numbered_title.search(t):
+                    keys_of[k].add(root)
+    starts = defaultdict(list)
+    for k in keys_of:
+        starts[k[:3]].append(k)
+    merges, ask, seen = [], [], set()
+    for keys in starts.values():
+        keys.sort(key=len)
+        for x_index, a in enumerate(keys):
+            for b in keys[x_index + 1:]:
+                if not (b.startswith(a) and len(b) - len(a) <= 8):
+                    continue
+                for ra in sorted(keys_of[a]):
+                    for rb in sorted(keys_of[b]):
+                        left_root, right_root = find(ra), find(rb)
+                        if left_root == right_root:
+                            continue
+                        pair = tuple(sorted((a, b)))
+                        if (pair, left_root, right_root) in seen:
+                            continue
+                        seen.add((pair, left_root, right_root))
+                        a_ids, b_ids = clusters[left_root], clusters[right_root]
+                        if apart(a_ids, b_ids):
+                            continue
+                        left = [mentions[i] for i in a_ids if single(i)] or [mentions[i] for i in a_ids]
+                        right = [mentions[i] for i in b_ids if single(i)] or [mentions[i] for i in b_ids]
+                        said_by = witness(a_ids, b_ids)
+                        # A judgement is kept by the two titles: it speaks
+                        # for two songs only when each title is one song's.
+                        alone = len(keys_of[a]) == 1 and len(keys_of[b]) == 1
+                        verdict = judged.get(pair) if alone else "different"
+                        def named(ms, key):
+                            return next((t for m in ms for t in [m["title"]] + m["alts"] if norm(t) == key), ms[0]["title"])
+                        said = f"{named(left, a)} = {named(right, b)} (songs {left[0]['title']} / {right[0]['title']})"
+                        if said_by or verdict == "same":
+                            keep, gone = min(left_root, right_root), max(left_root, right_root)
+                            clusters[keep] = clusters[keep] + clusters.pop(gone)
+                            root_of[gone] = keep
+                            merges.append(f"close song ({said_by or 'judged'}): {said}")
+                        elif verdict is None:
+                            def side(ms, key):
+                                title = named(ms, key)
+                                return {"title": title,
+                                        "other titles": sorted({t for m in ms for t in [m["title"]] + m["alts"]
+                                                                if t != title})[:4],
+                                        "books": sorted({f"{m['src']} {m['number']}" if m.get("number") else m["src"]
+                                                         for m in ms if not m.get("reference")}
+                                                        | {f"hymnal {m['hymn']}" for m in ms if m.get("reference") and m.get("hymn")})[:6],
+                                        "writers": sorted({w for m in ms for w in m["by"]})[:3],
+                                        "english": sorted({e for m in ms for e in m["english"]})[:2],
+                                        "teams": sorted({t for m in ms for t in m.get("artists", [])})[:3],
+                                        "keys": sorted({k for m in ms for k in m.get("keys", [])})[:3]}
+                            ask.append({"pair": list(pair), "a": side(left, a), "b": side(right, b)})
+    return merges, ask
+
+
 def load_same_judged(path):
     """(title key, title key) → 「same」, 「different」 or 「unsure」."""
     out = {}
@@ -1890,8 +2013,14 @@ def id_keys(song):
     keys |= {f"p:{c['src']}:{c['post']}" for c in song.get("charts", []) if c.get("post") is not None}
     keys |= {f"a:{a['video']}" for a in song.get("albums", []) if a.get("video")}
     keys |= {f"a:{x['video']}" for x in song.get("sung", []) if x.get("video")}
-    keys |= {f"r:{r['src']}:{norm(r['album'])}:{norm(song['title'])}"
-             for r in song.get("releases", []) if r.get("src") and r.get("album")}
+    # A track by its title and by its number on the album: the number holds
+    # when the song is joined into another and takes that one's title; the
+    # title, where an album gives two tracks one number.
+    for r in song.get("releases", []):
+        if r.get("src") and r.get("album"):
+            keys.add(f"r:{r['src']}:{norm(r['album'])}:{norm(song['title'])}")
+            if r.get("no"):
+                keys.add(f"r:{r['src']}:{norm(r['album'])}:{r['no']}")
     return keys
 
 
@@ -1999,6 +2128,11 @@ def assign_ids(songs, registry):
     # An alias made before a rule that now calls the two songs apart (two
     # numbers in one songbook, 11-20) may be re-pointed the same way.
     live_keys = {song["id"]: song_keys[i] for i, song in enumerate(songs)}
+    # A song's title and its other titles are one kind of name here: a song
+    # joined into another lives on as its other title.
+    def named(keys):
+        return set(keys) | {"t:" + k[2:] for k in keys if k.startswith("v:")}
+    named_keys = [named(ks) for ks in song_keys]
     for sid, keys in registry["songs"].items():
         if sid in taken:
             continue
@@ -2006,10 +2140,18 @@ def assign_ids(songs, registry):
         if target is not None and not (target in live_keys and id_conflict(set(keys), live_keys[target])):
             continue
         own_keys = {k for k in keys if k.split(":", 1)[0] in OWN_KINDS}
+        if sid in live_before:
+            # A song of the last build joined into another (two titles of
+            # one song, 11-28): what it alone was known by — its videos,
+            # albums, posts — is in that one now; its title, when it had
+            # nothing else. (A medley post is two ids': no such key.)
+            alone = {k for k in keys if by_key.get(k) == {sid} and k[0] not in "tv"}
+            own_keys = alone or {k for k in keys if k.startswith("t:")}
+        elif own_keys:
+            own_keys |= {k for k in keys if k.startswith("t:")}
         if not own_keys:
             continue
-        own_keys |= {k for k in keys if k.startswith("t:")}
-        homes = [i for i, ks in enumerate(song_keys) if own_keys <= ks]
+        homes = [i for i, ks in enumerate(named_keys) if own_keys <= ks]
         if len(homes) == 1 and songs[homes[0]]["id"] != sid:
             registry["aliases"][sid] = songs[homes[0]]["id"]
             counts["merged"] += 1
@@ -2143,6 +2285,15 @@ def cmd_check_ids():
     reg, counts = assign_ids(again, reg)
     expect(again[0]["id"] == "c0002" and reg["aliases"].get("c0001") == "c0002" and reg["aliases"].get("c0013") == "c0002",
            f"retired twins neither take the number nor are lost: {again[0]['id']}, {reg['aliases']}")
+    # A song with no number joined into another: its id is an alias.
+    reg = {"next": 1, "songs": {}, "aliases": {}}
+    two = [song("새벽 별 노래", releases=[{"src": "x", "album": "Album"}]), song("새벽 별 노래하네")]
+    reg, _ = assign_ids(two, reg)
+    short_id = two[1]["id"]
+    one = [song("새벽 별 노래", variants=["새벽 별 노래하네"], releases=[{"src": "x", "album": "Album"}])]
+    reg, counts = assign_ids(one, reg)
+    expect(one[0]["id"] == two[0]["id"] and reg["aliases"].get(short_id) == one[0]["id"],
+           f"a joined song's id is an alias: {reg['aliases']}")
     # An old alias to a song another number in the same book calls apart
     # goes to the song that has its number.
     reg = {"next": 4, "songs": {"c0001": ["b:k:7", "t:책노래"], "c0002": ["b:k:9", "t:다른책노래"],
@@ -2553,11 +2704,6 @@ def cmd_build(config, out_path):
     judged_path = at(config, config.get("same_songs", {}).get("judged", "catalog/same-song-judged.jsonl"))
     close_merges, to_judge = close_titles(mentions, union, book_srcs, load_same_judged(judged_path))
     merges += close_merges
-    ask_path = at(config, config.get("same_songs", {}).get("ask", "catalog/same-song-candidates.jsonl"))
-    with open(ask_path + ".part", "w", encoding="utf-8") as f:
-        for item in to_judge:
-            f.write(json.dumps(item, ensure_ascii=False) + "\n")
-    os.replace(ask_path + ".part", ask_path)
     review.append(f"close titles: {len(close_merges)} joined, {len(to_judge)} to judge (Tools/judge-same-songs.py)")
 
     clusters = defaultdict(list)
@@ -2576,6 +2722,14 @@ def cmd_build(config, out_path):
     attach_references(references, mentions, clusters, review, merges)
     attach_weak_releases(weak_releases, mentions, clusters, review)
     attach_canon(canon_releases, mentions, clusters, review, merges)
+    song_merges, song_ask = close_songs(mentions, clusters, load_same_judged(judged_path))
+    merges += song_merges
+    ask_path = at(config, config.get("same_songs", {}).get("ask", "catalog/same-song-candidates.jsonl"))
+    with open(ask_path + ".part", "w", encoding="utf-8") as f:
+        for item in to_judge + song_ask:
+            f.write(json.dumps(item, ensure_ascii=False) + "\n")
+    os.replace(ask_path + ".part", ask_path)
+    review.append(f"close songs: {len(song_merges)} joined, {len(song_ask)} to judge (Tools/judge-same-songs.py)")
     reference_srcs = {m["src"] for m in references}
     hymnal_numbers = {m["hymn"]: m["title"] for m in references if m["hymn"]}
 
@@ -3051,6 +3205,37 @@ def cmd_check_joins():
         union.find(i)
     union.join(0, 1)
     expect(two_numbers(union, ms, 1, 2, books), "a song joined so far brings its numbers along")
+
+    # close_songs: whole songs, once the hymnal and the tracks are in
+    # (2026-11-28). Made-up titles.
+    def song_mention(title, src="d1", **kw):
+        m = {"src": src, "number": None, "title": title, "alts": [], "by": [], "english": [], "group": None,
+             "keys": [], "artists": [], "medley": False, "hymn": None, "reference": False, "places": []}
+        m.update(kw)
+        return m
+    def songs_run(ms, judged=None):
+        clusters = {i: [i] for i in range(len(ms))}
+        merges, ask = close_songs(ms, clusters, judged or {})
+        return clusters, ask
+    hymn = song_mention("새벽 별 노래하네", src="hy", reference=True, hymn=12, places=[("hy", 12)])
+    ms = [song_mention("새벽 별 노래"), hymn]
+    clusters, ask = songs_run(ms)
+    expect(len(clusters) == 2 and len(ask) == 1, "a track's short title of a hymn is asked about")
+    clusters, ask = songs_run(ms, {tuple(sorted(("새벽별노래", "새벽별노래하네"))): "same"})
+    expect(len(clusters) == 1, "judged same: the track joins the hymn")
+    ms = [song_mention("새벽 별 노래", src="hy", reference=True, hymn=3, places=[("hy", 3)]), hymn]
+    clusters, ask = songs_run(ms, {tuple(sorted(("새벽별노래", "새벽별노래하네"))): "same"})
+    expect(len(clusters) == 2, "never two hymns in one song, judged or not")
+    ms = [song_mention("저녁 강가에", english=["River at Evening"]),
+          song_mention("저녁 강가에서 & 새벽 별 노래", english=["River at Evening"], medley=True)]
+    clusters, ask = songs_run(ms)
+    expect(len(clusters) == 2 and not ask, "a medley is no evidence and no title to be close to")
+    ms = [song_mention("저녁 강가에", english=["Hallelujah!"]), song_mention("저녁 강가에서", english=["Hallelujah!"])]
+    clusters, ask = songs_run(ms)
+    expect(len(clusters) == 2, "a one-word English title is no evidence")
+    ms = [song_mention("저녁 강가에"), song_mention("저녁 강가에", src="d2"), song_mention("저녁 강가에서")]
+    clusters, ask = songs_run(ms, {tuple(sorted(("저녁강가에", "저녁강가에서"))): "same"})
+    expect(len(clusters) == 3, "a judgement does not speak for a title two songs have")
     print("\nall passed" if not failures else f"\n{failures} FAILED")
     sys.exit(1 if failures else 0)
 
