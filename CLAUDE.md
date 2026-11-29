@@ -49,9 +49,11 @@ found by the user rather than by me:
 ## UI rules
 
 - **The first tab is 오늘: the day's way from the Word to praise**, in an
-  order and with an end — 오늘의 시편 → 매일성경 → 이 말씀의 찬양 (the
-  songs made from those readings, `TodaySongs`) → 이번 주 예배, which
-  stands first on the day of a service and the day before. It was a list
+  order and with an end — 매일성경 (the passage, its QT, and one's own
+  church on it: on air or the day's recording, `ChurchDaily`) → 오늘의
+  시편 → 이 말씀의 찬양 (the songs made from those readings,
+  `TodaySongs`) → 이번 주 예배, which stands first on the day of a
+  service and the day before. It was a list
   of cards, each the same weight and none leading to another (user,
   2026-11-28). What the user keeps — channels, playlists — is the
   바로가기 shelf under the way, small, never the screen itself. A new

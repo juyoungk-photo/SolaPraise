@@ -91,6 +91,13 @@ enum EpisodeDate {
         // easily confused with a chapter-and-verse range.
         Pattern(regex: "(?<!\\d)(\\d{2})\\.(\\d{1,2})\\.(\\d{1,2})(?!\\d)") {
             $0.count == 3 ? (2000 + $0[0], $0[1], $0[2]) : nil
+        },
+        // 11/13/26 — month first, as the same church writes 11/12/2026
+        // the day before: by slashes alone, which no verse range has.
+        // Without it that Friday's 모닝워십 had no day, and the 매일성경
+        // step found no service for it (2026-11-29).
+        Pattern(regex: "(?<!\\d)(\\d{1,2})/(\\d{1,2})/(\\d{2})(?!\\d)") {
+            $0.count == 3 ? (2000 + $0[2], $0[0], $0[1]) : nil
         }
     ]
 

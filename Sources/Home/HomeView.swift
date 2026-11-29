@@ -4,8 +4,9 @@
 //
 //  오늘: the day's way from the Word to praise, on one screen that ends.
 //
-//      말씀   오늘의 시편 — to read, to hear
-//             매일성경 — the day's passage and its QT
+//      말씀   매일성경 — the day's passage, its QT, and one's own
+//               church on it: on air, or the day's recording
+//             오늘의 시편 — to read, to hear
 //      찬양   이 말씀의 찬양 — the songs made from those readings
 //             이번 주 예배 — what the team sings next
 //      바로가기 — the channels and playlists one keeps within reach
@@ -15,6 +16,9 @@
 //  찬양으로 인도하는 집중도가 떨어져」 (user, 2026-11-28). The way is the
 //  screen now, in an order: what is read leads to what is sung. The
 //  cards are the shelf under it, small, still the user's own.
+//
+//  매일성경 stands over the psalm (user, 2026-11-29): it is the reading a
+//  church shares, and the one its morning service preaches.
 //
 //  One thing moves with the day: on the day of a service and the day
 //  before, 예배 stands first (TodayServiceStep).
@@ -91,6 +95,10 @@ struct HomeView: View {
     /// on its step. Its own, not the psalm's — reading ahead in the QT
     /// should not move the psalm.
     @State private var qtDayOffset = 0
+    /// One's own church on the 매일성경 day shown (ChurchDaily), found
+    /// when the day or the videos change — not at every drawing: it reads
+    /// the titles of every 말씀 channel's videos.
+    @State private var church: ChurchDaily.Answer<CachedVideo> = .none
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The channel 시편 듣기 reads from, as its sheet's picker left it in
     /// the defaults ("psalm.channelId").
@@ -352,8 +360,8 @@ struct HomeView: View {
     private var wordSteps: some View {
         VStack(alignment: .leading, spacing: 10) {
             TodaySectionLabel(title: "말씀")
-            psalmStep
             qtStepBlock
+            psalmStep
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
@@ -463,10 +471,11 @@ struct HomeView: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    /// What is read on the day shown: the psalm, then the 매일성경
-    /// passage — the one its arrows are on, so the songs follow the page.
+    /// What is read on the day shown, in the steps' order: the 매일성경
+    /// passage — the one its arrows are on, so the songs follow the page
+    /// — then the psalm.
     private var readings: [ScriptureReference.Passage] {
-        [ScriptureReference.passage(code: "PSA", chapter: daily.chapter, verses: nil), qtPassageForDay]
+        [qtPassageForDay, ScriptureReference.passage(code: "PSA", chapter: daily.chapter, verses: nil)]
             .compactMap { $0 }
     }
 
@@ -680,6 +689,7 @@ struct HomeView: View {
                                 .buttonStyle(TodayActionStyle())
                         }
                     }
+                    churchRow
                 } else {
                     Text("오늘 본문을 아직 받지 못했습니다. 화면을 당기면 다시 받아 옵니다.")
                         .font(.caption)
@@ -688,7 +698,105 @@ struct HomeView: View {
                 }
             }
             .todayStep()
+            .task(id: ChurchAsk(day: qtDay, videos: videosChanged, channel: qtChannelId)) { findChurch() }
         }
+    }
+
+    /// What the church's row is found from: found again when one changes.
+    private struct ChurchAsk: Equatable {
+        let day: Date
+        let videos: Int
+        let channel: String?
+    }
+
+    /// One's own church on this passage: its morning service, on air or
+    /// the day's recording, under the passage it preaches (ChurchDaily
+    /// says which video that is, and why no channel is named for it).
+    ///
+    /// Said, too, when today's is not up yet — the recording comes hours
+    /// after the service, and a step with no church in it on a weekday
+    /// morning reads as the app not knowing of one.
+    @ViewBuilder
+    private var churchRow: some View {
+        switch church {
+        case .episode(let video, let series, let live):
+            Divider()
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        if live {
+                            Text("● 실황")
+                                .foregroundStyle(.red)
+                        }
+                        Text(churchName(of: video))
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    Text(Self.withoutMark(video.title))
+                        .font(.footnote)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    host.play(queue: [PlayableVideo(cached: video)], startIndex: 0)
+                } label: { Label(series, systemImage: live ? "dot.radiowaves.left.and.right" : "play.fill") }
+                    .buttonStyle(TodayActionStyle(prominent: live))
+                    .accessibilityLabel(live ? "\(series) 실황 보기" : "\(series) 듣기")
+            }
+        case .awaited(let series):
+            Divider()
+            Text("오늘 \(series) 영상은 아직 올라오지 않았습니다.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        case .none:
+            EmptyView()
+        }
+    }
+
+    /// A title without its leading 「[모닝워십]」: the button beside it
+    /// says that, and two lines are all the row has.
+    private static func withoutMark(_ title: String) -> String {
+        let text = title.trimmingCharacters(in: .whitespaces)
+        guard text.hasPrefix("["), let end = text.firstIndex(of: "]") else { return title }
+        let rest = text[text.index(after: end)...].trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? title : rest
+    }
+
+    /// The church by the name its channel is kept under here — 「⛪
+    /// 코너스톤교회」 — rather than YouTube's longer one.
+    private func churchName(of video: CachedVideo) -> String {
+        channels.first { $0.youtubeChannelId == video.channelId }?.shortTitle ?? video.channelTitle ?? "우리 교회"
+    }
+
+    /// Finds the church's service for the day shown, among the 말씀
+    /// channels' videos: every one but the 매일성경 channel itself, which
+    /// is what the others are read against, and the psalm readings', a
+    /// thousand titles of chapters read aloud.
+    private func findChurch() {
+        guard let qt = qtChannelId else {
+            church = .none
+            return
+        }
+        var readings: [Date: String] = [:]
+        for video in videos(ofChannel: qt) {
+            guard let book = ScriptureReference.passage(in: video.title)?.bookCode,
+                  let day = EpisodeDate.inTitle(video.title) else { continue }
+            readings[day] = book
+        }
+        let others = channels
+            .filter { $0.purpose == .word && $0.youtubeChannelId != qt && $0.youtubeChannelId != psalmChannelId }
+            .flatMap { videos(ofChannel: $0.youtubeChannelId) }
+        church = ChurchDaily.find(
+            day: qtDay, isToday: qtDayOffset == 0, readings: readings, among: others,
+            title: \.title, channel: \.channelId,
+            isLive: { video in
+                // Believed only if checked lately, as the shelf's tile does.
+                video.isLiveNow == true && video.liveCheckedAt.map { Date().timeIntervalSince($0) < 3600 } == true
+            },
+            isWaiting: \.isUpcoming)
     }
 
     /// One step of the 매일성경 day.
