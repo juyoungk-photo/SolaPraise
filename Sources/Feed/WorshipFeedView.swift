@@ -501,9 +501,15 @@ struct WorshipFeedView: View {
         }
     }
 
-    /// 「CCC 예배」's head: every song the team sang, latest first, as one
-    /// queue — each song's first version, the feed's or a team's — and the
-    /// worship playlists the team keeps.
+    /// 「CCC 예배」's head: the worship playlists the team keeps — its 콘티
+    /// playlist first (pinnedPlaylists) — and under them every song the
+    /// team sang, latest first, as one queue: each song's first version,
+    /// the feed's or a team's.
+    ///
+    /// The playlists over the bar, not under it (user, 2026-11-28): the
+    /// 콘티 playlist is what this lens is opened for, and it was the last
+    /// row of the head — under a bar that is there on any device, and
+    /// under each week's own playlist.
     @ViewBuilder
     private var sungHead: some View {
         let ever = songIndex.built.everSung()
@@ -511,6 +517,7 @@ struct WorshipFeedView: View {
             songIndex.versions(entry).first.map { songIndex.playable($0.id, title: entry.title) }
         }
         VStack(alignment: .leading, spacing: 6) {
+            ForEach(pinnedPlaylists) { playlist in playlistRow(playlist) }
             if !queue.isEmpty {
                 Button {
                     host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
@@ -519,7 +526,6 @@ struct WorshipFeedView: View {
                 }
                 .buttonStyle(.plain)
             }
-            ForEach(pinnedPlaylists) { playlist in playlistRow(playlist) }
         }
         .padding(.horizontal, 16)
     }
@@ -554,8 +560,9 @@ struct WorshipFeedView: View {
                     thisWeek
 
                     // Pinned sets only. The worship playlists — what the
-                    // team sang, kept on YouTube — are in 「CCC 예배」, under
-                    // its own 「부른 찬양 이어 듣기」 (user, 2026-11-23).
+                    // team sang, kept on YouTube — are in 「CCC 예배」, over
+                    // its own 「부른 찬양 이어 듣기」 (user, 2026-11-23; over
+                    // it since 11-28 — sungHead).
                     if !pinnedVideos.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Label("고정됨", systemImage: "pin.fill")
@@ -1078,10 +1085,21 @@ struct WorshipFeedView: View {
     /// A church's worship playlist commonly lives on the same channel as its
     /// sermons, so it cannot be found by following channel purpose — it has
     /// to be pinned deliberately.
+    ///
+    /// The team's 콘티 playlist first (설정 › 팀 콘티 재생목록; 「CCC
+    /// 찬양콘티」 unless changed there), then the pinned, then by title
+    /// (user, 2026-11-28). By pin and title alone it stood last: it comes
+    /// with the app unpinned, and each week's own playlist arrives pinned
+    /// (SharedPlaylistSync) — so the one list the team keeps going sank a
+    /// row with every service.
     private var pinnedPlaylists: [CachedPlaylist] {
-        allPlaylists
+        let conti = TeamPlaylist.id
+        func place(_ playlist: CachedPlaylist) -> Int {
+            playlist.playlistId == conti ? 0 : playlist.isPinned ? 1 : 2
+        }
+        return allPlaylists
             .filter { $0.purposeRaw == Purpose.worship.rawValue }
-            .sorted { ($0.isPinned ? 0 : 1, $0.title) < ($1.isPinned ? 0 : 1, $1.title) }
+            .sorted { (place($0), $0.title) < (place($1), $1.title) }
     }
 
     /// A video's long-press: pin, and the song's 악보 · 음원 · 콘티 — by the
