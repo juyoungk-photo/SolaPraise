@@ -292,6 +292,23 @@ enum DebugHarness {
         return Int(args[i + 1])
     }
 
+    /// With -uiTestDock: the video come to by a link that names a place,
+    /// this many seconds in: -uiTestDockStart 298
+    static var dockStart: Int? {
+        guard let i = args.firstIndex(of: "-uiTestDockStart"), i + 1 < args.count else { return nil }
+        return Int(args[i + 1])
+    }
+
+    /// 「이 곡만」 pressed on this line (from 0) of the 찬양 순서 the
+    /// video's description gives, then 담아 두기, the song into the first
+    /// coming service, and the player closed (with -uiTestTeam
+    /// -uiTestDock): -uiTestSetSong 1. With -uiTestDockStart instead of a
+    /// line, -1: nothing pressed — the link's place alone names the song.
+    static var setSongLine: Int? {
+        guard let i = args.firstIndex(of: "-uiTestSetSong"), i + 1 < args.count else { return nil }
+        return Int(args[i + 1])
+    }
+
     /// With -uiTestMarkStart: 「여기까지」 pressed too, once the song has
     /// played this far, before it is kept and added: -uiTestMarkEnd 28
     static var markEndAt: Int? {

@@ -335,7 +335,8 @@ struct ContentView: View {
                 let title = DebugHarness.args.firstIndex(of: "-uiTestDockTitle")
                     .flatMap { DebugHarness.args.indices.contains($0 + 1) ? DebugHarness.args[$0 + 1] : nil }
                 playerHost.play(queue: [PlayableVideo(id: id, title: title ?? "Debug playback",
-                                                      channelTitle: title == nil ? "Debug" : "MARKERS WORSHIP")],
+                                                      channelTitle: title == nil ? "Debug" : "MARKERS WORSHIP",
+                                                      start: DebugHarness.dockStart)],
                                 purpose: title == nil ? nil : .worship)
                 if let seconds = DebugHarness.sleepSeconds { playerHost.setSleepTimer(after: TimeInterval(seconds)) }
             }

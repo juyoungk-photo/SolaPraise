@@ -108,6 +108,10 @@ struct WatchScreen: View {
     @EnvironmentObject private var planning: PlanningAuth
     @Environment(\.modelContext) private var context
     @State private var worshipSet: [WorshipSetItem] = []
+    /// The video `worshipSet` was read for, and each line's title as a
+    /// song — read once, not on every redraw.
+    @State private var worshipSetVideo: String?
+    @State private var worshipSetTitles: [UUID: String] = [:]
     @State private var sheetLinks: [SheetMusicLink] = []
     @State private var managingQueue = false
     /// 책갈피 in what is playing (SongBookmarks).
@@ -265,6 +269,7 @@ struct WatchScreen: View {
             host.onClose = { finishAndClose() }
             #if DEBUG
             Task { await runMarkStartHarness() }
+            Task { await runSetSongHarness() }
             #endif
             host.onFindAlternate = { await findPlayableAlternate() }
         }
@@ -640,21 +645,35 @@ struct WatchScreen: View {
     /// it, else the named song, else the video's title tidied as the sheet
     /// would have it — a song, not 「… | LIVE | 팀」.
     private func draftTitle(_ video: PlayableVideo) -> String {
-        SongIndexStore.shared.built.entry(video: video.id)?.title
+        setSong(video)?.title
+            ?? SongIndexStore.shared.built.entry(video: video.id)?.title
             ?? namedSong(video)
             ?? PlanSongTitle.forSheet(video.title, channel: video.channelTitle).title
     }
 
     /// The title things are searched by: the named song, else the video's.
     private func searchTitle(_ video: PlayableVideo) -> String {
-        namedSong(video) ?? video.title
+        setSong(video)?.title ?? namedSong(video) ?? video.title
+    }
+
+    /// The line of the channel's own 찬양 순서 that the marked part of
+    /// this video is — a video of several songs, one of them marked or
+    /// come to by a link into it. That line's title is then the song, for
+    /// 담아 두기, 콘티에 추가, 악보 and searches, before any name the
+    /// whole video goes by: the mark says which part, and a name given to
+    /// the video cannot. Nil while nothing is marked.
+    private func setSong(_ video: PlayableVideo) -> (item: WorshipSetItem, title: String)? {
+        guard video.id == current?.id, video.id == worshipSetVideo,
+              let item = WorshipSetParser.item(from: video.start, to: video.end, in: worshipSet)
+        else { return nil }
+        return (item, worshipSetTitles[item.id] ?? item.title)
     }
 
     @ViewBuilder
     private func suggestionChips(for current: PlayableVideo) -> some View {
         let suggestions = SongSearchSuggestions.make(
             title: current.title, description: descriptionForSuggestions,
-            channel: current.channelTitle, song: namedSong(current))
+            channel: current.channelTitle, song: setSong(current)?.title ?? namedSong(current))
         if !suggestions.isEmpty || showsChordButton || DevGate.isUnlocked(auth: auth, planning: planning) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -803,6 +822,9 @@ struct WatchScreen: View {
         let client = AppServices.client(auth: auth, quota: quota)
         guard let video = try? await client.videos(ids: [current.id]).first else { return }
         fetchedDescription[current.id] = video.snippet?.description ?? ""
+        // A video come to by a link is in no cache: its 찬양 순서 is read
+        // from what was just fetched.
+        loadWorshipSet()
     }
 
     /// The facts that separate one upload of a worship song from another.
@@ -929,6 +951,36 @@ struct WatchScreen: View {
     }
 
     #if DEBUG
+    /// -uiTestSetSong N: 「이 곡만」 on line N of the description's 찬양
+    /// 순서 (−1: no press, the link's place alone), 담아 두기, the song
+    /// into the first coming service, the player closed
+    /// (DebugHarness.setSongLine).
+    private func runSetSongHarness() async {
+        guard let line = DebugHarness.setSongLine else { return }
+        for _ in 0..<100 where worshipSet.isEmpty {
+            try? await Task.sleep(for: .milliseconds(300))
+            if Task.isCancelled { return }
+        }
+        print("[Harness] 찬양 순서: " + worshipSet.map { "\($0.timeLabel) \($0.title)" }.joined(separator: " | "))
+        guard let playing = current else { return }
+        if worshipSet.indices.contains(line) { markSetSong(worshipSet[line], of: playing) }
+        try? await Task.sleep(for: .seconds(6))
+        guard let marked = current else { return }
+        print("[Harness] song 「\(searchTitle(marked))」 kept as 「\(draftTitle(marked))」, "
+              + "\(marked.start ?? 0)s to \(marked.end.map(String.init) ?? "the end"), at \(Int(player.currentTime))s")
+        if DebugHarness.args.contains("-uiTestSetSongStay") { return }
+        keep(marked)
+        if let service = team.upcomingForConti.first(where: team.mayEditConti), let sheetId = TeamSheetSource.current {
+            let result = await team.appendSong(title: searchTitle(marked), videoId: marked.id,
+                                               key: setSong(marked)?.item.key,
+                                               channel: marked.channelTitle, start: marked.start,
+                                               end: marked.end, to: service, sheetId: sheetId)
+            print("[Harness] 콘티에 추가: \(result)")
+        }
+        try? await Task.sleep(for: .seconds(4))
+        host.close()
+    }
+
     /// -uiTestMarkStart N: 「여기부터」 at N seconds, 담아 두기, the song
     /// into the first coming service this person plays in, then the
     /// player closed so the tab under it shows (DebugHarness.markStartAt).
@@ -1008,7 +1060,7 @@ struct WatchScreen: View {
                     videoId: current.id,
                     // The key the team put up, not one a listening run
                     // detected: that beat the team's last key (lastKey).
-                    key: existingSheet(forVideo: current.id)?.publishedKey,
+                    key: setSong(current)?.item.key ?? existingSheet(forVideo: current.id)?.publishedKey,
                     channel: current.channelTitle,
                     start: current.start,
                     end: current.end
@@ -1348,39 +1400,60 @@ struct WatchScreen: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
 
+            let marked = current.flatMap { setSong($0)?.item.id }
             ForEach(worshipSet) { item in
-                Button {
-                    player.seek(to: item.start)
-                    player.play()
-                } label: {
-                    HStack(spacing: 10) {
-                        Text(item.timeLabel)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(Color.accentColor)
-                            .frame(minWidth: 44, alignment: .leading)
+                HStack(spacing: 6) {
+                    Button {
+                        player.seek(to: item.start)
+                        player.play()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text(item.timeLabel)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(Color.accentColor)
+                                .frame(minWidth: 44, alignment: .leading)
 
-                        Text(item.title)
-                            .font(.footnote)
-                            .lineLimit(1)
-                            .foregroundStyle(Color.primary)
-
-                        Spacer(minLength: 4)
-
-                        if let key = item.key {
-                            Text(key)
-                                .font(.caption.weight(.semibold).monospaced())
+                            Text(item.title)
+                                .font(.footnote.weight(item.id == marked ? .semibold : .regular))
+                                .lineLimit(1)
                                 .foregroundStyle(Color.primary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Capsule().fill(Color(.secondarySystemBackground))
-                                )
+
+                            Spacer(minLength: 4)
+
+                            if let key = item.key {
+                                Text(key)
+                                    .font(.caption.weight(.semibold).monospaced())
+                                    .foregroundStyle(Color.primary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        Capsule().fill(Color(.secondarySystemBackground))
+                                    )
+                            }
                         }
+                        .contentShape(Rectangle())
+                        .padding(.vertical, 3)
                     }
-                    .contentShape(Rectangle())
-                    .padding(.vertical, 3)
+                    .buttonStyle(.plain)
+
+                    // 「이 곡만」: this line as the song — its start and,
+                    // where another line follows, its end — so 담아 두기 and
+                    // 콘티에 추가 take the one song out of a video of
+                    // several. On both devices, beside every line.
+                    if showsChordButton, let current {
+                        Button { markSetSong(item, of: current) } label: {
+                            Image(systemName: item.id == marked ? "flag.fill" : "flag")
+                                .font(.footnote)
+                                .foregroundStyle(item.id == marked ? Color.accentColor : Color.secondary)
+                                .frame(width: 32, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.id == marked
+                            ? "\(item.title) — 구간 표시 지우기"
+                            : "\(item.title) — 이 곡만 구간으로 표시")
+                    }
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(12)
@@ -1428,13 +1501,49 @@ struct WatchScreen: View {
     }
 
     private func loadWorshipSet() {
-        guard let current else { worshipSet = []; sheetLinks = []; return }
-        let id = current.id
-        let cached = try? context.fetch(FetchDescriptor<CachedVideo>(
-            predicate: #Predicate { $0.videoId == id }
-        )).first
-        worshipSet = cached?.worshipSet ?? []
-        sheetLinks = WorshipSetParser.sheetMusicLinks(cached?.descriptionText ?? "")
+        guard let current else {
+            worshipSet = []; worshipSetVideo = nil; worshipSetTitles = [:]; sheetLinks = []
+            return
+        }
+        // The cache's description, else the one fetched for this video
+        // (loadDescriptionIfNeeded) — a pasted link's video is not cached.
+        let description = descriptionForSuggestions ?? ""
+        let items = WorshipSetParser.parse(description)
+        worshipSet = items
+        worshipSetVideo = current.id
+        // 「나는 예배자입니다 I'm a Worshipper」 as the song it is; a line
+        // that is two songs, or none (「말씀」), as it is written.
+        worshipSetTitles = Dictionary(uniqueKeysWithValues: items.map { item in
+            let songs = SongIndex.songParts(item.title, channel: current.channelTitle)
+            return (item.id, songs.count == 1 ? songs[0] : item.title)
+        })
+        sheetLinks = WorshipSetParser.sheetMusicLinks(description)
+    }
+
+    /// 「이 곡만」 on a line of the 찬양 순서: the song is from that line
+    /// to the next, and plays from its start. On the line already marked,
+    /// the marks come off and the video is whole again.
+    private func markSetSong(_ item: WorshipSetItem, of current: PlayableVideo) {
+        if setSong(current)?.item.id == item.id {
+            host.markEnd(nil)
+            host.markStart(nil)
+            Toast.shared.show("구간 표시를 지웠습니다 — 영상 전체", symbol: "flag.slash")
+            return
+        }
+        let start = Int(item.start)
+        let end = WorshipSetParser.end(of: item, in: worshipSet)
+        // Marked while playing past it, an end is for the next time
+        // (songEndMarkedHere) — and the seek to the line's start, below,
+        // is that next time.
+        host.markStart(start)
+        host.markEnd(end)
+        let title = worshipSetTitles[item.id] ?? item.title
+        draft.setSpan(start: start, end: end, for: title, video: current.id)
+        player.seek(to: item.start)
+        player.play()
+        let span = YouTubeID.spanText(start: start, end: end)
+        Toast.shared.show("「\(title)」" + (span.map { " \($0)" } ?? "") + " — 담아 두기·콘티에 이 곡으로 들어갑니다",
+                          symbol: "flag.fill")
     }
 
     // MARK: - Finding a playable upload

@@ -187,6 +187,32 @@ enum WorshipSetParser {
         return items.count >= 2 ? items : []
     }
 
+    // MARK: - One line as a song of its own
+
+    /// How far a mark may stand from a line's own time and still be that
+    /// line: a link shared a moment before the song, a line's 04:57 for a
+    /// link's 298.
+    static let slack = 5
+
+    /// Where a line's song stops: where the next line begins. Nil for the
+    /// last, which runs to the end of the video.
+    static func end(of item: WorshipSetItem, in items: [WorshipSetItem]) -> Int? {
+        items.map { Int($0.start) }.filter { $0 > Int(item.start) }.min()
+    }
+
+    /// The line a marked part of the video is: the one its start falls
+    /// in. None when nothing is marked — the video is then the whole set
+    /// — when the mark is before the first line, or when it runs on past
+    /// the line into the next song.
+    static func item(from start: Int?, to end: Int?, in items: [WorshipSetItem]) -> WorshipSetItem? {
+        guard start != nil || end != nil else { return nil }
+        let from = start ?? 0
+        guard let item = items.filter({ Int($0.start) <= from + slack })
+            .max(by: { $0.start < $1.start }) else { return nil }
+        if let end, let next = self.end(of: item, in: items), end > next + slack { return nil }
+        return item
+    }
+
     private static func seconds(from stamp: String) -> TimeInterval? {
         let parts = stamp.split(separator: ":").compactMap { Int($0) }
         switch parts.count {

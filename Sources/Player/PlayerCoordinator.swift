@@ -570,6 +570,15 @@ final class PlayerCoordinator: NSObject, ObservableObject {
     func stop()  { run("player.stopVideo();") }
 
     func seek(to seconds: Double) {
+        // A place asked for while the song's page is still being built is
+        // where the page begins. Said to a page not there yet it was lost:
+        // a line of the 찬양 순서 pressed as the player opened — the list
+        // is there before the video is — marked the song from 4:57 and
+        // played it from 0:00.
+        if isBuildingPage {
+            resume = Resume(at: seconds, playing: resume?.playing ?? pendingAutoplay)
+            return
+        }
         run("player.seekTo(\(seconds), true);")
     }
 
