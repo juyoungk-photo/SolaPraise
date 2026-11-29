@@ -36,7 +36,10 @@ struct SongInfoSheet: View {
     var editsForm = false
     /// 「녹음에서 진행 제안」: a recording followed through the song's chart.
     var onSuggestForm: ((URL, @escaping @Sendable (Double, String) -> Void) async -> RecordingForm.Outcome)?
-    let onSave: (_ title: String, _ key: String, _ role: SongRole, _ form: SongForm?) async -> String?
+    /// - span: the part of its video the song is — nil when it has no
+    ///   video, or the span was not touched.
+    let onSave: (_ title: String, _ key: String, _ role: SongRole, _ form: SongForm?,
+                 _ span: (start: Int?, end: Int?)?) async -> String?
     let onCancel: () -> Void
 
     enum Choice: String, CaseIterable, Identifiable {
@@ -55,6 +58,24 @@ struct SongInfoSheet: View {
     @State private var noteDraft = ""
     @State private var working = false
     @State private var failure: String?
+    /// 재생 구간, as typed: 「4:58」. Empty is the start, and the end.
+    @State private var startText = ""
+    @State private var endText = ""
+
+    /// What is typed as a span; nil while it cannot be read — a slip in
+    /// a field, or an end that is not after the start.
+    private var typedSpan: (start: Int?, end: Int?)? {
+        let start = YouTubeID.typedClock(startText), end = YouTubeID.typedClock(endText)
+        if start == nil, !startText.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
+        if end == nil, !endText.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
+        if let end, end <= (start ?? 0) { return nil }
+        return (start.flatMap { $0 > 0 ? $0 : nil }, end)
+    }
+
+    private var spanChanged: Bool {
+        guard item.videoId != nil, let typedSpan else { return false }
+        return typedSpan.start != item.startSeconds || typedSpan.end != item.endSeconds
+    }
 
     private var role: SongRole {
         switch choice {
@@ -74,6 +95,7 @@ struct SongInfoSheet: View {
 
     private var changed: Bool {
         title != original.title || key != original.key || role != original.role || form != original.form
+            || spanChanged
     }
 
     var body: some View {
@@ -144,6 +166,7 @@ struct SongInfoSheet: View {
                     }
                 }
                 keySection
+                if item.videoId != nil { spanSection }
 
                 if editsForm {
                     // Nothing to show to someone who cannot edit and no 진행 yet.
@@ -174,24 +197,80 @@ struct SongInfoSheet: View {
                 if canEdit {
                     ToolbarItem(placement: .confirmationAction) {
                         if working { ProgressView() } else {
-                            Button("저장") {
-                                working = true
-                                Task {
-                                    failure = await onSave(title, key, role, form)
-                                    working = false
-                                }
-                            }
-                            .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || !changed)
+                            Button("저장", action: save)
+                            // A span that cannot be read is not saved around.
+                            .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || !changed
+                                      || (item.videoId != nil && typedSpan == nil))
                         }
                     }
                 }
             }
             .onAppear(perform: fill)
+            #if DEBUG
+            // -uiTestSpan 1:00-1:10: the 재생 구간 typed and saved.
+            .task {
+                guard let span = DebugHarness.songSpan else { return }
+                // Only on a sheet that is still up: a sleep ignores being
+                // cancelled, and this once saved from a sheet already gone.
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                startText = span.start
+                endText = span.end
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled else { return }
+                print("[Harness] 재생 구간 \(typedSpan.map { "\($0.start ?? 0)…\($0.end.map(String.init) ?? "끝")" } ?? "읽지 못함"), changed \(changed)")
+                if changed, typedSpan != nil { save() }
+            }
+            #endif
             .onChange(of: choice) { _, now in
                 if now == .offering, prayer.isEmpty, let churchPrayer { prayer = churchPrayer }
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func save() {
+        working = true
+        Task {
+            failure = await onSave(title, key, role, form, spanChanged ? typedSpan : nil)
+            working = false
+        }
+    }
+
+    /// 재생 구간: the part of its video the song is — where it begins and,
+    /// now and then, where it stops. For a song already in the 순서: one
+    /// added from the player comes with the place marked there (「여기
+    /// 부터」), and this is where it is put right afterwards, or given to a
+    /// song that came in whole (user, 2026-11-28). Kept in the song's
+    /// link on the sheet, so nothing here is a column of its own.
+    private var spanSection: some View {
+        Section {
+            LabeledContent("시작") {
+                TextField("처음부터", text: $startText)
+                    .multilineTextAlignment(.trailing)
+                    .keyboardType(.numbersAndPunctuation)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .disabled(!canEdit)
+            }
+            LabeledContent("끝") {
+                TextField("영상 끝까지", text: $endText)
+                    .multilineTextAlignment(.trailing)
+                    .keyboardType(.numbersAndPunctuation)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .disabled(!canEdit)
+            }
+        } header: {
+            Text("재생 구간")
+        } footer: {
+            if typedSpan == nil {
+                Text("「4:58」처럼 분:초로 적어 주세요. 끝은 시작보다 뒤여야 합니다.")
+                    .foregroundStyle(.orange)
+            } else {
+                Text("영상의 이 부분만 틉니다 — 「4:58」처럼 분:초로. 비워 두면 처음부터, 영상 끝까지입니다. 플레이어의 「여기부터」로 듣는 자리에서 표시해 콘티에 넣어도 됩니다.")
+            }
+        }
     }
 
     /// 키: tapped, not typed — twelve keys, major or minor, and none. A key
@@ -386,6 +465,8 @@ struct SongInfoSheet: View {
         title = original.title
         key = original.key
         formText = original.form?.text ?? ""
+        startText = item.startSeconds.map(YouTubeID.clockText) ?? ""
+        endText = item.endSeconds.map(YouTubeID.clockText) ?? ""
         switch original.role {
         case .plain: choice = .plain
         case .offering(let name): choice = .offering; prayer = name ?? ""

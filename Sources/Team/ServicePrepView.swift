@@ -356,6 +356,22 @@ struct ServicePrepView: View {
                         summary = ContiSummaryDraft(text: summaryText(first))
                     }
                 }
+                // -uiTestSongInfo 2: 곡 정보 for the first coming service's
+                // second song.
+                // The sample team may not be in yet when this tab comes up.
+                // And a sheet asked for while the tab is still coming up
+                // does not stay: a moment first, as a tap would give it.
+                if DebugHarness.songInfoIndex != nil {
+                    for _ in 0..<40 where team.services.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
+                    try? await Task.sleep(for: .seconds(3))
+                }
+                if let nth = DebugHarness.songInfoIndex,
+                   let service = team.services.filter({ !$0.isPast }).sorted(by: { $0.date < $1.date }).first {
+                    let songs = team.plan(for: service).filter { $0.kind == .song }
+                    if songs.indices.contains(nth - 1) {
+                        songInfo = SongInfoTarget(service: service, item: songs[nth - 1])
+                    }
+                }
                 if DebugHarness.seedTeam { return }
                 #endif
                 team.configure(auth: auth, planning: planning)
@@ -1301,11 +1317,11 @@ struct ServicePrepView: View {
                 ? { after { openStand(service, startSong: item.title) } }
                 : made.map { chart in { after { openChart = chart } } },
             onPlay: item.videoId.map { id in { songInfo = nil; play(item, in: service, videoId: id) } },
-            onSave: { title, key, role, form in
+            onSave: { title, key, role, form, span in
                 guard let sheetId else { return "팀 시트가 연결되어 있지 않습니다." }
                 let failure = await team.editPlanSong(item, in: service, title: title,
                                                       key: key.isEmpty ? nil : key, role: role,
-                                                      form: .some(form), sheetId: sheetId)
+                                                      form: .some(form), span: span, sheetId: sheetId)
                 if failure == nil { songInfo = nil }
                 return failure
             },
@@ -1325,11 +1341,11 @@ struct ServicePrepView: View {
                 canEdit: true,
                 editsForm: true,
                 onSuggestForm: { url, report in await suggestForm(url, for: item, in: service, report: report) },
-                onSave: { title, key, role, form in
+                onSave: { title, key, role, form, span in
                     guard let sheetId else { return "팀 시트가 연결되어 있지 않습니다." }
                     let failure = await team.editPlanSong(item, in: service, title: title,
                                                           key: key.isEmpty ? nil : key, role: role,
-                                                          form: .some(form), sheetId: sheetId)
+                                                          form: .some(form), span: span, sheetId: sheetId)
                     if failure == nil { dismiss() }
                     return failure
                 },

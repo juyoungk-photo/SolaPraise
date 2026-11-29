@@ -313,6 +313,21 @@ enum DebugHarness {
         return Int(args[i + 1])
     }
 
+    /// 곡 정보 open for the Nth song (1-based) of the first coming
+    /// service's 순서 (with -uiTestTeam -uiTestTab team): -uiTestSongInfo 2
+    static var songInfoIndex: Int? {
+        guard let i = args.firstIndex(of: "-uiTestSongInfo"), i + 1 < args.count else { return nil }
+        return Int(args[i + 1])
+    }
+
+    /// With -uiTestSongInfo: its 재생 구간 typed as given — 「start-end」,
+    /// either side may be empty — and 저장 pressed: -uiTestSpan 1:00-1:10
+    static var songSpan: (start: String, end: String)? {
+        guard let i = args.firstIndex(of: "-uiTestSpan"), i + 1 < args.count else { return nil }
+        let parts = args[i + 1].split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        return (String(parts.first ?? ""), parts.count > 1 ? String(parts[1]) : "")
+    }
+
     /// 담아 둔 곡 played as 찬양's 「담아 둔 곡 이어 듣기」 plays it, once
     /// the tab is up: -uiTestPlayDraft
     static var playsDraft: Bool { args.contains("-uiTestPlayDraft") }

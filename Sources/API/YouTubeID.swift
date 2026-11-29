@@ -218,6 +218,25 @@ enum YouTubeID {
         return total
     }
 
+    /// A place as a person types it — 「4:58」, 「1:02:03」, 「298」,
+    /// 「4m58s」 — in seconds; nil for anything else, and for nothing
+    /// typed. 곡 정보's 재생 구간 is read by this.
+    static func typedClock(_ text: String) -> Int? {
+        let value = text.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty else { return nil }
+        guard value.contains(":") else { return clock(value) }
+        let parts = value.split(separator: ":", omittingEmptySubsequences: false)
+        guard (2...3).contains(parts.count) else { return nil }
+        var total = 0
+        for (index, part) in parts.enumerated() {
+            guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isNumber }), let number = Int(part) else { return nil }
+            // 「4:75」 is a slip, not seventy-five seconds.
+            if index > 0, number >= 60 { return nil }
+            total = total * 60 + number
+        }
+        return total
+    }
+
     /// The part of a video a song is, as a person reads it: 「4:58부터」,
     /// 「4:58–6:10」, 「6:10까지」; nil for the whole of it.
     static func spanText(start: Int?, end: Int?) -> String? {

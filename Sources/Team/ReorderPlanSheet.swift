@@ -188,18 +188,21 @@ struct ReorderPlanSheet: View {
             SongInfoSheet(item: line.item,
                           churchPrayer: team.churchNote(for: service)?.offeringPrayer,
                           canEdit: !team.isReadOnly,
-                          onSave: { title, key, role, form in await editSong(line, title: title, key: key, role: role, form: form) },
+                          onSave: { title, key, role, form, span in
+                              await editSong(line, title: title, key: key, role: role, form: form, span: span)
+                          },
                           onCancel: { editingSong = nil })
         }
     }
 
     /// Written at once, as a line added is; the line here takes the new
     /// title and mark without losing a drag not yet saved.
-    private func editSong(_ line: Line, title: String, key: String, role: SongRole, form: SongForm?) async -> String? {
+    private func editSong(_ line: Line, title: String, key: String, role: SongRole, form: SongForm?,
+                          span: (start: Int?, end: Int?)?) async -> String? {
         guard let sheetId else { return "팀 시트가 연결되어 있지 않습니다." }
         let failure = await team.editPlanSong(line.item, in: service, title: title,
                                               key: key.isEmpty ? nil : key, role: role, form: .some(form),
-                                              sheetId: sheetId)
+                                              span: span, sheetId: sheetId)
         guard failure == nil else { return failure }
         let fresh = team.plan(for: service)
         if let at = lines.firstIndex(where: { $0.id == line.id }),

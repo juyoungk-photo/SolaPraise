@@ -89,6 +89,22 @@ struct CheckYouTubeStart {
         expect(YouTubeID.spanText(start: nil, end: nil), nil, "the whole video: nothing to say")
         expect(YouTubeID.spanText(start: 0, end: nil), nil, "zero is the whole video")
 
+        // As a person types it, in 곡 정보.
+        expect(YouTubeID.typedClock("4:58"), 298, "typed minutes and seconds")
+        expect(YouTubeID.typedClock(" 4:58 "), 298, "typed with spaces")
+        expect(YouTubeID.typedClock("1:02:03"), 3723, "typed hours")
+        expect(YouTubeID.typedClock("0:05"), 5, "typed under a minute")
+        expect(YouTubeID.typedClock("298"), 298, "typed seconds alone")
+        expect(YouTubeID.typedClock("4m58s"), 298, "typed as a link says it")
+        expect(YouTubeID.typedClock(""), nil, "nothing typed")
+        expect(YouTubeID.typedClock("4:75"), nil, "seventy-five seconds is a slip")
+        expect(YouTubeID.typedClock("4:"), nil, "half typed")
+        expect(YouTubeID.typedClock("1:2:3:4"), nil, "too many parts")
+        expect(YouTubeID.typedClock("4:5a"), nil, "a letter in it")
+        expect(YouTubeID.typedClock("-4:58"), nil, "a minus")
+        expect(YouTubeID.typedClock(YouTubeID.clockText(3723)), 3723, "what is shown reads back")
+        expect(YouTubeID.typedClock(YouTubeID.clockText(298)), 298, "what is shown reads back (minutes)")
+
         // As a person reads it.
         expect(YouTubeID.clockText(298), "4:58", "minutes")
         expect(YouTubeID.clockText(5), "0:05", "under a minute")

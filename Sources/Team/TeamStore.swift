@@ -708,8 +708,14 @@ final class TeamStore: ObservableObject {
     /// notes are kept. A song unmarked as 헌금찬양 in its Order cell gets its
     /// place back there. `role` nil leaves the notes as they are.
     /// - form: the 진행 to write — `.some(nil)` clears it, `nil` leaves it.
+    /// - span: the part of its video the song is — where it begins and,
+    ///   for the few that need it, stops — written into the link it
+    ///   already has (…&t=298s&end=370; YouTubeID). `nil` leaves the link
+    ///   as it is; a song with no video has no span to write. Only the
+    ///   Link cell is written, and only while it still holds this video.
     func editPlanSong(_ item: PlanItem, in service: TeamService, title: String, key: String?,
                       role: SongRole? = nil, form: SongForm?? = nil, confirming: Bool = false,
+                      span: (start: Int?, end: Int?)? = nil,
                       sheetId: String) async -> String? {
         guard ensureAccount("곡을 고치려면") else { return Self.accountMessage }
         // The same rule as adding and removing: a key or a title in the
@@ -731,12 +737,22 @@ final class TeamStore: ObservableObject {
             if case .offering = role {} else { unlabel = true }
         }
         if title != item.title, let video = item.videoId { SongTitleChoices.set(title, for: video) }
+        // The link as it is to read from now on, when its span is another.
+        var link: URL?
+        if let span, let video = item.videoId {
+            let start = span.start.flatMap { $0 > 0 ? $0 : nil }
+            let end = span.end.flatMap { $0 > (start ?? 0) ? $0 : nil }
+            if start != item.startSeconds || end != item.endSeconds {
+                link = YouTubeID.watchURL(video, start: start, end: end)
+            }
+        }
         #if DEBUG
         if isSample {
             let day = Calendar.current.startOfDay(for: service.date)
             if let index = plans[day]?.firstIndex(where: { $0.id == item.id }), let old = plans[day]?[index] {
                 plans[day]?[index] = PlanItem(order: old.order, kind: old.kind, title: title, minutes: old.minutes,
-                                              person: old.person, key: key?.isEmpty == false ? key : nil, url: old.url,
+                                              person: old.person, key: key?.isEmpty == false ? key : nil,
+                                              url: link ?? old.url,
                                               notes: notes, row: old.row, orderLabel: unlabel ? nil : old.orderLabel)
             }
             return nil
@@ -771,6 +787,23 @@ final class TeamStore: ObservableObject {
                 updates.append((range(keyColumn), [[key]]))
             }
             if notes != item.notes, let notesColumn { updates.append((range(notesColumn), [[notes ?? ""]])) }
+            // The song's part of its video, into the link — the column
+            // each tab's reader takes the link from, and only while the
+            // cell on this row still holds this video: a link is not
+            // written over another song's.
+            if let link, let video = item.videoId {
+                guard let linkColumn = TeamSheet.column(header, usesPlanTab(service)
+                                                        ? ["youtubeurl", "url", "링크"]
+                                                        : ["youtubeurl", "url", "link", "링크", "영상"]) else {
+                    return "\(tab) 탭에서 링크 열을 찾지 못해 재생 구간을 적지 못했습니다."
+                }
+                let cells = rows.indices.contains(row - 1) ? rows[row - 1] : []
+                guard cells.indices.contains(linkColumn), TeamSheet.videoKey(cells[linkColumn]) == video else {
+                    await load(sheetId: sheetId)
+                    return Self.sheetMovedMessage
+                }
+                updates.append((range(linkColumn), [[link.absoluteString]]))
+            }
             // Unmarked: an Order cell that said 헌금찬양 says its place again.
             if unlabel, let orderColumn = TeamSheet.column(header, usesPlanTab(service) ? ["order", "#"] : ["order", "순서", "#"]) {
                 updates.append((range(orderColumn), [[String(item.order)]]))
