@@ -41,6 +41,11 @@ struct SongTitleReviewSheet: View {
     @State private var readings: [Reading] = []
     /// The songs taken, by position. All, until some are left out.
     @State private var taken: Set<Int> = []
+    /// The row whose title is being typed. The title was always a field,
+    /// and nothing said so: it read as a label, and a person whose song
+    /// was not among 「다른 이름」 took that list for all there was (user,
+    /// 2026-11-28). The pencil and the menu's 「직접 입력」 both come here.
+    @FocusState private var typing: Int?
 
     private var count: Int { taken.count }
 
@@ -99,7 +104,7 @@ struct SongTitleReviewSheet: View {
                 } footer: {
                     Text(existing.isEmpty
                          ? "넣을 곡만 체크하세요. 체크한 곡이 그 순서대로 들어갑니다. "
-                         : "넣을 곡만 체크하세요. 이 예배에 이미 \(existing.count)곡이 있어, 다음 화면에서 어떻게 합칠지 정합니다. ") + Text("영상 제목에서 곡 이름을 골라 적었습니다 — 앨범이나 예배 시리즈 이름이 잘못 잡혔으면 「다른 이름」에서 고르거나 직접 고치세요. 원래 영상 제목은 참고버전에 남습니다.")
+                         : "넣을 곡만 체크하세요. 이 예배에 이미 \(existing.count)곡이 있어, 다음 화면에서 어떻게 합칠지 정합니다. ") + Text("영상 제목에서 곡 이름을 골라 적었습니다 — 앨범이나 예배 시리즈 이름이 잘못 잡혔으면 「다른 이름」에서 고르거나, 제목을 눌러 직접 고치세요. 원래 영상 제목은 참고버전에 남습니다.")
                 }
             }
     }
@@ -137,12 +142,33 @@ struct SongTitleReviewSheet: View {
                         .foregroundStyle(isTaken ? .primary : .secondary)
                         .font(.body.weight(.semibold))
                         .textInputAutocapitalization(.never)
+                        .focused($typing, equals: index)
+                        .submitLabel(.done)
+                    // Says the title can be typed over; gone while it is.
+                    if typing != index {
+                        Button { typing = index } label: {
+                            Image(systemName: "pencil")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                // No taller than the title: the row keeps
+                                // its height when the pencil goes.
+                                .frame(width: 28, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("\(titles[index]) 제목 직접 고치기")
+                    }
                     let options = reading.options.filter { $0 != titles[index] }
                     if !options.isEmpty {
                         Menu {
                             ForEach(options, id: \.self) { option in
                                 Button(option) { titles[index] = option }
                             }
+                            // The readings are only what the video's title
+                            // had in it: the way out, when the song is none
+                            // of them, is on the list itself.
+                            Divider()
+                            Button { type(index) } label: { Label("직접 입력", systemImage: "pencil") }
                         } label: {
                             Text("다른 이름")
                                 .font(.caption.weight(.semibold))
@@ -168,6 +194,16 @@ struct SongTitleReviewSheet: View {
                     .padding(.leading, 36)
             }
             .padding(.vertical, 2)
+        }
+    }
+
+    /// Puts the cursor in a row's title — once the menu that asked has
+    /// gone: a field focused while a menu is still closing loses the focus
+    /// to it again.
+    private func type(_ index: Int) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            typing = index
         }
     }
 

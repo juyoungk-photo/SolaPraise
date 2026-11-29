@@ -51,6 +51,10 @@ enum DebugHarness {
     /// Seconds of playback left after the debug seek.
     static let tailSeconds: Double = 3
 
+    /// 곡 제목 확인 on its own, with made-up video titles — the sheet is
+    /// otherwise behind a sign-in and a playlist: -uiTestTitleReview
+    static var titleReview: Bool { args.contains("-uiTestTitleReview") }
+
     /// Skip the Google sign-in gate. The Word feed needs no auth at all —
     /// its data comes from the free Atom feeds — so it can be exercised
     /// without credentials.
@@ -127,7 +131,7 @@ enum DebugHarness {
         return args[i + 1]
     }
 
-    /// 「받은 콘티 PDF로 순서 만들기」 with a local file, on the nearest
+    /// 「받은 콘티 PDF 불러오기」 with a local file, on the nearest
     /// sample service, its 순서 left empty (with -uiTestTeam):
     /// -uiTestImportConti /path.pdf
     static var importContiPath: String? {

@@ -2,7 +2,7 @@
 //  ContiImportSheet.swift
 //  SolaPraise
 //
-//  「받은 콘티 PDF로 순서 만들기」: a 콘티 someone else made, read into
+//  「받은 콘티 PDF 불러오기」: a 콘티 someone else made, read into
 //  songs (ContiImportReader) and shown before anything is written — the
 //  songs found, each one's pages, and which need a look. On the button,
 //  in one go: the PDF goes up as this service's 콘티, the songs go into
@@ -89,7 +89,7 @@ struct ContiImportSheet: View {
             List {
                 if ready { content }
             }
-            .navigationTitle("받은 콘티로 순서 만들기")
+            .navigationTitle("받은 콘티 불러오기")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -99,7 +99,12 @@ struct ContiImportSheet: View {
                     if working {
                         ProgressView()
                     } else if !done {
-                        Button("순서에 넣기") { Task { await put() } }
+                        // What the button does to the 순서 as it stands:
+                        // one already made gets charts, not songs.
+                        Button(!begun ? "순서 만들기"
+                               : songs.indices.contains { pairs.indices.contains($0) && pairs[$0] == nil && !left.contains($0) } ? "순서에 넣기" : "악보 붙이기") {
+                            Task { await put() }
+                        }
                             .disabled(!ready || songs.indices.allSatisfy { pairs[$0] == nil && left.contains($0) })
                     }
                 }

@@ -182,6 +182,12 @@ struct SolaPraiseApp: App {
             NavigationStack { MorningAlarmSettingsView() }
         } else if let name = DebugHarness.channelPage {
             DebugChannelPage(name: name)
+        } else if DebugHarness.titleReview {
+            SongTitleReviewSheet(
+                playlistTitle: "Debug",
+                songs: ["새벽 기도회 시리즈 | 빛의 노래 | 하늘팀 2024", "[봄의 앨범] 작은 고백 (Official MV)", "빛의 노래"]
+                    .enumerated().map { TeamSong(order: $0 + 1, title: $1, url: nil, key: nil, transpose: 0, notes: nil) },
+                onSend: { _ in }, onCancel: {})
         } else if let path = DebugHarness.contiPagesPath {
             ContiPagesSheet(attachment: Attachment(date: Date(), song: "", name: "팀원 콘티.pdf",
                                                    fileId: "debug-conti", url: URL(fileURLWithPath: path),

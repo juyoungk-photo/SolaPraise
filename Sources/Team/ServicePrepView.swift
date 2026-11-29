@@ -234,7 +234,7 @@ struct ServicePrepView: View {
     @State private var publishBusy = false
     @State private var publishNote: String?
     @State private var assigningConti: (file: Attachment, service: TeamService)?
-    /// 「받은 콘티 PDF로 순서 만들기」: the service a file is being picked for,
+    /// 「받은 콘티 PDF 불러오기」: the service a file is being picked for,
     /// the file read into songs, and whether it is being read.
     @State private var importPicking: TeamService?
     @State private var importJob: ContiImportJob?
@@ -336,7 +336,7 @@ struct ServicePrepView: View {
             .task(id: aheadKey) { await readAheadComing() }
             .task {
                 #if DEBUG
-                // 「받은 콘티 PDF로 순서 만들기」 as if the file were picked.
+                // 「받은 콘티 PDF 불러오기」 as if the file were picked.
                 if let path = DebugHarness.importContiPath {
                     try? await Task.sleep(for: .seconds(2))
                     if let next = team.upcoming { await readImport(URL(fileURLWithPath: path), for: next) }
@@ -488,7 +488,7 @@ struct ServicePrepView: View {
             // An alert, not a confirmation dialog: on iPad that is a
             // popover anchored to this whole screen, and it came up as an
             // empty sliver under the title.
-            .alert("받은 콘티로 순서 만들기",
+            .alert("받은 콘티 불러오기",
                    isPresented: Binding(get: { incomingFile != nil }, set: { if !$0 { incomingFile = nil } }),
                    presenting: incomingFile) { file in
                 ForEach(incomingTargets) { service in
@@ -2063,11 +2063,20 @@ struct ServicePrepView: View {
         let shared = versions.first { !$0.files.isEmpty }
         return Menu {
             Section {
-                // A 콘티 another 부서 made, sent as one PDF: its songs read
-                // into the 순서, 확인 중 until confirmed (ContiImportSheet).
+                // A 콘티 someone else made, sent as one PDF: read, and its
+                // songs set against the 순서 (ContiImportSheet).
+                //
+                // NAMED FOR BOTH CASES. It was 「받은 콘티 PDF로 순서
+                // 만들기」, and a leader whose 순서 was already made, with
+                // the charts arriving as a PDF, could not tell this was the
+                // way for that too — nor how it differed from the upload
+                // under 「그 밖에」 (user, 2026-11-28). The second line says
+                // what it will do to the 순서 as it stands.
                 if canImportConti(service) {
+                    let begun = team.plan(for: service).contains { $0.kind == .song }
                     Button { importPicking = service } label: {
-                        Label("받은 콘티 PDF로 순서 만들기", systemImage: "doc.viewfinder")
+                        Label("받은 콘티 PDF 불러오기", systemImage: "doc.viewfinder")
+                        Text(begun ? "순서의 곡에 악보를 곡마다 나눠 붙이기" : "곡을 읽어 순서 만들고 악보 붙이기")
                     }
                     .disabled(readingImport)
                 }
@@ -2122,8 +2131,12 @@ struct ServicePrepView: View {
             }
             Section {
                 Menu {
+                    // The file alone, unread: nothing goes into the 순서
+                    // and no page goes to a song until 「곡별 페이지 지정」.
+                    // For a file 「불러오기」 cannot read — photos — or
+                    // whose reading went wrong.
                     AttachmentMenu(service: service, song: "", sheetId: sheetId) {
-                        Label("다른 곳에서 만든 콘티 PDF 올리기", systemImage: "square.and.arrow.up")
+                        Label("읽지 않고 파일만 올리기 (사진·PDF)", systemImage: "square.and.arrow.up")
                     }
                     if let file = team.chartContis(for: service).first {
                         Button { assigningConti = (file, service) } label: {
