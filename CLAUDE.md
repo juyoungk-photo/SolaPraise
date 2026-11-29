@@ -48,6 +48,15 @@ found by the user rather than by me:
 
 ## UI rules
 
+- **The first tab is 오늘: the day's way from the Word to praise**, in an
+  order and with an end — 오늘의 시편 → 매일성경 → 이 말씀의 찬양 (the
+  songs made from those readings, `TodaySongs`) → 이번 주 예배, which
+  stands first on the day of a service and the day before. It was a list
+  of cards, each the same weight and none leading to another (user,
+  2026-11-28). What the user keeps — channels, playlists — is the
+  바로가기 shelf under the way, small, never the screen itself. A new
+  thing for this screen is a step with a place in that order, or a
+  shortcut on the shelf; it is not another card beside the others.
 - **The 악보 has three modes, in this order of work:** 일반 (key and
   transposition, comparing with the print) → 편집 (correcting chords and
   marking up) → 연주 (the page alone, to play from). The key can still be

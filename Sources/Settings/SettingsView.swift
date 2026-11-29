@@ -956,7 +956,7 @@ struct SettingsView: View {
 
         // What needs none of them — most of the app.
         Section {
-            accountUse("말씀 · 찬양 · 홈", "보기 · 재생 · 검색 · 성경 읽기", systemImage: "play.circle")
+            accountUse("오늘 · 말씀 · 찬양", "보기 · 재생 · 검색 · 성경 읽기", systemImage: "play.circle")
             accountUse("예배 탭 보기", "읽기 전용 — 팀 시트가 「링크가 있는 모든 사용자」 보기로 공유되어 있을 때",
                        systemImage: "eye")
             accountUse("악보 · 콘티 · 재생목록", "올라온 악보와 콘티 PDF, 팀 재생목록은 링크로 열립니다", systemImage: "doc.richtext")

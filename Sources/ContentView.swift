@@ -80,10 +80,12 @@ struct ContentView: View {
     /// iPad's own bar both read this, so the two cannot drift apart —
     /// a bar listing a tab that is not there would select nothing.
     private var tabItems: [TabItem] {
-        // 홈 › 말씀 › 찬양 › 예배 › 작업실 › 보관함: what is used each day
-        // first, the archive last.
+        // 오늘 › 말씀 › 찬양 › 예배 › 작업실 › 보관함: what is used each day
+        // first, the archive last. 오늘 is the day's way through the
+        // others — the Word, then praise — and was 「홈」 while it was a
+        // list of cards (HomeView).
         var items: [TabItem] = [
-            TabItem(tag: .home, title: "홈", symbol: "square.grid.2x2"),
+            TabItem(tag: .home, title: "오늘", symbol: "sun.max"),
             TabItem(tag: .word, title: "말씀", symbol: "book.closed"),
             TabItem(tag: .worship, title: "찬양", symbol: "music.note")
         ]

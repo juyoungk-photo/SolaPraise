@@ -31,11 +31,10 @@ struct AddHomeCardSheet: View {
         NavigationStack {
             List {
                 customSection
-                shortcutSection
                 channelSection
                 playlistSection
             }
-            .navigationTitle("카드 추가")
+            .navigationTitle("바로가기 추가")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -230,33 +229,6 @@ struct AddHomeCardSheet: View {
     // MARK: - Sections
 
     @ViewBuilder
-    private var shortcutSection: some View {
-        let available = [
-            (HomeCardKind.reading, "오늘의 시편", "그날의 시편 · 앞뒤 날짜로 이동"),
-            (HomeCardKind.search, "검색", "찬양·말씀 검색")
-        ].filter { !existingKeys.contains("\($0.0.rawValue)--") }
-
-        if !available.isEmpty {
-            Section("바로가기") {
-                ForEach(available, id: \.0) { kind, title, detail in
-                    Button {
-                        add(kind: kind, targetId: nil, title: title)
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(title).foregroundStyle(.primary)
-                                Text(detail).font(.caption).foregroundStyle(.secondary)
-                            }
-                        } icon: {
-                            Image(systemName: kind.symbolName)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
     private var channelSection: some View {
         let available = channels.filter { !existingKeys.contains("channel-\($0.youtubeChannelId)") }
 
@@ -266,7 +238,7 @@ struct AddHomeCardSheet: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else if available.isEmpty {
-                Text("모든 채널이 이미 홈에 있습니다.")
+                Text("모든 채널이 이미 바로가기에 있습니다.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {

@@ -2,13 +2,26 @@
 //  HomeView.swift
 //  SolaPraise
 //
-//  The curated first screen: today's psalm, the QT channels that matter,
-//  the praise-team playlist, and search — as cards the user owns.
+//  오늘: the day's way from the Word to praise, on one screen that ends.
 //
-//  Nothing appears here by algorithm. Every card was put there on purpose,
-//  and any of them can be removed.
+//      말씀   오늘의 시편 — to read, to hear
+//             매일성경 — the day's passage and its QT
+//      찬양   이 말씀의 찬양 — the songs made from those readings
+//             이번 주 예배 — what the team sings next
+//      바로가기 — the channels and playlists one keeps within reach
 //
-
+//  WHY: this was a list of cards the user owned, every one the same
+//  size and none leading to another — 「그냥 카드의 나열이라, 말씀이나
+//  찬양으로 인도하는 집중도가 떨어져」 (user, 2026-11-28). The way is the
+//  screen now, in an order: what is read leads to what is sung. The
+//  cards are the shelf under it, small, still the user's own.
+//
+//  One thing moves with the day: on the day of a service and the day
+//  before, 예배 stands first (TodayServiceStep).
+//
+//  iPhone reads it down one column; iPad sets 말씀 and 찬양 side by side.
+//  Both have every step.
+//
 import Combine
 import SwiftUI
 import SwiftData
@@ -75,8 +88,8 @@ struct HomeView: View {
     /// The 매일성경 passage the bar under 오늘의 시편 opened.
     @State private var qtPassage: ScriptureReference.Passage?
     /// Days from today for the 매일성경 bar and card, stepped by the arrows
-    /// on the bar. Separate from `dayOffset`, which belongs to 오늘의 시편 —
-    /// reading ahead in the QT should not move the psalm.
+    /// on its step. Its own, not the psalm's — reading ahead in the QT
+    /// should not move the psalm.
     @State private var qtDayOffset = 0
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The channel 시편 듣기 reads from, as its sheet's picker left it in
@@ -104,48 +117,31 @@ struct HomeView: View {
     @State private var autoFindTask: Task<Void, Never>?
     @StateObject private var feed = FeedStore()
 
-    /// Cards laid out as explicit rows.
-    ///
-    /// LazyVGrid cannot do mixed-width cells — `gridCellColumns` only applies
-    /// inside SwiftUI's `Grid`, and in a LazyVGrid it is silently ignored,
-    /// which left wide cards rendering narrow with holes beside them. So the
-    /// rows are built by hand: a wide card takes a row to itself, narrow ones
-    /// pair up.
-    /// Two across on a phone, five on an iPad — matching the feed's card
-    /// width, so a home tile and a video tile are the same size. At two, an
-    /// iPad card grew to roughly 350pt and four tiles filled the screen.
-    private var narrowCardsPerRow: Int { sizeClass == .regular ? 5 : 2 }
-
-    private var rows: [[HomeCard]] {
-        var result: [[HomeCard]] = []
-        var pending: [HomeCard] = []
-
-        for card in cards {
-            // 시편 is pinned above the scroll, so it must not also be laid
-            // out inside it.
-            if card.kind == .reading { continue }
-            if card.kind.isWide {
-                if !pending.isEmpty { result.append(pending); pending = [] }
-                result.append([card])
-            } else {
-                pending.append(card)
-                if pending.count == narrowCardsPerRow {
-                    result.append(pending); pending = []
-                }
+    /// The shelf: every card but the 매일성경 channel's, whose episode
+    /// for the day is the 매일성경 step's own button — the same errand
+    /// twice on one screen otherwise. The card stays where it is kept: it
+    /// is what says which channel that step reads (qtChannelId).
+    private var shelfCards: [HomeCard] {
+        let qt = qtChannelId
+        return cards.filter { card in
+            switch card.kind {
+            // Steps of the way now, and the bar under the screen: cards
+            // of these from before are removed (removeStepCards); this is
+            // for the moment before that runs.
+            case .reading, .psalmAudio, .search: return false
+            case .channel: return card.targetId != qt
+            case .playlist, .video, .topic: return true
             }
         }
-        if !pending.isEmpty { result.append(pending) }
-        return result
     }
 
     /// Reordering happens in a plain List rather than by dragging tiles
-    /// around the grid. The grid mixes full-width and half-width cards, so a
-    /// drop target is ambiguous by construction — and this same nesting has
-    /// already swallowed a Button's taps once. A List's move handles are
-    /// unambiguous and they are what iOS users reach for.
+    /// around the shelf: a List's move handles are unambiguous and they
+    /// are what iOS users reach for.
     private var reorderList: some View {
-        List {
-            ForEach(cards) { card in
+        let shelf = shelfCards
+        return List {
+            ForEach(shelf) { card in
                 HStack(spacing: 10) {
                     Image(systemName: card.kind.symbolName)
                         .font(.footnote)
@@ -157,19 +153,23 @@ struct HomeView: View {
             }
             .onMove(perform: moveCards)
             .onDelete { offsets in
-                for index in offsets { modelContext.delete(cards[index]) }
+                for index in offsets { modelContext.delete(shelf[index]) }
                 renumber()
             }
         }
         .listStyle(.plain)
         .environment(\.editMode, .constant(.active))
-        .frame(height: CGFloat(cards.count) * 46 + 16)
+        .frame(height: CGFloat(shelf.count) * 46 + 16)
         .scrollDisabled(true)
     }
 
+    /// The shelf's order. A card kept off the shelf goes after them: its
+    /// place is not seen, and must not land among theirs.
     private func moveCards(from source: IndexSet, to destination: Int) {
-        var ordered = cards
+        var ordered = shelfCards
         ordered.move(fromOffsets: source, toOffset: destination)
+        let shown = Set(ordered.map(\.persistentModelID))
+        ordered += cards.filter { !shown.contains($0.persistentModelID) }
         for (position, card) in ordered.enumerated() { card.sortOrder = position }
         try? modelContext.save()
     }
@@ -184,88 +184,57 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(spacing: 12) {
-                    if isEditing {
-                        reorderList
-                    } else {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        HStack(alignment: .top, spacing: 12) {
-                            ForEach(row) { card in
-                                cardView(card)
-                                    .frame(maxWidth: .infinity)
+                // A plain stack: the screen is a handful of steps, and the
+                // shelf's grid is the only lazy thing in it (a lazy list
+                // around a lazy list hung the app once — SongCardRow).
+                VStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        // In Korean whatever the device's region: the
+                        // screen under it is, and 「Saturday, Nov 28」 over
+                        // 「오늘의 시편」 read as another app's line.
+                        Text(Date().formatted(.dateTime.month().day().weekday(.wide)
+                            .locale(Locale(identifier: "ko_KR"))))
+                            .font(.title2.weight(.bold))
+                            .accessibilityAddTraits(.isHeader)
+                        // First on the day of a service and the day
+                        // before; otherwise the last step of 찬양.
+                        TodayServiceStep(place: .first) { selection = .team }
+                    }
+                    .padding(.horizontal, 16)
+
+                    // The same steps on both devices; a wide screen sets
+                    // the Word beside what it leads to, a phone above it.
+                    Group {
+                        if sizeClass == .regular {
+                            HStack(alignment: .top, spacing: 16) {
+                                wordSteps
+                                praiseSteps
                             }
-                            // Keeps a lone narrow card at half width instead
-                            // of stretching across the row.
-                            // Pad a short final row so its cards keep the
-                            // width of a full one instead of stretching.
-                            if !row.contains(where: { $0.kind.isWide }),
-                               row.count < narrowCardsPerRow {
-                                ForEach(0 ..< (narrowCardsPerRow - row.count), id: \.self) { _ in
-                                    Color.clear.frame(maxWidth: .infinity)
-                                }
+                        } else {
+                            VStack(alignment: .leading, spacing: 22) {
+                                wordSteps
+                                praiseSteps
                             }
                         }
                     }
-                    }
+                    .padding(.horizontal, 16)
+
+                    shelf
                 }
-                .padding(.horizontal, 16)
                 .padding(.top, 8)
-
-                Button {
-                    showAddCard = true
-                } label: {
-                    Label("카드 추가", systemImage: "plus")
-                        .font(.subheadline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                }
-                .buttonStyle(.bordered)
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-
-                if isLoadingPlaylist {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("플레이리스트 불러오는 중…").font(.caption).foregroundStyle(.secondary)
-                    }
-                    .padding(.top, 12)
-                }
-                if let playlistError {
-                    Text(playlistError)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 10)
-                }
 
                 FeedEndMarker(refreshedAt: nil, text: "오늘도 평안하세요")
             }
-            .safeAreaInset(edge: .top) { pinnedReading }
             .safeAreaInset(edge: .bottom) { searchBar }
             .bottomChrome()
-            .navigationTitle("홈")
-            // Inline: a large title collapses as you scroll, and with the
-            // 시편 card pinned right under it the two moved against each
-            // other every time the feed was touched.
+            .navigationTitle("오늘")
+            // Inline: the day itself is the large line, in the page.
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(isEditing ? "완료" : "편집") {
-                        if isEditing { renumber() }
-                        isEditing.toggle()
-                    }
-                    .font(.subheadline)
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    // The morning alarm, one tap from where the morning
-                    // starts — filled while it is set.
-                    Button { showAlarm = true } label: {
-                        Image(systemName: alarmOn ? "alarm.fill" : "alarm")
-                    }
-                    .accessibilityLabel(alarmOn ? "아침 알람 켜짐" : "아침 알람")
-                    Button { showAddCard = true } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("카드 추가")
+                // 설정 alone. The alarm is on 오늘의 시편, which it wakes
+                // to; adding and ordering shortcuts are on their shelf.
+                // Four buttons over the screen were more than the screen.
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("설정")
                 }
@@ -306,10 +275,7 @@ struct HomeView: View {
                     await autoFindPsalmVideo()
                 }
             }
-            .task {
-                migrateCardTitles()
-                await autoFindPsalmVideo()
-            }
+            .task { await autoFindPsalmVideo() }
             .alert("시편 듣기", isPresented: $showError, presenting: playlistError) { _ in
                 Button("확인", role: .cancel) { }
             } message: { message in
@@ -326,7 +292,7 @@ struct HomeView: View {
             }
             .task {
                 seedDefaultsIfEmpty()
-                removeObsoleteSearchCards()
+                removeStepCards()
                 // Refresh once a day. "Only when empty" meant a device that
                 // already had videos never picked up new default channels or
                 // the psalm playlist — it would sit stale forever.
@@ -381,116 +347,211 @@ struct HomeView: View {
         .background(Color(.systemBackground).opacity(0.94))
     }
 
-    /// Today's psalm stays put while everything else scrolls under it.
-    ///
-    /// It is the one card that is the same errand every day, and scrolling
-    /// past it to reach a channel meant scrolling back to read. Hidden while
-    /// editing, where the card belongs in the reorder list instead.
-    @ViewBuilder
-    private var pinnedReading: some View {
-        if !isEditing, let card = cards.first(where: { $0.kind == .reading }) {
-            VStack(spacing: 7) {
-                cardView(card)
-                qtPassageBar
-            }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
-                // An explicit colour, not .bar: on device that material
-                // rendered as a black band with the content invisible behind
-                // it, the same way it did in the channel jump bar.
-                .background(Color(.systemBackground))
+    // MARK: - 말씀
+
+    private var wordSteps: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TodaySectionLabel(title: "말씀")
+            psalmStep
+            qtStepBlock
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    // MARK: - Card rendering
-
-    @ViewBuilder
-    private func cardView(_ card: HomeCard) -> some View {
-        ZStack(alignment: .topTrailing) {
-            // The search card's subtitle is the count left, and only it
-            // observes the ledger. Every card used to: each API call of a
-            // feed refresh worked out every card again, on whichever tab
-            // was showing.
-            Group {
-                if card.kind == .search {
-                    QuotaCount { quota in
-                        cardFace(card, subtitle: "\(quota.searchesRemaining)회 남음")
-                    }
-                } else {
-                    cardFace(card, subtitle: subtitle(for: card))
+    /// 오늘의 시편: to read and to hear, one step. They were two cards —
+    /// the psalm and 「시편 듣기」 — of one chapter, and the arrows on the
+    /// one moved the other.
+    private var psalmStep: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                TodayStepTitle(title: "오늘의 시편", symbol: "text.book.closed")
+                if daily.isCurrentRead {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                        .accessibilityLabel("읽음")
                 }
-            }
-            // A tap gesture rather than a Button. Wrapping the card in
-            // `Button { } label: { }` inside this nesting — ZStack in an
-            // HStack in a LazyVStack in a ScrollView that also carries a
-            // safeAreaInset — silently stopped delivering taps; the action
-            // never ran, verified by logging inside it on device.
-            .contentShape(Rectangle())
-            .onTapGesture {
-                #if DEBUG
-                print("[SolaPraise] TAP card=\(card.kindRaw) editing=\(isEditing)")
-                #endif
-                guard !isEditing else { return }
-                open(card)
-            }
-
-            if isEditing {
-                Button {
-                    modelContext.delete(card)
-                    try? modelContext.save()
-                } label: {
-                    Image(systemName: "minus.circle.fill")
-                        .font(.title3)
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, .red)
+                Spacer(minLength: 8)
+                // The morning alarm, on what the morning starts with —
+                // filled while it is set.
+                Button { showAlarm = true } label: {
+                    Image(systemName: alarmOn ? "alarm.fill" : "alarm")
+                        .font(.footnote.weight(.semibold))
+                        .frame(width: 34, height: 30)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(8)
+                .foregroundStyle(.tint)
+                .accessibilityLabel(alarmOn ? "아침 알람 켜짐" : "아침 알람")
+                stepArrow("minus", "앞 편") { daily.setChapter(Psalms.wrap(daily.chapter - 1)) }
+                stepArrow("plus", "다음 편") { daily.setChapter(Psalms.wrap(daily.chapter + 1)) }
+            }
+
+            Text(daily.title(for: daily.translation))
+                .font(.title3.weight(.semibold))
+
+            HStack(spacing: 8) {
+                Button { showReading = true } label: { Label("읽기", systemImage: "book") }
+                    .buttonStyle(TodayActionStyle(prominent: true))
+                Button { listenToPsalm() } label: { Label(psalmListenLabel, systemImage: "headphones") }
+                    .buttonStyle(TodayActionStyle())
+            }
+
+            if let line = psalmAudioNote {
+                Text(line)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .todayStep()
+    }
+
+    /// 「듣기 · 3:12」 with the reading in hand; 「듣기」 before it is.
+    private var psalmListenLabel: String {
+        if let found = psalmAudioVideo {
+            return found.durationSeconds.map { "듣기 · " + ISO8601Duration.format($0) } ?? "듣기"
+        }
+        return isFindingPsalm ? "찾는 중…" : "듣기"
+    }
+
+    /// Said only when the channel was read and has no reading of this
+    /// psalm — rather than implying another tap will produce it for free.
+    private var psalmAudioNote: String? {
+        guard psalmAudioVideo == nil, !isFindingPsalm,
+              attemptedPsalmChannels.contains(psalmChannelId) else { return nil }
+        return "시편 \(daily.chapter)편 낭독이 이 채널에 없습니다. 「듣기」에서 찾아볼 수 있습니다."
+    }
+
+    private func listenToPsalm() {
+        // Without the reading in hand, always the sheet: it reports its
+        // own state, so a tap can never look like nothing happened.
+        guard let video = psalmAudioVideo else {
+            showPsalmSheet = true
+            return
+        }
+        host.play(queue: [PlayableVideo(cached: video)], startIndex: 0)
+    }
+
+    /// − / + and ‹ / ›: a step's own arrows. Buttons, not a Stepper.
+    private func stepArrow(_ symbol: String, _ label: String, enabled: Bool = true,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.caption.weight(.semibold))
+                .frame(width: 34, height: 30)
+                .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.tint)
+        .disabled(!enabled)
+        // Still legible when there is nowhere to go: an arrow faded to
+        // nothing reads as a missing feature rather than an unavailable one.
+        .opacity(enabled ? 1 : 0.45)
+        .accessibilityLabel(label)
+    }
+
+    // MARK: - 찬양
+
+    private var praiseSteps: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TodaySectionLabel(title: "찬양")
+            TodaySongsStep(readings: readings) { selection = .worship }
+            TodayServiceStep(place: .last) { selection = .team }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    /// What is read on the day shown: the psalm, then the 매일성경
+    /// passage — the one its arrows are on, so the songs follow the page.
+    private var readings: [ScriptureReference.Passage] {
+        [ScriptureReference.passage(code: "PSA", chapter: daily.chapter, verses: nil), qtPassageForDay]
+            .compactMap { $0 }
+    }
+
+    // MARK: - 바로가기
+
+    /// The shelf: what the user keeps within reach. Adding and ordering
+    /// are here, with what they add to and order.
+    private var shelf: some View {
+        let shown = shelfCards
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 4) {
+                TodaySectionLabel(title: "바로가기")
+                Spacer(minLength: 8)
+                if !shown.isEmpty || isEditing {
+                    Button(isEditing ? "완료" : "편집") {
+                        if isEditing { renumber() }
+                        isEditing.toggle()
+                    }
+                    .font(.footnote)
+                    .frame(minHeight: 30)
+                }
+                Button { showAddCard = true } label: {
+                    Image(systemName: "plus")
+                        .font(.footnote.weight(.semibold))
+                        .frame(width: 34, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("바로가기 추가")
+            }
+            .padding(.horizontal, 16)
+
+            if isEditing {
+                reorderList
+            } else if shown.isEmpty {
+                Text("자주 여는 채널과 재생목록을 여기에 둡니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+            } else if sizeClass == .regular {
+                // All of them in sight where there is the width.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 14, alignment: .top)],
+                          alignment: .leading, spacing: 14) {
+                    ForEach(shown) { card in tile(card) }
+                }
+                .padding(.horizontal, 16)
+            } else {
+                // One row to slide along: the shelf stays one line high
+                // under the day's way however many it holds.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(shown) { card in tile(card).frame(width: 148) }
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+
+            if isLoadingPlaylist {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("플레이리스트 불러오는 중…").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+            }
+            if let playlistError {
+                Text(playlistError)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 16)
             }
         }
     }
 
-    private func cardFace(_ card: HomeCard, subtitle: String?) -> some View {
-        HomeCardView(
-            card: card,
-            subtitle: subtitle,
-            thumbnailURL: thumbnail(for: card),
-            isRead: card.kind == .reading ? daily.isCurrentRead : false,
-            // Only the 시편 card steps. 시편 듣기 reads the same
-            // `daily.chapter`, so it follows along without a second pair
-            // of buttons competing for the same value.
-            // 시편 steps its chapter, which is the same thing as its
-            // day. A channel card steps through that channel's episodes.
-            onStep: stepper(for: card)
-        )
-    }
-
-    /// Only 오늘의 시편 carries the arrows; everything else follows the day
-    /// they set.
-    private func stepper(for card: HomeCard) -> ((Int) -> Void)? {
-        guard card.kind == .reading else { return nil }
-        return { delta in daily.setChapter(Psalms.wrap(daily.chapter + delta)) }
+    private func tile(_ card: HomeCard) -> some View {
+        ShortcutTile(card: card, subtitle: subtitle(for: card), thumbnailURL: thumbnail(for: card))
+            // A tap gesture rather than a Button: a Button around a card
+            // in this screen's nesting once stopped delivering taps on
+            // device, silently.
+            .onTapGesture { open(card) }
     }
 
     private func subtitle(for card: HomeCard) -> String? {
         switch card.kind {
-        case .reading:
-            return daily.title(for: daily.translation)
-        case .psalmAudio:
-            if let found = psalmAudioVideo {
-                var parts = [found.title]
-                if let secs = found.durationSeconds {
-                    parts.append(ISO8601Duration.format(secs))
-                }
-                return parts.joined(separator: " · ")
-            }
-            if isFindingPsalm { return "찾는 중…" }
-            // After the playlist has been read, a still-missing chapter means
-            // the channel has not published it — say so, rather than implying
-            // another tap will produce it for free.
-            return attemptedPsalmChannels.contains(psalmChannelId)
-                ? "시편 \(daily.chapter)편 · 채널에 없음, 탭하면 검색"
-                : "시편 \(daily.chapter)편 · 탭하면 찾기"
+        // Steps of the way, not shortcuts (shelfCards).
+        case .reading, .psalmAudio, .search:
+            return nil
         case .channel:
             guard let video = latestVideo(for: card) else { return nil }
             // The date is the point of a QT card, so it leads — but it has
@@ -509,20 +570,17 @@ struct HomeView: View {
             guard let day else { return video.title }
             return "\(Self.relativeDay(day)) · \(video.title)"
         case .playlist:
-            return "탭하면 재생"
+            return "재생목록"
         case .video:
-            return "탭하면 재생"
+            return "영상"
         case .topic:
             return card.targetId ?? card.title
-        case .search:
-            return "\(quota.searchesRemaining)회 남음"
         }
     }
 
     private func thumbnail(for card: HomeCard) -> URL? {
         switch card.kind {
         case .channel:    return latestVideo(for: card)?.thumbnailURL
-        case .psalmAudio: return psalmAudioVideo?.thumbnailURL
         case .video:
             return card.targetId.flatMap {
                 URL(string: "https://i.ytimg.com/vi/\($0)/mqdefault.jpg")
@@ -561,102 +619,94 @@ struct HomeView: View {
 
     // MARK: - 매일성경
 
-    /// The day's 매일성경 passage, under 오늘의 시편.
+    /// 매일성경: the day's passage to read, and its QT to hear.
     ///
     /// WHY NOT A READING PLAN: 매일성경 publishes a yearly schedule, and
     /// shipping it would mean a table that is wrong every January and that
     /// nobody remembers to replace. The channel's own episode for the day
     /// already names its passage in the title — "(사사기 16:15-31)" — which
     /// is the same thing the 말씀 hero card reads, costs no network call,
-    /// and cannot drift out of date. It also follows the day stepper, so
-    /// stepping back a day on 오늘의 시편 steps the QT passage with it.
+    /// and cannot drift out of date.
+    ///
+    /// Its arrows are its own: reading ahead in the QT does not move the
+    /// psalm. The songs under 찬양 follow the passage shown here.
+    ///
+    /// There while there is a 매일성경 channel to read it from; without
+    /// one the step is not part of this reader's day.
     @ViewBuilder
-    private var qtPassageBar: some View {
-        if let passage = qtPassageForDay {
-            HStack(spacing: 0) {
-                qtStep(-1, "chevron.left", "전날")
+    private var qtStepBlock: some View {
+        if qtChannelId != nil {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    // Away from today it names the day, since that is then
+                    // the surprising part.
+                    TodayStepTitle(title: qtDayOffset == 0
+                                       ? "매일성경"
+                                       : "매일성경 · " + qtDay.formatted(.dateTime.month().day()
+                                           .locale(Locale(identifier: "ko_KR"))),
+                                   symbol: "book")
+                    Spacer(minLength: 8)
+                    // Back to today in one press once you have wandered off it.
+                    if qtDayOffset != 0 {
+                        Button("오늘") { qtDayOffset = 0 }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.tint)
+                            .frame(minHeight: 30)
+                    }
+                    qtArrow(-1, "chevron.left", "전날")
+                    qtArrow(1, "chevron.right", "다음날")
+                }
 
-                Button { qtPassage = passage } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "book")
-                        // Named, because this is NOT the psalm on the card
-                        // above it — two readings sitting together need to
-                        // say which is which. Away from today it names the
-                        // day instead, since that is then the surprising
-                        // part.
-                        Text(qtDayOffset == 0
-                             ? "매일성경"
-                             : qtDay.formatted(.dateTime.month().day()))
-                            .foregroundStyle(.secondary)
+                if let passage = qtPassageForDay {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(passage.display)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 8, weight: .semibold))
+                            .font(.title3.weight(.semibold))
+                        if let episode = qtEpisodeForDay {
+                            Text(episode.title)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
-                    .font(.caption.weight(.medium))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("매일성경 \(passage.display) 읽기")
-
-                qtStep(1, "chevron.right", "다음날")
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.16))
-            )
-            .foregroundStyle(Color.accentColor)
-            // Back to today in one press once you have wandered off it.
-            .overlay(alignment: .topTrailing) {
-                if qtDayOffset != 0 {
-                    Button("오늘") {
-                        withAnimation(.snappy(duration: 0.2)) { qtDayOffset = 0 }
+                    HStack(spacing: 8) {
+                        Button { qtPassage = passage } label: { Label("본문", systemImage: "book") }
+                            .buttonStyle(TodayActionStyle(prominent: true))
+                            .accessibilityLabel("매일성경 \(passage.display) 읽기")
+                        if let episode = qtEpisodeForDay {
+                            Button {
+                                host.play(queue: [PlayableVideo(cached: episode)], startIndex: 0)
+                            } label: { Label("QT 영상", systemImage: "play.fill") }
+                                .buttonStyle(TodayActionStyle())
+                        }
                     }
-                    .font(.caption2.weight(.semibold))
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(Color.accentColor.opacity(0.22)))
-                    .offset(y: -9)
+                } else {
+                    Text("오늘 본문을 아직 받지 못했습니다. 화면을 당기면 다시 받아 옵니다.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .todayStep()
         }
     }
 
-    /// One step of the 매일성경 day, which moves the passage AND the card.
+    /// One step of the 매일성경 day.
     ///
     /// Steps to the next episode that EXISTS, not to the next calendar day.
     ///
     /// Requiring an episode dated exactly one day either side disabled both
     /// arrows whenever the cache was thin — which is most of the time, since
-    /// it holds a handful of episodes rather than a year — and a disabled
-    /// arrow at low opacity on a tinted bar is one nobody can see. Walking
-    /// the days that are actually in hand means an arrow is offered whenever
-    /// there is anywhere to go, and pressing it always lands on a reading.
-    private func qtStep(_ delta: Int, _ symbol: String, _ label: String) -> some View {
+    /// it holds a handful of episodes rather than a year. Walking the days
+    /// that are actually in hand means an arrow is offered whenever there is
+    /// anywhere to go, and pressing it always lands on a reading.
+    private func qtArrow(_ delta: Int, _ symbol: String, _ label: String) -> some View {
         let target = qtNeighbourDay(delta)
-        return Button {
+        return stepArrow(symbol, "매일성경 \(label)", enabled: target != nil) {
             guard let target else { return }
             let today = Calendar.current.startOfDay(for: Date())
-            let days = Calendar.current.dateComponents([.day], from: today, to: target).day ?? 0
-            withAnimation(.snappy(duration: 0.2)) { qtDayOffset = days }
-        } label: {
-            Image(systemName: symbol)
-                .font(.caption.weight(.semibold))
-                // A fixed tap target, NOT maxHeight: .infinity — inside the
-                // pinned block that has the whole screen to grow into, the
-                // greedy height took it and the bar became a tinted slab
-                // down the page.
-                .frame(width: 36, height: 30)
-                .contentShape(Rectangle())
+            qtDayOffset = Calendar.current.dateComponents([.day], from: today, to: target).day ?? 0
         }
-        .buttonStyle(.plain)
-        .disabled(target == nil)
-        // Still legible when there is nowhere to go: an arrow faded to
-        // nothing reads as a missing feature rather than an unavailable one.
-        .opacity(target == nil ? 0.45 : 1)
-        .accessibilityLabel("매일성경 \(label)")
     }
 
     /// The days the cached 매일성경 readings are for, in order.
@@ -777,8 +827,8 @@ struct HomeView: View {
         // day it is for; nothing else in the feed does.
         // TODAY, unless a caller names a day.
         //
-        // This used to be today + `dayOffset`, and `dayOffset` is derived
-        // from the PSALM — `daily.chapter - scheduledChapter()`. So anyone
+        // This used to be today + a day offset derived from the PSALM —
+        // `daily.chapter - scheduledChapter()`. So anyone
         // whose psalm reading had drifted from the schedule, by pressing the
         // 시편 card's arrows or simply by being a few days behind, had every
         // channel card silently asking for a different day: 모닝워십 showed a
@@ -836,49 +886,19 @@ struct HomeView: View {
         return Calendar.current.date(byAdding: .day, value: qtDayOffset, to: today) ?? today
     }
 
-    /// How far back the whole screen is looking, in days.
-    ///
-    /// One control, not three. The psalm chapter advances a day at a time, so
-    /// the distance between the chapter on screen and today's is exactly the
-    /// number of days stepped — which means 시편 듣기 and the QT cards can
-    /// follow it without a stepper of their own. Three sets of arrows that
-    /// each moved a different card was the confusing part, not the stepping.
-    /// How far the psalm reading has drifted from the schedule.
-    ///
-    /// NOT a day offset for anything else. It once moved every channel card
-    /// too — see `episode(fromChannel:on:needingPassage:)` for why that was
-    /// wrong — and now only the psalm's own card reads it.
-    private var dayOffset: Int {
-        let today = DailyReading.scheduledChapter()
-        var delta = daily.chapter - today
-        // Psalms wrap at 150, so a small step near the boundary must not read
-        // as a 149-day jump.
-        if delta > 75 { delta -= Psalms.chapterCount }
-        if delta < -75 { delta += Psalms.chapterCount }
-        return delta
-    }
-
     // MARK: - Actions
 
     private func open(_ card: HomeCard) {
         switch card.kind {
-        case .reading:
-            showReading = true
+        // Steps of the way, never on the shelf (shelfCards).
+        case .reading, .psalmAudio, .search:
+            break
 
         case .channel:
             // Straight into today's episode — that is the whole point of a
-            // QT card. The rest of the channel is one tab away.
+            // channel on the shelf. The rest of the channel is one tab away.
             guard let video = latestVideo(for: card) else {
                 selection = .word
-                return
-            }
-            host.play(queue: [PlayableVideo(cached: video)], startIndex: 0)
-
-        case .psalmAudio:
-            // Always open the sheet: it reports its own state, so a tap can
-            // never look like nothing happened.
-            guard let video = psalmAudioVideo else {
-                showPsalmSheet = true
                 return
             }
             host.play(queue: [PlayableVideo(cached: video)], startIndex: 0)
@@ -896,11 +916,6 @@ struct HomeView: View {
             // matches appear immediately and the 100-unit call stays a
             // deliberate second tap.
             searchQuery = card.targetId ?? card.title
-            showSearch = true
-
-        case .search:
-            // Stay on Home — the sheet opens with the keyboard already up.
-            searchQuery = ""
             showSearch = true
         }
     }
@@ -1025,29 +1040,27 @@ struct HomeView: View {
 
     // MARK: - Defaults
 
-    /// First run gets a usable screen rather than an empty one: today's psalm,
-    /// a card per Word channel, and search.
-    /// Removes a 검색 card left over from before the pinned bottom search bar
-    /// existed — it would otherwise sit there duplicating the bar forever,
-    /// since seeding only runs when the card list is empty.
-    private func removeObsoleteSearchCards() {
-        let stale = cards.filter { $0.kind == .search }
+    /// Removes the cards that are steps of the way now — 오늘의 시편 and
+    /// 시편 듣기 — and a 검색 card from before the bar under the screen:
+    /// none is drawn any more, and a card nobody can see cannot be
+    /// removed by hand either.
+    private func removeStepCards() {
+        let stale = cards.filter { [.reading, .psalmAudio, .search].contains($0.kind) }
         guard !stale.isEmpty else { return }
         for card in stale { modelContext.delete(card) }
         try? modelContext.save()
     }
 
-    /// Renames a card created before the title changed, so an existing home
-    /// screen does not keep the old one forever.
-    private func migrateCardTitles() {
-        var changed = false
-        for card in cards where card.kind == .reading && card.title == "시편" {
-            card.title = "오늘의 시편"
-            changed = true
-        }
-        if changed { try? modelContext.save() }
-    }
+    /// Whether this device's shelf was ever filled: the defaults go in
+    /// once. "While there are no cards" was the rule, and the psalm's own
+    /// card kept the list from ever being empty; with that card gone, a
+    /// shelf the user emptied on purpose would fill itself again at the
+    /// next launch.
+    private static let shelfSeededKey = "home.shelfSeeded"
 
+    /// First run gets a shelf with something on it rather than an empty
+    /// one: the 매일성경 channel — the one the 매일성경 step reads — the
+    /// church's, and the team's 콘티.
     private func seedDefaultsIfEmpty() {
         #if DEBUG
         print("[SolaPraise] home seeding: existing cards=\(cards.count) channels=\(channels.count)")
@@ -1055,6 +1068,10 @@ struct HomeView: View {
             print("[SolaPraise]   card kind=\(c.kindRaw) title=\(c.title) target=\(c.targetId ?? "-")")
         }
         #endif
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: Self.shelfSeededKey) else { return }
+        defaults.set(true, forKey: Self.shelfSeededKey)
+        // A device with cards from before the key has its shelf already.
         guard cards.isEmpty else { return }
 
         var order = 0
@@ -1063,8 +1080,6 @@ struct HomeView: View {
             order += 1
         }
 
-        add(.reading, "오늘의 시편")
-        add(.psalmAudio, "시편 듣기", target: DefaultChannels.psalmAudioChannelId)
         add(.channel, "매일성경 QT", target: "UCroCQn7T3UZsE8N5oyaIP1w")
         add(.channel, "⛪ 코너스톤교회", target: "UCr1z2X_zyeC8GMbLv4swMVA")
         add(.playlist, "CCC 찬양콘티", target: "PLAMZz0bkBBUA")

@@ -2,21 +2,27 @@
 //  HomeCardModels.swift
 //  SolaPraise
 //
-//  The home screen is a user-owned list of cards, not a fixed layout.
-//  Each card points at one concrete thing — today's psalm, a specific
-//  channel's newest upload, a specific playlist, or search — so the first
-//  screen stays exactly as short as the user wants it.
+//  The shortcuts on the 오늘 screen's shelf: a user-owned list. Each
+//  points at one concrete thing — a specific channel's episode for the
+//  day, a specific playlist, a video, a search kept — so the shelf stays
+//  exactly as short as the user wants it.
+//
+//  The screen itself is not this list any more: it is the day's way
+//  from the Word to praise (HomeView), and the shelf sits under it.
+//  오늘의 시편, 시편 듣기 and 검색 were cards once and are steps of that
+//  way now; their kinds stay so that a card saved by an older build
+//  still reads, and HomeView removes it.
 //
 
 import Foundation
 import SwiftData
 
 enum HomeCardKind: String, Codable, CaseIterable, Identifiable {
-    case reading      // 시편 — today's psalm
-    case channel      // newest upload from one whitelisted channel
+    case reading      // (a step now) 시편 — today's psalm
+    case channel      // one whitelisted channel's episode for the day
     case playlist     // one YouTube playlist, tap to play
-    case search       // jump to search
-    case psalmAudio   // 공동체성경읽기's reading of today's psalm, for the car
+    case search       // (the bar under the screen now) jump to search
+    case psalmAudio   // (a step now) a reading of today's psalm, for the car
     // ── User-made cards ──────────────────────────────────────
     case video        // one pasted YouTube link, tap to play
     case topic        // a saved search term, tap to run it
@@ -32,14 +38,6 @@ enum HomeCardKind: String, Codable, CaseIterable, Identifiable {
         case .psalmAudio: return "headphones"
         case .video:      return "play.circle"
         case .topic:      return "text.magnifyingglass"
-        }
-    }
-
-    /// Reading gets the hero slot; the rest sit two-up.
-    var isWide: Bool {
-        switch self {
-        case .reading, .search: return true
-        case .channel, .playlist, .psalmAudio, .video, .topic: return false
         }
     }
 }
