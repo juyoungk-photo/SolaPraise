@@ -259,6 +259,9 @@ struct WatchScreen: View {
             hasExternalInput = AudioEngine.hasExternalInput
             host.onAdvance = { advance() }
             host.onClose = { finishAndClose() }
+            #if DEBUG
+            Task { await runMarkStartHarness() }
+            #endif
             host.onFindAlternate = { await findPlayableAlternate() }
         }
         // Plugging an interface in mid-video should make the button appear.
@@ -839,6 +842,97 @@ struct WatchScreen: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
+    /// 「여기부터」: marks where this song begins — the place playing now —
+    /// in a video that holds more than the song: a set, a medley, a long
+    /// introduction. Shown as 「4:58부터」 once marked; from then 담아 두기
+    /// and 콘티에 추가 take the place with the video, and a song already
+    /// kept as this video follows the mark.
+    ///
+    /// A button of its own, pressed at the moment — not a choice inside
+    /// 콘티에 추가: by the time a menu is open and a service picked, the
+    /// place has gone by. Third in the row, where it is on the screen of
+    /// an iPhone without scrolling, after the two it serves (user,
+    /// 2026-11-28: 「타임스탬프가 포함된 이 앱의 플레이리스트」).
+    @ViewBuilder
+    private func startButton(_ current: PlayableVideo) -> some View {
+        if let start = current.start {
+            Menu {
+                Button { markStart(at: player.currentTime, of: current) } label: {
+                    Label("지금 위치로 다시 표시", systemImage: "flag")
+                }
+                Button(role: .destructive) { markStart(at: nil, of: current) } label: {
+                    Label("표시 지우기 — 처음부터", systemImage: "flag.slash")
+                }
+            } label: {
+                Label("\(YouTubeID.clockText(start))부터", systemImage: "flag.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityLabel("시작 위치 \(YouTubeID.clockText(start)) — 바꾸기")
+        } else {
+            Button { markStart(at: player.currentTime, of: current) } label: {
+                Label("여기부터", systemImage: "flag")
+            }
+            .buttonStyle(.bordered)
+            .accessibilityLabel("지금 위치를 이 곡의 시작으로 표시")
+        }
+    }
+
+    /// 담아 두기, and back out of it: this video as the song's version,
+    /// with where it begins when a place is marked or its link named one.
+    private func keep(_ current: PlayableVideo) {
+        let song = draftTitle(current)
+        let kept = draft.contains(song)
+        draft.toggle(song, video: current.id, start: current.start)
+        Toast.shared.show(kept ? "담아 둔 곡에서 뺐습니다"
+                          : "「\(song)」 담아 두었습니다"
+                            + (current.start.map { " · \(YouTubeID.clockText($0))부터" } ?? ""),
+                          symbol: kept ? "tray" : "tray.and.arrow.down.fill")
+    }
+
+    #if DEBUG
+    /// -uiTestMarkStart N: 「여기부터」 at N seconds, 담아 두기, the song
+    /// into the first coming service this person plays in, then the
+    /// player closed so the tab under it shows (DebugHarness.markStartAt).
+    private func runMarkStartHarness() async {
+        guard let at = DebugHarness.markStartAt else { return }
+        while player.currentTime < Double(at) {
+            try? await Task.sleep(for: .milliseconds(300))
+            if Task.isCancelled { return }
+        }
+        guard let playing = current else { return }
+        markStart(at: player.currentTime, of: playing)
+        try? await Task.sleep(for: .seconds(2))
+        guard let marked = current else { return }
+        print("[Harness] marked \(marked.id) from \(marked.start ?? 0)s")
+        keep(marked)
+        if let service = team.upcomingForConti.first(where: team.mayEditConti), let sheetId = TeamSheetSource.current {
+            let result = await team.appendSong(title: searchTitle(marked), videoId: marked.id, key: nil,
+                                               channel: marked.channelTitle, start: marked.start,
+                                               to: service, sheetId: sheetId)
+            print("[Harness] 콘티에 추가: \(result)")
+        }
+        try? await Task.sleep(for: .seconds(4))
+        host.close()
+    }
+    #endif
+
+    private func markStart(at position: Double?, of current: PlayableVideo) {
+        let seconds = position.map { Int($0) }
+        if let seconds, seconds < 1 {
+            Toast.shared.show("곡이 시작되는 곳에서 눌러 주세요", symbol: "flag", tint: .secondary)
+            return
+        }
+        host.markStart(seconds)
+        // A song already kept as this video begins where it is now marked.
+        draft.setStart(seconds, for: draftTitle(current), video: current.id)
+        if let seconds {
+            Toast.shared.show("이 곡은 \(YouTubeID.clockText(seconds))부터 — 담아 두기·콘티에 함께 들어갑니다",
+                              symbol: "flag.fill")
+        } else {
+            Toast.shared.show("시작 위치 표시를 지웠습니다", symbol: "flag.slash")
+        }
+    }
+
     private var actionButtons: some View {
         HStack(spacing: 10) {
             // 담아 두기 first (user, 2026-11-20): one's own list, kept on
@@ -848,11 +942,7 @@ struct WatchScreen: View {
             if showsChordButton, let current {
                 let song = draftTitle(current)
                 let kept = draft.contains(song)
-                Button {
-                    draft.toggle(song, video: current.id)
-                    Toast.shared.show(kept ? "담아 둔 곡에서 뺐습니다" : "「\(song)」 담아 두었습니다",
-                                      symbol: kept ? "tray" : "tray.and.arrow.down.fill")
-                } label: {
+                Button { keep(current) } label: {
                     Label(kept ? "담아 둠" : "담아 두기",
                           systemImage: kept ? "checkmark.circle.fill" : "tray.and.arrow.down")
                 }
@@ -877,6 +967,8 @@ struct WatchScreen: View {
                     Label("콘티에 추가", systemImage: "calendar.badge.plus")
                 }
                 .buttonStyle(.bordered)
+
+                startButton(current)
             }
 
             Button {

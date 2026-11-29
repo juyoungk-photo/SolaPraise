@@ -345,6 +345,16 @@ final class PlayerHost: ObservableObject {
     /// player showed that short title and 「게시일 정보 없음」 where a
     /// video from the feed shows the clip's title, channel, date and views.
     /// Filled in place: the same video, so nothing reloads or restarts.
+    /// 「여기부터」: where the song playing begins, marked while listening
+    /// — nil takes the mark off. It is the song's own place from then on:
+    /// 처음부터 and 한 곡 반복 go there, and 담아 두기 and 콘티에 추가
+    /// take it with the video (PlayableVideo.start).
+    func markStart(_ seconds: Int?) {
+        guard queue.indices.contains(index) else { return }
+        queue[index].start = seconds.flatMap { $0 > 0 ? $0 : nil }
+        played[queue[index].id] = queue[index]
+    }
+
     func fillDetails(_ found: [PlayableVideo]) {
         let byId = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var changed = false

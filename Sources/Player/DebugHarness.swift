@@ -282,6 +282,20 @@ enum DebugHarness {
     /// looking at was the one that could not be looked at.
     static var seedTeam: Bool { args.contains("-uiTestTeam") }
 
+    /// The player's 「여기부터」 pressed once the song has played this many
+    /// seconds, then 담아 두기, then the song into the first coming
+    /// service, then the player closed — the chain the mark connects, for
+    /// a simulator nobody is there to tap (with -uiTestTeam -uiTestDock):
+    ///   -uiTestMarkStart 20
+    static var markStartAt: Int? {
+        guard let i = args.firstIndex(of: "-uiTestMarkStart"), i + 1 < args.count else { return nil }
+        return Int(args[i + 1])
+    }
+
+    /// 담아 둔 곡 played as 찬양's 「담아 둔 곡 이어 듣기」 plays it, once
+    /// the tab is up: -uiTestPlayDraft
+    static var playsDraft: Bool { args.contains("-uiTestPlayDraft") }
+
     static var initialTab: String? {
         guard let i = args.firstIndex(of: "-uiTestTab"), i + 1 < args.count else { return nil }
         return args[i + 1]

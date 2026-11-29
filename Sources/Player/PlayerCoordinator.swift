@@ -226,7 +226,12 @@ final class PlayerCoordinator: NSObject, ObservableObject {
             // A song that begins part-way: picked up there when the page
             // says `ready`, as a page built again is (Resume).
             let start = startOf?(videoId) ?? 0
-            if start > 0 { resume = Resume(at: start, playing: autoplay) }
+            if start > 0 {
+                resume = Resume(at: start, playing: autoplay)
+                #if DEBUG
+                print("[FocusPlayer] page for \(videoId) from \(Int(start))s")
+                #endif
+            }
             serve(videoId: videoId)
             watchForSilentFailure(videoId: videoId)
         } else {

@@ -238,6 +238,13 @@ struct WorshipFeedView: View {
                        let chosen = SongIndex.Built.Lens(rawValue: DebugHarness.args[i + 1]) { lens = chosen }
                     // -uiTestSongMap: the 카탈로그 lens (Song Map's place).
                     if DebugHarness.args.contains("-uiTestSongMap") { lens = .catalog }
+                    // -uiTestPlayDraft: 담아 둔 곡 이어 듣기, as its bar plays it.
+                    if DebugHarness.playsDraft {
+                        Task {
+                            try? await Task.sleep(for: .seconds(6))
+                            playDraft(draft.entries(in: songIndex.built))
+                        }
+                    }
                     // -uiTestSettle: 「주제·빠르기 정하기」 open.
                     if DebugHarness.args.contains("-uiTestSettle") { showSettle = true }
                 }
@@ -1318,9 +1325,7 @@ struct WorshipFeedView: View {
 
     /// 담아 둔 곡, each in the version picked when it was kept.
     private func playDraft(_ entries: [SongIndex.Entry]) {
-        let queue = entries.compactMap { entry in
-            (draft.video(for: entry.title) ?? entry.videos.first).map { songIndex.playable($0, title: entry.title) }
-        }
+        let queue = entries.compactMap { draft.playable($0, in: songIndex) }
         guard !queue.isEmpty else { showsFlow = true; return }
         host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
     }

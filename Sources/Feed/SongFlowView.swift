@@ -112,10 +112,10 @@ struct SongFlowView: View {
                         Button {
                             // The version picked when it was kept (player,
                             // song page), else the newest.
+                            // … from the place marked in it (SongDraft.playable).
                             let queue = songs.compactMap { entry -> PlayableVideo? in
-                                let id = source == .draft ? draft.video(for: entry.title) ?? entry.videos.first
-                                                          : entry.videos.first
-                                return id.map { store.playable($0, title: entry.title) }
+                                source == .draft ? draft.playable(entry, in: store)
+                                                 : entry.videos.first.map { store.playable($0, title: entry.title) }
                             }
                             host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
                         } label: { Label("이어 듣기", systemImage: "play.fill") }
@@ -176,6 +176,10 @@ struct SongFlowView: View {
                             SongTag(text: entry.tempo?.rawValue ?? "빠르기 ?", tint: entry.tempo?.tint ?? .secondary)
                             ForEach(entry.themes.prefix(2), id: \.self) {
                                 SongTag(text: $0, suggested: !entry.statedThemes.contains($0))
+                            }
+                            // Kept from a place in its video (player's 「여기부터」).
+                            if source == .draft, let start = draft.start(for: entry.title) {
+                                SongTag(text: "\(YouTubeID.clockText(start))부터", tint: .accentColor)
                             }
                         }
                     }

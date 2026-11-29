@@ -459,18 +459,39 @@ final class SongDraft: ObservableObject {
     @Published private(set) var videos: [String: String] =
         UserDefaults.standard.dictionary(forKey: SongDraft.videosKey) as? [String: String] ?? [:]
 
+    private static let startsKey = "songs.draft.starts"
+
+    /// Where a song begins in the version it was picked as, in seconds,
+    /// by song — the place marked in the player (「여기부터」) or the one
+    /// its link named. Only beside a picked version: a place belongs to
+    /// one video. It is what makes this list a playlist YouTube's cannot
+    /// be: a song is a video and a place in it (user, 2026-11-28).
+    @Published private(set) var starts: [String: Int] =
+        UserDefaults.standard.dictionary(forKey: SongDraft.startsKey) as? [String: Int] ?? [:]
+
     func contains(_ title: String) -> Bool {
         titles.contains { PlanSongTitle.sameSong($0, title) }
     }
 
+    /// The title as it is kept, for one that names the same song.
+    private func kept(_ title: String) -> String? {
+        titles.first { PlanSongTitle.sameSong($0, title) }
+    }
+
     /// - video: the version picked, when the person picked one.
-    func toggle(_ title: String, video: String? = nil) {
+    /// - start: where the song begins in that version, when it is not the
+    ///   start.
+    func toggle(_ title: String, video: String? = nil, start: Int? = nil) {
         if let index = titles.firstIndex(where: { PlanSongTitle.sameSong($0, title) }) {
             videos[SongIndex.identity(titles[index])] = nil
+            starts[SongIndex.identity(titles[index])] = nil
             titles.remove(at: index)
         } else {
             titles.append(title)
-            if let video { videos[SongIndex.identity(title)] = video }
+            if let video {
+                videos[SongIndex.identity(title)] = video
+                if let start, start > 0 { starts[SongIndex.identity(title)] = start }
+            }
         }
         save()
     }
@@ -478,6 +499,31 @@ final class SongDraft: ObservableObject {
     /// The version this song was picked as, if one was.
     func video(for title: String) -> String? {
         videos[SongIndex.identity(title)]
+    }
+
+    /// Where the song begins in its picked version; nil for the start.
+    func start(for title: String) -> Int? {
+        video(for: title) == nil ? nil : starts[SongIndex.identity(title)]
+    }
+
+    /// The place marked in the player after the song was kept: the kept
+    /// song follows it, when it was kept as this video. Nil clears it.
+    func setStart(_ start: Int?, for title: String, video: String) {
+        guard let kept = kept(title), videos[SongIndex.identity(kept)] == video else { return }
+        starts[SongIndex.identity(kept)] = start.flatMap { $0 > 0 ? $0 : nil }
+        save()
+    }
+
+    /// The song as it was kept, for the player: the version picked, from
+    /// the place marked in it — else the index's first, from its start.
+    /// One answer for every 「이어 듣기」 of this list.
+    func playable(_ entry: SongIndex.Entry, in store: SongIndexStore) -> PlayableVideo? {
+        guard let picked = video(for: entry.title) else {
+            return entry.videos.first.map { store.playable($0, title: entry.title) }
+        }
+        var video = store.playable(picked, title: entry.title)
+        video.start = start(for: entry.title)
+        return video
     }
 
     func insert(_ title: String, at index: Int) {
@@ -492,7 +538,10 @@ final class SongDraft: ObservableObject {
     }
 
     func remove(at offsets: IndexSet) {
-        for index in offsets where titles.indices.contains(index) { videos[SongIndex.identity(titles[index])] = nil }
+        for index in offsets where titles.indices.contains(index) {
+            videos[SongIndex.identity(titles[index])] = nil
+            starts[SongIndex.identity(titles[index])] = nil
+        }
         titles.remove(atOffsets: offsets)
         save()
     }
@@ -500,12 +549,14 @@ final class SongDraft: ObservableObject {
     func clear() {
         titles = []
         videos = [:]
+        starts = [:]
         save()
     }
 
     private func save() {
         UserDefaults.standard.set(titles, forKey: Self.key)
         UserDefaults.standard.set(videos, forKey: Self.videosKey)
+        UserDefaults.standard.set(starts, forKey: Self.startsKey)
     }
 
     /// The draft as entries; a title the index no longer has stands alone.

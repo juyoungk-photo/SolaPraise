@@ -85,7 +85,8 @@ struct AddToServiceMenu<Label: View>: View {
         // an add with no visible result was being made again and again.
         switch result {
         case .added:
-            Toast.shared.show("\(name) 콘티에 추가했습니다")
+            Toast.shared.show("\(name) 콘티에 추가했습니다"
+                              + (start.flatMap { $0 > 0 ? " · \(YouTubeID.clockText($0))부터" : nil } ?? ""))
         case .alreadyThere:
             Toast.shared.show("이미 \(name) 콘티에 있습니다",
                               symbol: "info.circle.fill", tint: .blue)
@@ -180,7 +181,9 @@ struct AddSongsToServiceSheet: View {
                                         if there {
                                             Text("이미 이 콘티에 있음").font(.dense(.caption)).foregroundStyle(.secondary)
                                         } else if draft.video(for: entry.title) != nil {
-                                            Text("고른 영상으로").font(.dense(.caption)).foregroundStyle(.secondary)
+                                            Text("고른 영상으로"
+                                                 + (draft.start(for: entry.title).map { " · \(YouTubeID.clockText($0))부터" } ?? ""))
+                                                .font(.dense(.caption)).foregroundStyle(.secondary)
                                         }
                                     }
                                 }
@@ -241,6 +244,8 @@ struct AddSongsToServiceSheet: View {
             let result = await team.appendSong(
                 title: entry.title, videoId: video, key: entry.key?.name,
                 channel: video.flatMap { SongIndexStore.shared.videos[$0]?.channel },
+                // The place marked in the picked version (SongDraft.start).
+                start: draft.start(for: entry.title),
                 to: service, sheetId: sheetId)
             switch result {
             case .added: added += 1
