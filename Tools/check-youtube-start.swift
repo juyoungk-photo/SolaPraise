@@ -24,8 +24,8 @@ import Foundation
 struct CheckYouTubeStart {
     static func main() {
         var failures = 0
-        func expect<T: Equatable>(_ got: T, _ want: T, _ message: String) {
-            if got != want { failures += 1; print("FAIL: \(message): got \(got), want \(want)") }
+        func expect<T: Equatable>(_ got: T?, _ want: T?, _ message: String) {
+            if got != want { failures += 1; print("FAIL: \(message): got \(String(describing: got)), want \(String(describing: want))") }
         }
 
         // The link as it is shared from the app, part-way through.
@@ -64,6 +64,30 @@ struct CheckYouTubeStart {
                "https://www.youtube.com/watch?v=AAAAAAAAAAA", "no place: the plain link")
         expect(YouTubeID.watchURL("AAAAAAAAAAA", start: 0)?.absoluteString,
                "https://www.youtube.com/watch?v=AAAAAAAAAAA", "zero: the plain link")
+
+        // Where it stops — not common, and only after where it begins.
+        expect(YouTubeID.end("https://www.youtube.com/watch?v=AAAAAAAAAAA&t=298s&end=370"), 370, "end after t")
+        expect(YouTubeID.start("https://www.youtube.com/watch?v=AAAAAAAAAAA&t=298s&end=370"), 298, "t beside an end")
+        expect(YouTubeID.end("https://www.youtube.com/embed/AAAAAAAAAAA?start=90&end=2m30s"), 150, "embed's end, as a clock")
+        expect(YouTubeID.end("https://youtu.be/AAAAAAAAAAA?end=45"), 45, "an end alone")
+        expect(YouTubeID.end("https://youtu.be/AAAAAAAAAAA?t=298"), nil, "no end")
+        expect(YouTubeID.end("https://youtu.be/AAAAAAAAAAA?t=298&end=298"), nil, "an end at the start is none")
+        expect(YouTubeID.end("https://youtu.be/AAAAAAAAAAA?t=298&end=120"), nil, "an end before the start is none")
+        expect(YouTubeID.end("https://example.com/page?end=45"), nil, "not a YouTube link's end")
+        let span = YouTubeID.watchURL("AAAAAAAAAAA", start: 298, end: 370)?.absoluteString ?? ""
+        expect(YouTubeID.start(span), 298, "a written span's start")
+        expect(YouTubeID.end(span), 370, "a written span's end")
+        expect(YouTubeID.parse(span), "AAAAAAAAAAA", "a written span's video")
+        let endOnly = YouTubeID.watchURL("AAAAAAAAAAA", start: nil, end: 45)?.absoluteString ?? ""
+        expect(YouTubeID.start(endOnly), nil, "an end alone written: no start")
+        expect(YouTubeID.end(endOnly), 45, "an end alone written and read back")
+        expect(YouTubeID.watchURL("AAAAAAAAAAA", start: 298, end: 100)?.absoluteString,
+               "https://www.youtube.com/watch?v=AAAAAAAAAAA&t=298s", "an end before the start is not written")
+        expect(YouTubeID.spanText(start: 298, end: nil), "4:58부터", "a start, said")
+        expect(YouTubeID.spanText(start: 298, end: 370), "4:58–6:10", "a span, said")
+        expect(YouTubeID.spanText(start: nil, end: 45), "0:45까지", "an end alone, said")
+        expect(YouTubeID.spanText(start: nil, end: nil), nil, "the whole video: nothing to say")
+        expect(YouTubeID.spanText(start: 0, end: nil), nil, "zero is the whole video")
 
         // As a person reads it.
         expect(YouTubeID.clockText(298), "4:58", "minutes")

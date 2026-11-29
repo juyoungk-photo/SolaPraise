@@ -127,8 +127,11 @@ enum TeamSampleData {
             PlanItem(order: 3, kind: .song, title: "나의 믿음 주께 있네",
                      minutes: 5, person: "주영", key: "D",
                      // Linked part-way into a long medley: it plays from
-                     // 4:58 and its row says 「4:58부터」 (PlanItem.startSeconds).
-                     url: YouTubeID.watchURL("Xsnhus5FkKw", start: 298), notes: "1절만 · 헌금찬양 · 헌금기도: 홍길동 형제님 · 진행: I(8마디) V1 C V2 C | B(도돌이) C×2 O(key 그대로)", row: 4),
+                     // 4:58 and its row says 「4:58부터」 (PlanItem.startSeconds)
+                     // — or, with -uiTestSongEnd N, to N seconds after:
+                     // 「4:58–5:08」, and the queue goes on from there.
+                     url: YouTubeID.watchURL("Xsnhus5FkKw", start: 298,
+                                             end: DebugHarness.sampleSongEnd.map { 298 + $0 }), notes: "1절만 · 헌금찬양 · 헌금기도: 홍길동 형제님 · 진행: I(8마디) V1 C V2 C | B(도돌이) C×2 O(key 그대로)", row: 4),
             PlanItem(order: 4, kind: .prayer, title: "대표기도", minutes: 4,
                      person: "민수", key: nil, url: nil, notes: nil, row: 5),
             PlanItem(order: 5, kind: .sermon, title: "설교", minutes: 35,

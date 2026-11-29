@@ -292,6 +292,27 @@ enum DebugHarness {
         return Int(args[i + 1])
     }
 
+    /// With -uiTestMarkStart: 「여기까지」 pressed too, once the song has
+    /// played this far, before it is kept and added: -uiTestMarkEnd 28
+    static var markEndAt: Int? {
+        guard let i = args.firstIndex(of: "-uiTestMarkEnd"), i + 1 < args.count else { return nil }
+        return Int(args[i + 1])
+    }
+
+    /// The sample 순서's song that begins part-way stops this many seconds
+    /// later (with -uiTestTeam): -uiTestSongEnd 10
+    static var sampleSongEnd: Int? {
+        guard let i = args.firstIndex(of: "-uiTestSongEnd"), i + 1 < args.count else { return nil }
+        return Int(args[i + 1])
+    }
+
+    /// -uiTestPlayWeek N: 이번 주 찬양 played from its Nth song (1-based)
+    /// once 찬양 is up, as its chip plays it.
+    static var playsWeekFrom: Int? {
+        guard let i = args.firstIndex(of: "-uiTestPlayWeek"), i + 1 < args.count else { return nil }
+        return Int(args[i + 1])
+    }
+
     /// 담아 둔 곡 played as 찬양's 「담아 둔 곡 이어 듣기」 plays it, once
     /// the tab is up: -uiTestPlayDraft
     static var playsDraft: Bool { args.contains("-uiTestPlayDraft") }

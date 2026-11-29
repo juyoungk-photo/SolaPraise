@@ -1711,7 +1711,8 @@ struct ServicePrepView: View {
             let start = songs.firstIndex { $0.id == item.id } ?? 0
             host.play(queue: songs.compactMap(\.playable), startIndex: start, purpose: .worship, curated: true)
         } else {
-            host.play(queue: [PlayableVideo(id: id, title: item.title, start: item.startSeconds)], startIndex: 0)
+            host.play(queue: [PlayableVideo(id: id, title: item.title, start: item.startSeconds,
+                                            end: item.endSeconds)], startIndex: 0)
         }
     }
 
@@ -1755,10 +1756,11 @@ struct ServicePrepView: View {
                     // 곡 정보, which the title opens.
                     Text("\(Text(parts.title).font(.subheadline.weight(.medium)))\(key)\(songRole(item))\(toConfirmMark(item))\(lastWeekMark(item, in: service))")
                         .fixedSize(horizontal: false, vertical: true)
-                    // 「4:58부터」: its link begins part-way into the video.
+                    // 「4:58부터」, 「4:58–6:10」: its link is a part of the video.
+                    let span = YouTubeID.spanText(start: item.startSeconds, end: item.endSeconds)
                     let details = songDetails(person: item.person,
                                               details: (parts.hymn.map { ["찬송가 \($0)장"] } ?? []) + parts.meta
-                                                  + (item.startSeconds.map { ["\(YouTubeID.clockText($0))부터"] } ?? []))
+                                                  + (span.map { [$0] } ?? []))
                     if let details { details.font(.caption2).lineLimit(1) }
                 } else {
                     Text(item.title).font(.subheadline)

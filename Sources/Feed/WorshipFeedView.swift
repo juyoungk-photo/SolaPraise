@@ -238,6 +238,13 @@ struct WorshipFeedView: View {
                        let chosen = SongIndex.Built.Lens(rawValue: DebugHarness.args[i + 1]) { lens = chosen }
                     // -uiTestSongMap: the 카탈로그 lens (Song Map's place).
                     if DebugHarness.args.contains("-uiTestSongMap") { lens = .catalog }
+                    // -uiTestPlayWeek 2: 이번 주 찬양 from its second song.
+                    if let from = DebugHarness.playsWeekFrom {
+                        Task {
+                            try? await Task.sleep(for: .seconds(4))
+                            if let next = nextSet { playSet(next.songs, from: from - 1) }
+                        }
+                    }
                     // -uiTestPlayDraft: 담아 둔 곡 이어 듣기, as its bar plays it.
                     if DebugHarness.playsDraft {
                         Task {

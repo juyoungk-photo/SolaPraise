@@ -469,6 +469,12 @@ final class SongDraft: ObservableObject {
     @Published private(set) var starts: [String: Int] =
         UserDefaults.standard.dictionary(forKey: SongDraft.startsKey) as? [String: Int] ?? [:]
 
+    private static let endsKey = "songs.draft.ends"
+
+    /// Where it stops in that version, for the few that have an end.
+    @Published private(set) var ends: [String: Int] =
+        UserDefaults.standard.dictionary(forKey: SongDraft.endsKey) as? [String: Int] ?? [:]
+
     func contains(_ title: String) -> Bool {
         titles.contains { PlanSongTitle.sameSong($0, title) }
     }
@@ -481,16 +487,19 @@ final class SongDraft: ObservableObject {
     /// - video: the version picked, when the person picked one.
     /// - start: where the song begins in that version, when it is not the
     ///   start.
-    func toggle(_ title: String, video: String? = nil, start: Int? = nil) {
+    /// - end: where it stops there, when it has an end.
+    func toggle(_ title: String, video: String? = nil, start: Int? = nil, end: Int? = nil) {
         if let index = titles.firstIndex(where: { PlanSongTitle.sameSong($0, title) }) {
             videos[SongIndex.identity(titles[index])] = nil
             starts[SongIndex.identity(titles[index])] = nil
+            ends[SongIndex.identity(titles[index])] = nil
             titles.remove(at: index)
         } else {
             titles.append(title)
             if let video {
                 videos[SongIndex.identity(title)] = video
                 if let start, start > 0 { starts[SongIndex.identity(title)] = start }
+                if let end, end > (start ?? 0) { ends[SongIndex.identity(title)] = end }
             }
         }
         save()
@@ -506,11 +515,17 @@ final class SongDraft: ObservableObject {
         video(for: title) == nil ? nil : starts[SongIndex.identity(title)]
     }
 
-    /// The place marked in the player after the song was kept: the kept
-    /// song follows it, when it was kept as this video. Nil clears it.
-    func setStart(_ start: Int?, for title: String, video: String) {
+    /// Where it stops in its picked version, if it has an end.
+    func end(for title: String) -> Int? {
+        video(for: title) == nil ? nil : ends[SongIndex.identity(title)]
+    }
+
+    /// The places marked in the player after the song was kept: the kept
+    /// song follows them, when it was kept as this video. Nil clears one.
+    func setSpan(start: Int?, end: Int?, for title: String, video: String) {
         guard let kept = kept(title), videos[SongIndex.identity(kept)] == video else { return }
         starts[SongIndex.identity(kept)] = start.flatMap { $0 > 0 ? $0 : nil }
+        ends[SongIndex.identity(kept)] = end.flatMap { $0 > (start ?? 0) ? $0 : nil }
         save()
     }
 
@@ -523,6 +538,7 @@ final class SongDraft: ObservableObject {
         }
         var video = store.playable(picked, title: entry.title)
         video.start = start(for: entry.title)
+        video.end = end(for: entry.title)
         return video
     }
 
@@ -541,6 +557,7 @@ final class SongDraft: ObservableObject {
         for index in offsets where titles.indices.contains(index) {
             videos[SongIndex.identity(titles[index])] = nil
             starts[SongIndex.identity(titles[index])] = nil
+            ends[SongIndex.identity(titles[index])] = nil
         }
         titles.remove(atOffsets: offsets)
         save()
@@ -550,6 +567,7 @@ final class SongDraft: ObservableObject {
         titles = []
         videos = [:]
         starts = [:]
+        ends = [:]
         save()
     }
 
@@ -557,6 +575,7 @@ final class SongDraft: ObservableObject {
         UserDefaults.standard.set(titles, forKey: Self.key)
         UserDefaults.standard.set(videos, forKey: Self.videosKey)
         UserDefaults.standard.set(starts, forKey: Self.startsKey)
+        UserDefaults.standard.set(ends, forKey: Self.endsKey)
     }
 
     /// The draft as entries; a title the index no longer has stands alone.

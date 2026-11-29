@@ -76,7 +76,10 @@ final class PlayerHost: ObservableObject {
             self.recordWatch?(video, seconds, completed)
             // Left part-way through, after listening a while: offer the way
             // back — a tap on the wrong row should not cost the place.
-            if !completed, position >= 10 { self.offerReturn(to: video, at: position) }
+            // Not one left at its own end (PlayableVideo.end): that song
+            // was heard out, and going back would only end it again.
+            let heardOut = video.end.map { position >= Double($0) - 1 } ?? false
+            if !completed, !heardOut, position >= 10 { self.offerReturn(to: video, at: position) }
         }
         // When the floating window goes away — its 「돌아가기」, or its close
         // button — the player comes back: full if the song is still going
@@ -137,6 +140,11 @@ final class PlayerHost: ObservableObject {
             guard let self else { return 0 }
             let video = self.current?.id == id ? self.current : self.queue.first { $0.id == id }
             return Double(video?.start ?? 0)
+        }
+        coordinator.endOf = { [weak self] id in
+            guard let self else { return nil }
+            let video = self.current?.id == id ? self.current : self.queue.first { $0.id == id }
+            return video?.end.map(Double.init)
         }
         // ⏮ ⏭ from earphones, a car or the lock screen, in the app, in PiP
         // or in the background — the same steps as the player's own.
@@ -352,7 +360,18 @@ final class PlayerHost: ObservableObject {
     func markStart(_ seconds: Int?) {
         guard queue.indices.contains(index) else { return }
         queue[index].start = seconds.flatMap { $0 > 0 ? $0 : nil }
+        // An end at or before the new start is no end.
+        if let end = queue[index].end, end <= (queue[index].start ?? 0) { queue[index].end = nil }
         played[queue[index].id] = queue[index]
+    }
+
+    /// 「여기까지」: where the song playing stops, marked while listening;
+    /// nil takes the mark off (PlayableVideo.end).
+    func markEnd(_ seconds: Int?) {
+        guard queue.indices.contains(index) else { return }
+        queue[index].end = seconds.flatMap { $0 > (queue[index].start ?? 0) ? $0 : nil }
+        played[queue[index].id] = queue[index]
+        if queue[index].end != nil { coordinator.songEndMarkedHere() }
     }
 
     func fillDetails(_ found: [PlayableVideo]) {
@@ -367,6 +386,7 @@ final class PlayerHost: ObservableObject {
             // the details arrive a moment later, and every song come to
             // after that began at 0:00.
             better.start = video.start
+            better.end = video.end
             changed = true
             return better
         }

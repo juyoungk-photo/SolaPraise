@@ -26,6 +26,8 @@ struct AddToServiceMenu<Label: View>: View {
     /// Where the song begins in the video, when it was come to by a link
     /// that named a place (PlayableVideo.start): kept in the 순서's link.
     var start: Int? = nil
+    /// Where it stops, when that is marked too.
+    var end: Int? = nil
     @ViewBuilder var label: Label
 
     @EnvironmentObject private var team: TeamStore
@@ -78,7 +80,7 @@ struct AddToServiceMenu<Label: View>: View {
         let name = service.date.formatted(.dateTime.month(.defaultDigits).day())
             + " " + service.title
         let result = await team.appendSong(
-            title: title, videoId: videoId, key: key, channel: channel, start: start,
+            title: title, videoId: videoId, key: key, channel: channel, start: start, end: end,
             to: service, sheetId: sheetId
         )
         // Said where the person is looking. The 콘티 is on another tab, and
@@ -86,7 +88,7 @@ struct AddToServiceMenu<Label: View>: View {
         switch result {
         case .added:
             Toast.shared.show("\(name) 콘티에 추가했습니다"
-                              + (start.flatMap { $0 > 0 ? " · \(YouTubeID.clockText($0))부터" : nil } ?? ""))
+                              + (YouTubeID.spanText(start: start, end: end).map { " · \($0)" } ?? ""))
         case .alreadyThere:
             Toast.shared.show("이미 \(name) 콘티에 있습니다",
                               symbol: "info.circle.fill", tint: .blue)
@@ -182,7 +184,8 @@ struct AddSongsToServiceSheet: View {
                                             Text("이미 이 콘티에 있음").font(.dense(.caption)).foregroundStyle(.secondary)
                                         } else if draft.video(for: entry.title) != nil {
                                             Text("고른 영상으로"
-                                                 + (draft.start(for: entry.title).map { " · \(YouTubeID.clockText($0))부터" } ?? ""))
+                                                 + (YouTubeID.spanText(start: draft.start(for: entry.title),
+                                                                       end: draft.end(for: entry.title)).map { " · \($0)" } ?? ""))
                                                 .font(.dense(.caption)).foregroundStyle(.secondary)
                                         }
                                     }
@@ -245,7 +248,7 @@ struct AddSongsToServiceSheet: View {
                 title: entry.title, videoId: video, key: entry.key?.name,
                 channel: video.flatMap { SongIndexStore.shared.videos[$0]?.channel },
                 // The place marked in the picked version (SongDraft.start).
-                start: draft.start(for: entry.title),
+                start: draft.start(for: entry.title), end: draft.end(for: entry.title),
                 to: service, sheetId: sheetId)
             switch result {
             case .added: added += 1

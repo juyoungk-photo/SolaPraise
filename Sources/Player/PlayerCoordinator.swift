@@ -251,6 +251,47 @@ final class PlayerCoordinator: NSObject, ObservableObject {
     /// 「처음부터」 — a song under way started again, 한 곡 반복 — is here.
     var songStart: Double { loadedVideoId.flatMap { startOf?($0) } ?? 0 }
 
+    /// Where a song stops, when its link names that too
+    /// (PlayableVideo.end); asked of the host like `startOf`.
+    var endOf: ((String) -> Double?)?
+
+    /// Where the loaded song stops, if before the video does.
+    var songEnd: Double? { loadedVideoId.flatMap { endOf?($0) } }
+
+    /// The song has gone past its end and that has been acted on: the
+    /// time comes once a second, and a second report before the next song
+    /// has loaded must not move on again. Cleared when the song is back
+    /// before its end, and by a new song.
+    private var passedSongEnd = false
+
+    /// An end marked at the place playing now is for the next time the
+    /// song is played: this time it plays on. Acted on at once, the song
+    /// was gone — on to the next in a queue — before it could be kept or
+    /// put into a 콘티 with the end just marked.
+    func songEndMarkedHere() { passedSongEnd = true }
+
+    /// The song is over — the video ended, or the song's own end in it
+    /// was reached: again for 연습, else on to the next, else stopped.
+    private func songEnded() {
+        // 연습: the song, or the section, again — before anything
+        // moves on to the next one.
+        if repeatsSong || loopStart != nil {
+            seek(to: loopEnd != nil ? (loopStart ?? songStart) : songStart)
+            play()
+            return
+        }
+        // In PiP the end card cannot be seen, and stopping would
+        // close the floating window. Carry on to the next song
+        // instead; YouTube's grid is drawn in the page, not in PiP.
+        if advanceAtEnd?() == true {
+            return
+        }
+        // THE critical line. Stop before YouTube can paint its
+        // end-screen grid, then let SwiftUI cover the player.
+        stop()
+        didEnd = true
+    }
+
     /// Turns an unexplained black player into something a person can act on.
     ///
     /// Every known failure so far — a stale loopback port, a torn-down web
@@ -441,6 +482,7 @@ final class PlayerCoordinator: NSObject, ObservableObject {
     ///   was left. Nil for where the song itself begins (startOf).
     func load(videoId: String, start: Double? = nil) {
         let start = start ?? startOf?(videoId) ?? 0
+        passedSongEnd = false
         #if DEBUG
         if start > 0 { print("[FocusPlayer] load \(videoId) from \(Int(start))s (page ready: \(documentReady))") }
         #endif
@@ -1119,25 +1161,7 @@ extension PlayerCoordinator: WKScriptMessageHandler {
             if state != .unstarted { noteAlive() }
             if let d = body["duration"] as? Double, d > 0 { duration = d }
 
-            if state == .ended {
-                // 연습: the song, or the section, again — before anything
-                // moves on to the next one.
-                if repeatsSong || loopStart != nil {
-                    seek(to: loopEnd != nil ? (loopStart ?? songStart) : songStart)
-                    play()
-                    return
-                }
-                // In PiP the end card cannot be seen, and stopping would
-                // close the floating window. Carry on to the next song
-                // instead; YouTube's grid is drawn in the page, not in PiP.
-                if advanceAtEnd?() == true {
-                    return
-                }
-                // THE critical line. Stop before YouTube can paint its
-                // end-screen grid, then let SwiftUI cover the player.
-                stop()
-                didEnd = true
-            }
+            if state == .ended { songEnded() }
 
         case "time":
             if let t = body["t"] as? Double {
@@ -1149,6 +1173,18 @@ extension PlayerCoordinator: WKScriptMessageHandler {
                 if let a = loopStart, let b = loopEnd, t >= b {
                     seek(to: a)
                     currentTime = a
+                } else if let end = songEnd {
+                    // The song's own end, before the video's: over, as
+                    // if the video had ended there — within a second.
+                    if t < end {
+                        passedSongEnd = false
+                    } else if !passedSongEnd {
+                        passedSongEnd = true
+                        #if DEBUG
+                        print("[FocusPlayer] song end \(Int(end))s reached at \(Int(t))s")
+                        #endif
+                        songEnded()
+                    }
                 }
             }
             if let d = body["duration"] as? Double, d > 0 { duration = d }

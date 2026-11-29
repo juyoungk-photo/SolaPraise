@@ -178,8 +178,9 @@ struct SongFlowView: View {
                                 SongTag(text: $0, suggested: !entry.statedThemes.contains($0))
                             }
                             // Kept from a place in its video (player's 「여기부터」).
-                            if source == .draft, let start = draft.start(for: entry.title) {
-                                SongTag(text: "\(YouTubeID.clockText(start))부터", tint: .accentColor)
+                            if source == .draft, let span = YouTubeID.spanText(start: draft.start(for: entry.title),
+                                                                               end: draft.end(for: entry.title)) {
+                                SongTag(text: span, tint: .accentColor)
                             }
                         }
                     }

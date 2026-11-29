@@ -138,9 +138,16 @@ enum YouTubeID {
 
     /// The link with where to begin in it — `…&t=298s` — when there is a
     /// place to begin; else the plain one.
-    static func watchURL(_ videoId: String, start: Int?) -> URL? {
-        guard let start, start > 0 else { return watchURL(videoId) }
-        return URL(string: "https://www.youtube.com/watch?v=\(videoId)&t=\(start)s")
+    ///
+    /// And where to stop — `…&end=370` — for the few songs that need it.
+    /// YouTube's own page does nothing with `end` on a watch link (it
+    /// opens at `t` and plays on); this app reads it back (`end(_:)`).
+    static func watchURL(_ videoId: String, start: Int?, end: Int? = nil) -> URL? {
+        var link = "https://www.youtube.com/watch?v=\(videoId)"
+        let from = start.flatMap { $0 > 0 ? $0 : nil }
+        if let from { link += "&t=\(from)s" }
+        if let end, end > (from ?? 0) { link += "&end=\(end)" }
+        return URL(string: link)
     }
 
     // MARK: - Where a link begins
@@ -156,13 +163,29 @@ enum YouTubeID {
     /// 2026-11-28). The place stays in the link, on the sheet, so a link
     /// pasted into the sheet by hand begins there too.
     static func start(_ raw: String) -> Int? {
+        time(named: ["t", "start"], in: raw)
+    }
+
+    /// Where a link says to stop, in seconds: `end=370`, in the same
+    /// shapes as the start. Nil for a link that names none, or one that
+    /// stops at or before where it begins — that is no span to play.
+    ///
+    /// Not common (user, 2026-11-28: 「때때로 종료시각이 필요하기도 해.
+    /// 흔하지는 않지만」): a song in the middle of a set, where the next
+    /// one must not run on.
+    static func end(_ raw: String) -> Int? {
+        guard let end = time(named: ["end"], in: raw), end > (start(raw) ?? 0) else { return nil }
+        return end
+    }
+
+    private static func time(named names: [String], in raw: String) -> Int? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.lowercased().contains("youtu"), let comps = URLComponents(string: trimmed) else { return nil }
         var items = comps.queryItems ?? []
         if let fragment = comps.fragment, let more = URLComponents(string: "?" + fragment)?.queryItems {
             items += more
         }
-        guard let value = items.first(where: { $0.name == "t" || $0.name == "start" })?.value,
+        guard let value = items.first(where: { names.contains($0.name) })?.value,
               let seconds = clock(value), seconds > 0 else { return nil }
         return seconds
     }
@@ -193,6 +216,17 @@ enum YouTubeID {
             return nil
         }
         return total
+    }
+
+    /// The part of a video a song is, as a person reads it: 「4:58부터」,
+    /// 「4:58–6:10」, 「6:10까지」; nil for the whole of it.
+    static func spanText(start: Int?, end: Int?) -> String? {
+        switch (start.flatMap { $0 > 0 ? $0 : nil }, end) {
+        case (let start?, let end?): return "\(clockText(start))–\(clockText(end))"
+        case (let start?, nil):      return "\(clockText(start))부터"
+        case (nil, let end?):        return "\(clockText(end))까지"
+        case (nil, nil):             return nil
+        }
     }
 
     /// 「4:58」, 「1:02:03」 — a place in a video, as a person reads it.

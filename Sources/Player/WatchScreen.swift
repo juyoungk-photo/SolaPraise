@@ -36,11 +36,15 @@ struct PlayableVideo: Identifiable, Hashable {
     /// long recording. Nil for the start. The player begins there each
     /// time the song is come to, and 「처음부터」 means there.
     var start: Int?
+    /// Where it stops, when its link names that too (YouTubeID.end): the
+    /// song is over there, and the queue goes on. Not common.
+    var end: Int?
 
     init(id: String, title: String, channelTitle: String? = nil,
          durationSeconds: Int? = nil, publishedAt: Date? = nil, viewCount: Int? = nil,
-         channelId: String? = nil, start: Int? = nil) {
+         channelId: String? = nil, start: Int? = nil, end: Int? = nil) {
         self.start = start
+        self.end = end
         self.id = id
         self.title = title
         self.channelTitle = channelTitle
@@ -853,27 +857,62 @@ struct WatchScreen: View {
     /// place has gone by. Third in the row, where it is on the screen of
     /// an iPhone without scrolling, after the two it serves (user,
     /// 2026-11-28: 「타임스탬프가 포함된 이 앱의 플레이리스트」).
+    ///
+    /// Where it stops — 「여기까지」 — is in the marked button's menu, and
+    /// under a long press before anything is marked: needed now and then,
+    /// not often (user, 2026-11-28), so it takes no place in the row.
     @ViewBuilder
     private func startButton(_ current: PlayableVideo) -> some View {
-        if let start = current.start {
+        if let span = YouTubeID.spanText(start: current.start, end: current.end) {
             Menu {
                 Button { markStart(at: player.currentTime, of: current) } label: {
-                    Label("지금 위치로 다시 표시", systemImage: "flag")
+                    Label("여기부터 — 시작을 지금 위치로", systemImage: "flag")
                 }
-                Button(role: .destructive) { markStart(at: nil, of: current) } label: {
-                    Label("표시 지우기 — 처음부터", systemImage: "flag.slash")
+                Button { markEnd(at: player.currentTime, of: current) } label: {
+                    Label("여기까지 — 끝을 지금 위치로", systemImage: "flag.checkered")
+                }
+                if current.end != nil {
+                    Button { markEnd(at: nil, of: current) } label: {
+                        Label("끝 표시 지우기 — 영상 끝까지", systemImage: "arrow.right.to.line")
+                    }
+                }
+                if current.start != nil {
+                    Button(role: .destructive) { markStart(at: nil, of: current) } label: {
+                        Label("시작 표시 지우기 — 처음부터", systemImage: "flag.slash")
+                    }
                 }
             } label: {
-                Label("\(YouTubeID.clockText(start))부터", systemImage: "flag.fill")
+                Label(span, systemImage: "flag.fill")
             }
             .buttonStyle(.borderedProminent)
-            .accessibilityLabel("시작 위치 \(YouTubeID.clockText(start)) — 바꾸기")
+            .accessibilityLabel("이 곡의 구간 \(span) — 바꾸기")
         } else {
             Button { markStart(at: player.currentTime, of: current) } label: {
                 Label("여기부터", systemImage: "flag")
             }
             .buttonStyle(.bordered)
+            .contextMenu {
+                Button { markEnd(at: player.currentTime, of: current) } label: {
+                    Label("여기까지 — 끝을 지금 위치로", systemImage: "flag.checkered")
+                }
+            }
             .accessibilityLabel("지금 위치를 이 곡의 시작으로 표시")
+        }
+    }
+
+    private func markEnd(at position: Double?, of current: PlayableVideo) {
+        let seconds = position.map { Int($0) }
+        if let seconds, seconds <= (current.start ?? 0) + 1 {
+            Toast.shared.show("끝은 시작보다 뒤에서 눌러 주세요", symbol: "flag.checkered", tint: .secondary)
+            return
+        }
+        host.markEnd(seconds)
+        draft.setSpan(start: current.start, end: seconds, for: draftTitle(current), video: current.id)
+        if let seconds {
+            Toast.shared.show("이 곡은 \(YouTubeID.clockText(seconds))까지 — 거기서 다음 곡으로 넘어갑니다",
+                              symbol: "flag.checkered")
+        } else {
+            Toast.shared.show("끝 표시를 지웠습니다", symbol: "arrow.right.to.line")
         }
     }
 
@@ -882,10 +921,10 @@ struct WatchScreen: View {
     private func keep(_ current: PlayableVideo) {
         let song = draftTitle(current)
         let kept = draft.contains(song)
-        draft.toggle(song, video: current.id, start: current.start)
+        draft.toggle(song, video: current.id, start: current.start, end: current.end)
         Toast.shared.show(kept ? "담아 둔 곡에서 뺐습니다"
                           : "「\(song)」 담아 두었습니다"
-                            + (current.start.map { " · \(YouTubeID.clockText($0))부터" } ?? ""),
+                            + (YouTubeID.spanText(start: current.start, end: current.end).map { " · \($0)" } ?? ""),
                           symbol: kept ? "tray" : "tray.and.arrow.down.fill")
     }
 
@@ -901,14 +940,21 @@ struct WatchScreen: View {
         }
         guard let playing = current else { return }
         markStart(at: player.currentTime, of: playing)
+        if let endAt = DebugHarness.markEndAt {
+            while player.currentTime < Double(endAt) {
+                try? await Task.sleep(for: .milliseconds(300))
+                if Task.isCancelled { return }
+            }
+            if let started = current { markEnd(at: player.currentTime, of: started) }
+        }
         try? await Task.sleep(for: .seconds(2))
         guard let marked = current else { return }
-        print("[Harness] marked \(marked.id) from \(marked.start ?? 0)s")
+        print("[Harness] marked \(marked.id) from \(marked.start ?? 0)s to \(marked.end.map(String.init) ?? "the end")")
         keep(marked)
         if let service = team.upcomingForConti.first(where: team.mayEditConti), let sheetId = TeamSheetSource.current {
             let result = await team.appendSong(title: searchTitle(marked), videoId: marked.id, key: nil,
                                                channel: marked.channelTitle, start: marked.start,
-                                               to: service, sheetId: sheetId)
+                                               end: marked.end, to: service, sheetId: sheetId)
             print("[Harness] 콘티에 추가: \(result)")
         }
         try? await Task.sleep(for: .seconds(4))
@@ -923,8 +969,10 @@ struct WatchScreen: View {
             return
         }
         host.markStart(seconds)
-        // A song already kept as this video begins where it is now marked.
-        draft.setStart(seconds, for: draftTitle(current), video: current.id)
+        // A song already kept as this video begins where it is now marked;
+        // an end the new start has passed goes with it (PlayerHost.markStart).
+        let end = current.end.flatMap { $0 > (seconds ?? 0) ? $0 : nil }
+        draft.setSpan(start: seconds, end: end, for: draftTitle(current), video: current.id)
         if let seconds {
             Toast.shared.show("이 곡은 \(YouTubeID.clockText(seconds))부터 — 담아 두기·콘티에 함께 들어갑니다",
                               symbol: "flag.fill")
@@ -962,7 +1010,8 @@ struct WatchScreen: View {
                     // detected: that beat the team's last key (lastKey).
                     key: existingSheet(forVideo: current.id)?.publishedKey,
                     channel: current.channelTitle,
-                    start: current.start
+                    start: current.start,
+                    end: current.end
                 ) {
                     Label("콘티에 추가", systemImage: "calendar.badge.plus")
                 }

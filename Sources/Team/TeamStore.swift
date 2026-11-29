@@ -92,9 +92,12 @@ struct TeamSong: Identifiable, Hashable {
     var videoId: String? { url.flatMap { YouTubeID.parse($0.absoluteString) } }
     /// Where its link says to begin, in seconds (YouTubeID.start).
     var startSeconds: Int? { url.flatMap { YouTubeID.start($0.absoluteString) } }
-    /// The song for the player: its video, from where its link begins.
+    /// Where its link says to stop, when it says (YouTubeID.end).
+    var endSeconds: Int? { url.flatMap { YouTubeID.end($0.absoluteString) } }
+    /// The song for the player: its video, from where its link begins to
+    /// where it stops.
     var playable: PlayableVideo? {
-        videoId.map { PlayableVideo(id: $0, title: title, start: startSeconds) }
+        videoId.map { PlayableVideo(id: $0, title: title, start: startSeconds, end: endSeconds) }
     }
 }
 
@@ -164,9 +167,12 @@ struct PlanItem: Identifiable, Hashable {
     var videoId: String? { url.flatMap { YouTubeID.parse($0.absoluteString) } }
     /// Where its link says to begin, in seconds (YouTubeID.start).
     var startSeconds: Int? { url.flatMap { YouTubeID.start($0.absoluteString) } }
-    /// The song for the player: its video, from where its link begins.
+    /// Where its link says to stop, when it says (YouTubeID.end).
+    var endSeconds: Int? { url.flatMap { YouTubeID.end($0.absoluteString) } }
+    /// The song for the player: its video, from where its link begins to
+    /// where it stops.
     var playable: PlayableVideo? {
-        videoId.map { PlayableVideo(id: $0, title: title, start: startSeconds) }
+        videoId.map { PlayableVideo(id: $0, title: title, start: startSeconds, end: endSeconds) }
     }
     /// The offering song, and who prays, as its notes or Order cell say.
     var offering: OfferingNote.Parsed { OfferingNote.parse(notes: notes, orderLabel: orderLabel) }
@@ -849,7 +855,7 @@ final class TeamStore: ObservableObject {
             } else {
                 switch await appendSong(title: song, videoId: known?.videoId, key: known?.key,
                                         notes: DedicationNote.marker, start: known?.startSeconds,
-                                        to: service, sheetId: sheetId) {
+                                        end: known?.endSeconds, to: service, sheetId: sheetId) {
                 case .added, .alreadyThere: done.append("헌신찬양 「\(song)」 추가")
                 case .misplaced: done.append("헌신찬양이 시트의 다른 칸에 들어갔습니다")
                 case .failed(let message): done.append("헌신찬양: \(message)")
@@ -3911,6 +3917,7 @@ final class TeamStore: ObservableObject {
     /// - notes: the Notes cell — 「헌신찬양 · 헌금기도: 이름」.
     /// - start: where the song begins in its video, in seconds, when the
     ///   link it came by named a place; written into the link (…&t=298s).
+    /// - end: where it stops, when that was named too (…&end=370).
     func appendSong(
         title: String,
         videoId: String?,
@@ -3918,6 +3925,7 @@ final class TeamStore: ObservableObject {
         channel: String? = nil,
         notes: String? = nil,
         start: Int? = nil,
+        end: Int? = nil,
         to service: TeamService,
         sheetId: String
     ) async -> AppendResult {
@@ -3946,7 +3954,7 @@ final class TeamStore: ObservableObject {
             // empty Plan that would hide them.
             if !usesPlanTab(service), let rows = songs[day], !rows.isEmpty {
                 let order = (rows.map(\.order).max() ?? 0) + 1
-                songs[day]?.append(TeamSong(order: order, title: title, url: videoId.flatMap { YouTubeID.watchURL($0, start: start) },
+                songs[day]?.append(TeamSong(order: order, title: title, url: videoId.flatMap { YouTubeID.watchURL($0, start: start, end: end) },
                                             key: key, transpose: 0, notes: notes,
                                             row: (rows.compactMap(\.row).max() ?? 1) + 1))
                 return .added
@@ -3954,7 +3962,7 @@ final class TeamStore: ObservableObject {
             let order = ((plans[day] ?? []).map(\.order).max() ?? 0) + 1
             plans[day, default: []].append(PlanItem(
                 order: order, kind: .song, title: title, minutes: nil, person: nil,
-                key: key, url: videoId.flatMap { YouTubeID.watchURL($0, start: start) }, notes: notes, row: nil))
+                key: key, url: videoId.flatMap { YouTubeID.watchURL($0, start: start, end: end) }, notes: notes, row: nil))
             return .added
         }
         #endif
@@ -3972,7 +3980,7 @@ final class TeamStore: ObservableObject {
             // Tidied as on Songs: the song's title, not the video's.
             let written = await appendPlanItem(title: PlanSongTitle.forSheet(title, channel: channel).title,
                                                kind: .song, minutes: nil, key: key,
-                                               url: videoId.flatMap { YouTubeID.watchURL($0, start: start) }, notes: notes,
+                                               url: videoId.flatMap { YouTubeID.watchURL($0, start: start, end: end) }, notes: notes,
                                                to: service, sheetId: sheetId)
             // appendPlanItem says why — no access, no Plan tab.
             return written ? .added : .failed(errorMessage ?? "Plan 탭에 쓰지 못했습니다.")
@@ -4023,7 +4031,7 @@ final class TeamStore: ObservableObject {
                     date: dayText,
                     order: String(next),
                     title: tidy.title,
-                    url: videoId.flatMap { YouTubeID.watchURL($0, start: start) }?.absoluteString ?? "",
+                    url: videoId.flatMap { YouTubeID.watchURL($0, start: start, end: end) }?.absoluteString ?? "",
                     key: key ?? "",
                     transpose: "",
                     notes: notes ?? "",
