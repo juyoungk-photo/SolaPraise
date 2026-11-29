@@ -132,6 +132,33 @@ enum CheckTodaySongs {
                "a book's songs from a chapter on, then the ones before: \(book.map(\.id))")
         expect(book.allSatisfy { !$0.exact && $0.reading == "시편" }, "…none of them the day's reading")
 
+        // 오늘의 찬양: one song, the nearest to what is read, and another
+        // each day where a reading has several.
+        func today(_ readings: [ScriptureReference.Passage], day: Int) -> [String] {
+            guard let chosen = TodaySongs.today(rows(readings), day: day) else { return [] }
+            return [chosen.one.id] + chosen.others.map(\.id)
+        }
+        let qtThenPsalm = [passage("ISA", 6, "1-4"), passage("PSA", 23)]
+        expect(today(qtThenPsalm, day: 0) == ["t08", "t05", "t11", "t03", "t01", "t09", "t06"],
+               "the passage's verses first, then the psalm, the chapter's others last; none without a video: "
+                   + "\(today(qtThenPsalm, day: 0))")
+        expect(today(qtThenPsalm, day: 1).first == "t05" && today(qtThenPsalm, day: 2).first == "t11"
+                   && today(qtThenPsalm, day: 3).first == "t08",
+               "another of the passage's each day, and round: "
+                   + "\((0...3).map { today(qtThenPsalm, day: $0).first ?? "-" })")
+        expect(today(qtThenPsalm, day: 1) == ["t05", "t11", "t08", "t03", "t01", "t09", "t06"],
+               "the others follow from the one chosen: \(today(qtThenPsalm, day: 1))")
+        expect(today([passage("ISA", 7, "1-9"), passage("PSA", 23)], day: 0).first == "t03",
+               "a passage with no song: the psalm's: \(today([passage("ISA", 7, "1-9"), passage("PSA", 23)], day: 0))")
+        let later = today([passage("ISA", 6, "9-13"), passage("PSA", 25)], day: 0)
+        expect(later.first == "t08" && Set(later.dropFirst()) == ["t05", "t06", "t09", "t11"]
+                   && today([passage("ISA", 6, "9-13"), passage("PSA", 25)], day: 1).first == "t08",
+               "the whole chapter's song is of the passage, every day; the other verses' only follow: \(later)")
+        expect(today([passage("ISA", 7, "1-9"), passage("PSA", 25)], day: 0).isEmpty, "nothing to play is no song")
+        expect(rows([passage("PSA", 23)]).first { $0.id == "t01" }?.from == "시편 23:1"
+                   && rows([passage("PSA", 23)]).first { $0.id == "t03" }?.from == "시편 23편",
+               "a song's passage in full: \(rows([passage("PSA", 23)]).map(\.from))")
+
         expect(TodaySongs.verses("1-3,5") == [1, 2, 3, 5] && TodaySongs.verses("가") == [],
                "verses as numbers; none for what is not a number")
 

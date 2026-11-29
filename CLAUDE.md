@@ -51,8 +51,9 @@ found by the user rather than by me:
 - **The first tab is 오늘: the day's way from the Word to praise**, in an
   order and with an end — 매일성경 (the passage, its QT, and one's own
   church on it: on air or the day's recording, `ChurchDaily`) → 오늘의
-  시편 → 이 말씀의 찬양 (the songs made from those readings,
-  `TodaySongs`) → 이번 주 예배, which stands first on the day of a
+  시편 → 오늘의 찬양 (one song, not a list: of the passage, else the
+  psalm, else the week's service — `TodaySongs.today`; the others are
+  behind 「N곡 더」) → 이번 주 예배, which stands first on the day of a
   service and the day before. It was a list
   of cards, each the same weight and none leading to another (user,
   2026-11-28). What the user keeps — channels, playlists — is the

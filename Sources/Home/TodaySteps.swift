@@ -73,69 +73,103 @@ struct TodayActionStyle: ButtonStyle {
     }
 }
 
-// MARK: - 이 말씀의 찬양
+// MARK: - 오늘의 찬양
 
-/// The songs made from the day's readings, to play along (TodaySongs).
+/// One song for the day, and where it is from (TodaySongs.today): of the
+/// 매일성경 passage, else of the psalm, else of the passage's chapter;
+/// where the readings have none, one the team sings at the coming
+/// service; and with no service in hand, the nearest psalm's.
+///
+/// It was the list of every song of the day's readings (user,
+/// 2026-11-29: a day may have one or not — 「있으면 너무 좋고」 — and
+/// nobody need hear every song of the psalm). The others are behind
+/// 「N곡 더」, and play on after the one.
 ///
 /// It reads the catalog, not the song index: the index is built for the
 /// 찬양 tab from thousands of videos, and nothing that heavy starts for
 /// the first screen. The catalog is read once for the whole app, off the
 /// main thread, and each song's video is the one the catalog holds.
 struct TodaySongsStep: View {
-    /// 오늘의 시편, then the 매일성경 passage where the day has one.
+    /// The 매일성경 passage where the day has one, then 오늘의 시편.
     let readings: [ScriptureReference.Passage]
     /// To the 찬양 tab.
     let onMore: () -> Void
 
     @Environment(\.playerActions) private var host: PlayerHost!
-    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private enum Found: Equatable {
         case reading
         /// This build has no catalog.
         case noCatalog
         /// The readings' songs, and the psalms' from the day's on: what
-        /// plays when the readings have none.
+        /// is left when the readings have none and no service is near.
         case songs(ofReadings: [TodaySongs.Row], ofPsalms: [TodaySongs.Row])
     }
 
     @State private var found = Found.reading
+    @State private var showsOthers = false
 
-    /// As many as say what is there without becoming a list to scroll:
-    /// the rest follow in the queue.
-    private var shownRows: Int { sizeClass == .regular ? 6 : 4 }
+    /// The day, as a number that goes up by one: what turns a reading's
+    /// several songs (TodaySongs.today).
+    private var day: Int {
+        Calendar.current.ordinality(of: .day, in: .era, for: Date()) ?? 0
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            TodayStepTitle(title: "이 말씀의 찬양", symbol: "music.note")
+            TodayStepTitle(title: "오늘의 찬양", symbol: "music.note")
             switch found {
             case .reading:
                 ProgressView().controlSize(.small)
             case .noCatalog:
-                note("이 빌드에는 찬양집 목록이 없습니다.")
-                moreButton
-            case let .songs(ofReadings, ofPsalms):
-                let own = ofReadings.filter { $0.video != nil }
-                let psalms = ofPsalms.filter { $0.video != nil }
-                if !own.isEmpty {
-                    songs(own, title: "\(readings.map(TodaySongs.name).joined(separator: " · "))의 찬양",
-                          unplayable: ofReadings.count - own.count)
-                    // Of the rows in sight: said of a list that shows no
-                    // such row, it explains nothing.
-                    if own.prefix(shownRows).contains(where: { !$0.exact }) {
-                        note("흐린 절은 같은 장의 다른 절에서 나온 곡입니다.")
-                    }
-                } else if !psalms.isEmpty {
-                    note("오늘 읽는 말씀에서 나온 곡은 찬양집에 아직 없습니다. 가까운 시편의 찬양으로 이어집니다.")
-                    songs(psalms, title: "시편의 찬양", unplayable: 0)
-                } else {
-                    note("오늘 읽는 말씀에서 나온 곡은 찬양집에 아직 없습니다.")
+                TodayServiceSong(day: day) {
+                    note("이 빌드에는 찬양집 목록이 없습니다.")
                     moreButton
+                }
+            case let .songs(ofReadings, ofPsalms):
+                if let today = TodaySongs.today(ofReadings, day: day) {
+                    let queue = [today.one] + today.others
+                    TodayOneSong(caption: caption(today.one), title: today.one.title) {
+                        play(queue, from: 0)
+                    } beside: {
+                        if !today.others.isEmpty {
+                            Button { showsOthers.toggle() } label: {
+                                Label("\(today.others.count)곡 더",
+                                      systemImage: showsOthers ? "chevron.up" : "chevron.down")
+                            }
+                            .buttonStyle(TodayActionStyle())
+                        }
+                    }
+                    if showsOthers {
+                        others(today.others, in: queue)
+                        let unplayable = ofReadings.filter { $0.video == nil }.count
+                        let notes = [today.others.contains { !$0.exact } ? "흐린 절은 같은 장의 다른 절에서 나온 곡입니다." : nil,
+                                     unplayable > 0 ? "영상 없는 \(unplayable)곡은 찬양 탭 「말씀」에 있습니다." : nil]
+                        ForEach(notes.compactMap { $0 }, id: \.self) { note($0) }
+                    }
+                } else {
+                    // Nothing of the day's readings to play: the song is
+                    // the week's service's — one to know by Sunday — and
+                    // a psalm near the day's only where no service is.
+                    TodayServiceSong(day: day) {
+                        let psalms = ofPsalms.filter { $0.video != nil }
+                        if let near = psalms.first {
+                            TodayOneSong(caption: "가까운 시편 · \(near.from)", title: near.title) {
+                                play(psalms, from: 0)
+                            } beside: { EmptyView() }
+                        } else {
+                            note("오늘 읽는 말씀에서 나온 곡은 찬양집에 아직 없습니다.")
+                            moreButton
+                        }
+                    }
                 }
             }
         }
         .todayStep()
-        .task(id: readings.map(\.id)) { await find() }
+        .task(id: readings.map(\.id)) {
+            showsOthers = false
+            await find()
+        }
     }
 
     private func find() async {
@@ -155,19 +189,22 @@ struct TodaySongsStep: View {
         found = .songs(ofReadings: own, ofPsalms: psalms)
     }
 
+    /// Where the song is from, as the line over its title: which of the
+    /// day's readings, and its own verses.
+    private func caption(_ row: TodaySongs.Row) -> String {
+        guard row.exact else { return "같은 장 · \(row.from)" }
+        let psalm = readings.first { $0.isPsalms && $0.verses == nil }.map(TodaySongs.name)
+        return (row.reading == psalm ? "오늘의 시편 · " : "오늘 본문 · ") + row.from
+    }
+
     // MARK: Songs
 
-    @ViewBuilder
-    private func songs(_ rows: [TodaySongs.Row], title: String, unplayable: Int) -> some View {
-        Button { play(rows, from: 0) } label: {
-            Label("\(rows.count)곡 이어 듣기", systemImage: "play.fill")
-        }
-        .buttonStyle(TodayActionStyle(prominent: true))
-        .accessibilityLabel("\(title) \(rows.count)곡 이어 듣기")
-
+    /// The others, each to play from: the queue is the same one, begun
+    /// further along.
+    private func others(_ rows: [TodaySongs.Row], in queue: [TodaySongs.Row]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(rows.prefix(shownRows).enumerated()), id: \.element.id) { index, row in
-                Button { play(rows, from: index) } label: {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                Button { play(queue, from: index + 1) } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text(row.place)
                             .font(.caption.monospacedDigit().weight(.semibold))
@@ -189,20 +226,15 @@ struct TodaySongsStep: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(row.title), \(row.place), 여기부터 듣기")
-                if index < min(rows.count, shownRows) - 1 { Divider() }
+                if index < rows.count - 1 { Divider() }
             }
         }
-
-        let more = rows.count - min(rows.count, shownRows)
-        let tail = [more > 0 ? "외 \(more)곡이 이어서 나옵니다" : nil,
-                    unplayable > 0 ? "영상 없는 \(unplayable)곡은 찬양 탭 「말씀」에 있습니다" : nil].compactMap { $0 }
-        if !tail.isEmpty { note(tail.joined(separator: " · ")) }
     }
 
     private func play(_ rows: [TodaySongs.Row], from index: Int) {
         let queue = rows.compactMap { row in row.video.map { PlayableVideo(id: $0, title: row.title) } }
         guard !queue.isEmpty else { return }
-        host.play(queue: queue, startIndex: index, purpose: .worship, curated: true)
+        host.play(queue: queue, startIndex: min(index, queue.count - 1), purpose: .worship, curated: true)
     }
 
     private var moreButton: some View {
@@ -215,6 +247,65 @@ struct TodaySongsStep: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The one song as the step shows it: where it is from, its name, and
+/// 「듣기」 — with whatever stands beside that button.
+private struct TodayOneSong<Beside: View>: View {
+    let caption: String
+    let title: String
+    let play: () -> Void
+    @ViewBuilder let beside: () -> Beside
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(caption)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        HStack(spacing: 8) {
+            Button(action: play) { Label("듣기", systemImage: "play.fill") }
+                .buttonStyle(TodayActionStyle(prominent: true))
+                .accessibilityLabel("\(title) 듣기")
+            beside()
+        }
+    }
+}
+
+/// One song of the coming service's 순서, where the day's readings have
+/// none: the day still ends in a song, and it is one the congregation
+/// will sing — another each day until the service. `otherwise` where no
+/// service with songs to play is in hand: signed out, or none put up.
+///
+/// A view of its own so that the step above need not follow the team:
+/// only this draws again when the team's sheet comes in.
+private struct TodayServiceSong<Otherwise: View>: View {
+    let day: Int
+    @ViewBuilder let otherwise: () -> Otherwise
+
+    @EnvironmentObject private var team: TeamStore
+    @Environment(\.playerActions) private var host: PlayerHost!
+
+    var body: some View {
+        let next = TodayServiceStep.next(in: team)
+        let songs = (next?.songs ?? []).compactMap { item in item.playable.map { (item: item, video: $0) } }
+        if let next, !songs.isEmpty {
+            let at = ((day % songs.count) + songs.count) % songs.count
+            TodayOneSong(caption: "\(TodayServiceStep.title(next.days))에서 부를 곡",
+                         title: PlanSongTitle.split(songs[at].item.title).title) {
+                // The set from this song on: what comes after it there.
+                host.play(queue: songs.map(\.video), startIndex: at, purpose: .worship, curated: true)
+            } beside: { EmptyView() }
+        } else {
+            otherwise()
+        }
     }
 }
 
@@ -236,14 +327,19 @@ struct TodayServiceStep: View {
     @EnvironmentObject private var team: TeamStore
     @Environment(\.playerActions) private var host: PlayerHost!
 
-    private struct Next {
+    struct Next {
         let service: TeamService
         let songs: [PlanItem]
         /// Days from today: 0 on the day.
         let days: Int
     }
 
-    private var next: Next? {
+    private var next: Next? { Self.next(in: team) }
+
+    /// The next service with songs in its 순서. One reading of it for
+    /// this step and for 오늘의 찬양, which turns to its songs.
+    @MainActor
+    static func next(in team: TeamStore) -> Next? {
         let today = Calendar.current.startOfDay(for: Date())
         for service in team.services.filter({ !$0.isPast && !$0.isRehearsal }).sorted(by: { $0.date < $1.date }) {
             let songs = team.plan(for: service).filter { $0.kind == .song }
@@ -259,7 +355,7 @@ struct TodayServiceStep: View {
         if let next, (next.days <= 1) == (place == .first) {
             let playable = next.songs.filter { $0.videoId != nil }
             VStack(alignment: .leading, spacing: 10) {
-                TodayStepTitle(title: title(next.days), symbol: "calendar.badge.clock")
+                TodayStepTitle(title: Self.title(next.days), symbol: "calendar.badge.clock")
                 VStack(alignment: .leading, spacing: 3) {
                     Text(RosterMessage.day(next.service.date) + " " + next.service.title)
                         .font(.title3.weight(.semibold))
@@ -288,7 +384,7 @@ struct TodayServiceStep: View {
         }
     }
 
-    private func title(_ days: Int) -> String {
+    static func title(_ days: Int) -> String {
         switch days {
         case 0: return "오늘 예배"
         case 1: return "내일 예배"

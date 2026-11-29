@@ -16,6 +16,15 @@
 //  the day's passage that is not — a chapter is a big unit (user,
 //  2026-11-21, of themes; PassageThemes).
 //
+//  ONE SONG, NOT THE LIST (user, 2026-11-29): 「그날 시편에 관련된 모든
+//  찬양을 들어야 하는 건 아니고」 — a psalm with a dozen songs made the
+//  step a list to get through, and a day with none filled it with the
+//  neighbouring psalms'. `today` chooses one: of the 매일성경 passage's
+//  verses first, then of the psalm, then of the passage's chapter; a
+//  reading with several gives another each day. The others are what
+//  plays on after it, not what is shown. Where the readings have none,
+//  the screen turns to the week's service (TodaySteps), not here.
+//
 //  Foundation only: checked in Tools/check-today-songs.swift.
 //
 
@@ -28,6 +37,8 @@ enum TodaySongs {
         let title: String
         /// The song's own passage, short: 「시 23:1」.
         let place: String
+        /// The same in full, as a line of its own names it: 「시편 23:1」.
+        let from: String
         /// The reading it stands under: 「시편 23편」.
         let reading: String
         /// Its verses are among the ones read; false for a song of the
@@ -56,7 +67,8 @@ enum TodaySongs {
                 let meeting = here.first { meets(read: read, song: $0) }
                 let shown = meeting ?? first
                 let row = Row(id: item.song.id, title: item.song.title, place: SongScripture.short(shown),
-                              reading: name(of: reading), exact: meeting != nil, video: video(item.song))
+                              from: name(of: shown), reading: name(of: reading), exact: meeting != nil,
+                              video: video(item.song))
                 if meeting != nil { exact.append((row, shown)) } else { near.append((row, shown)) }
             }
             for part in [exact, near] {
@@ -67,6 +79,28 @@ enum TodaySongs {
             }
         }
         return out
+    }
+
+    /// 오늘의 찬양: one of `rows` (as `rows(readings:…)` gives them) to
+    /// play, and the others to play on after it.
+    ///
+    /// Only a song with a video can be the one. The nearest to what is
+    /// read wins: the songs of the first reading's verses, then of the
+    /// next reading's, and the songs of the chapters' other verses last
+    /// — with 매일성경 read before the psalm, that is passage, psalm,
+    /// chapter. Within the winning group `day` turns them: a psalm with
+    /// five songs gives five days a song each, not the same one, and the
+    /// same one all of a day. The others follow from the one chosen and
+    /// round, then the groups after it. Nil when nothing can be played.
+    static func today(_ rows: [Row], day: Int) -> (one: Row, others: [Row])? {
+        let playable = rows.filter { $0.video != nil }
+        var readings: [String] = []
+        for row in playable where row.exact && !readings.contains(row.reading) { readings.append(row.reading) }
+        let groups = (readings.map { reading in playable.filter { $0.exact && $0.reading == reading } }
+                          + [playable.filter { !$0.exact }]).filter { !$0.isEmpty }
+        guard let first = groups.first else { return nil }
+        let at = ((day % first.count) + first.count) % first.count
+        return (first[at], Array(first[(at + 1)...]) + Array(first[..<at]) + groups.dropFirst().flatMap { $0 })
     }
 
     /// Every song of one book, from a chapter on and round to the ones
@@ -81,7 +115,7 @@ enum TodaySongs {
         let found = scripture.songs(book: code, chapter: nil).map { pair in
             (chapter: pair.passage.chapter,
              row: Row(id: pair.item.song.id, title: pair.item.song.title, place: SongScripture.short(pair.passage),
-                      reading: book, exact: false, video: video(pair.item.song)))
+                      from: name(of: pair.passage), reading: book, exact: false, video: video(pair.item.song)))
         }
         return (found.filter { $0.chapter >= chapter } + found.filter { $0.chapter < chapter }).map(\.row)
     }

@@ -7,7 +7,7 @@
 //      말씀   매일성경 — the day's passage, its QT, and one's own
 //               church on it: on air, or the day's recording
 //             오늘의 시편 — to read, to hear
-//      찬양   이 말씀의 찬양 — the songs made from those readings
+//      찬양   오늘의 찬양 — one song, made from those readings
 //             이번 주 예배 — what the team sings next
 //      바로가기 — the channels and playlists one keeps within reach
 //
