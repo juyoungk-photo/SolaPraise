@@ -1057,7 +1057,17 @@ extension SongIndex.Built {
         /// - 자리: 「현재 쓸모가 없으니 내리자」.
         /// - 빠르기: 「현재 정보가 없으니」 — few songs have a 빠르기 yet.
         ///   To come back when they do; its shelves are still made.
-        static let shown: [Lens] = allCases.filter { $0 != .slot && $0 != .tempo }
+        ///
+        /// 「CCC 예배」 leads (user, 2026-11-28): it holds the team's 콘티
+        /// playlist and what the team sings, and it stood sixth — on an
+        /// iPhone, cut off at the edge of the row.
+        static let shown: [Lens] = [opening] + allCases.filter { $0 != opening && $0 != .slot && $0 != .tempo }
+
+        /// The lens the 찬양 tab opens on until a person has chosen one,
+        /// and the first chip — one answer, so the row and the page it
+        /// opens on cannot come apart. A device that has chosen a lens
+        /// stays on it.
+        static let opening: Lens = .memory
 
         var symbol: String {
             switch self {

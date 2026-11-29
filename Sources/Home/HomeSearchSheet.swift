@@ -111,7 +111,10 @@ struct HomeSearchSheet: View {
             if let linked = pastedVideoId {
                 Section {
                     Button {
-                        host.play(queue: [PlayableVideo(id: linked, title: "")], startIndex: 0)
+                        // From where the link says (…&t=298), and kept
+                        // if the song goes on into a 순서 from the player.
+                        host.play(queue: [PlayableVideo(id: linked, title: "", start: YouTubeID.start(text))],
+                                  startIndex: 0)
                     } label: {
                         Label("이 링크 재생", systemImage: "play.circle.fill")
                     }

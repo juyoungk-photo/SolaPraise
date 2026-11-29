@@ -294,7 +294,7 @@ struct AddPlanItemSheet: View {
         if (isSong || kind == .song), !team.usesPlanTab(service) {
             let result = await team.appendSong(
                 title: name, videoId: picked?.videoId, key: picked?.key, channel: nil,
-                notes: songNotes, to: service, sheetId: sheetId)
+                notes: songNotes, start: picked?.startSeconds, to: service, sheetId: sheetId)
             switch result {
             case .added: dismiss()
             case .alreadyThere:
@@ -333,7 +333,7 @@ struct AddPlanItemSheet: View {
         if !team.usesPlanTab(service) {
             switch await team.appendSong(
                 title: song.title, videoId: song.videoId, key: song.key, channel: nil,
-                notes: nil, to: service, sheetId: sheetId) {
+                notes: nil, start: song.startSeconds, to: service, sheetId: sheetId) {
             case .added, .alreadyThere: return true
             case .misplaced: Self.sayMisplaced(); return true
             case .failed(let message): failure = message; return false

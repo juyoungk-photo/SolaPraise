@@ -31,10 +31,16 @@ struct PlayableVideo: Identifiable, Hashable {
     /// search result from a channel nobody filed is still 말씀, and gets the
     /// reduced player; see WatchScreen.isWorship.
     var purpose: Purpose?
+    /// Where it begins, in seconds, when the link it came by names a place
+    /// (YouTubeID.start) — a song of a 순서 linked into the middle of a
+    /// long recording. Nil for the start. The player begins there each
+    /// time the song is come to, and 「처음부터」 means there.
+    var start: Int?
 
     init(id: String, title: String, channelTitle: String? = nil,
          durationSeconds: Int? = nil, publishedAt: Date? = nil, viewCount: Int? = nil,
-         channelId: String? = nil) {
+         channelId: String? = nil, start: Int? = nil) {
+        self.start = start
         self.id = id
         self.title = title
         self.channelTitle = channelTitle
@@ -865,7 +871,8 @@ struct WatchScreen: View {
                     // The key the team put up, not one a listening run
                     // detected: that beat the team's last key (lastKey).
                     key: existingSheet(forVideo: current.id)?.publishedKey,
-                    channel: current.channelTitle
+                    channel: current.channelTitle,
+                    start: current.start
                 ) {
                     Label("콘티에 추가", systemImage: "calendar.badge.plus")
                 }
@@ -1513,7 +1520,7 @@ struct WatchScreen: View {
         // nothing saying so. The structure pass then read that fragment as
         // the whole song. Rewinding costs the listener the few seconds they
         // had already heard and makes the chart cover the song.
-        player.seek(to: 0)
+        player.seek(to: player.songStart)
         player.play()
         detection.start()
     }

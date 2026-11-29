@@ -223,12 +223,28 @@ final class PlayerCoordinator: NSObject, ObservableObject {
         recoveredAutomatically = false
 
         if isFirst {
+            // A song that begins part-way: picked up there when the page
+            // says `ready`, as a page built again is (Resume).
+            let start = startOf?(videoId) ?? 0
+            if start > 0 { resume = Resume(at: start, playing: autoplay) }
             serve(videoId: videoId)
             watchForSilentFailure(videoId: videoId)
         } else {
             load(videoId: videoId)
         }
     }
+
+    /// Where a song begins when it is come to — the place its link names,
+    /// for a 순서's song linked into the middle of a long recording
+    /// (PlayableVideo.start; user, 2026-11-28). Asked of the host, which
+    /// holds the queue: every way to a song — the first of a queue, the
+    /// next, a tap in the list, ⏭ from the lock screen — then begins at
+    /// the same place, without each having to say so.
+    var startOf: ((String) -> Double)?
+
+    /// Where the loaded song begins: 0, or the place its link names.
+    /// 「처음부터」 — a song under way started again, 한 곡 반복 — is here.
+    var songStart: Double { loadedVideoId.flatMap { startOf?($0) } ?? 0 }
 
     /// Turns an unexplained black player into something a person can act on.
     ///
@@ -417,8 +433,12 @@ final class PlayerCoordinator: NSObject, ObservableObject {
     }
 
     /// - start: where to begin, in seconds — 이전 곡으로 picks up where it
-    ///   was left.
-    func load(videoId: String, start: Double = 0) {
+    ///   was left. Nil for where the song itself begins (startOf).
+    func load(videoId: String, start: Double? = nil) {
+        let start = start ?? startOf?(videoId) ?? 0
+        #if DEBUG
+        if start > 0 { print("[FocusPlayer] load \(videoId) from \(Int(start))s (page ready: \(documentReady))") }
+        #endif
         reportLeaving()
         // Whoever asks — the next song, a tap in the queue, PiP carrying on —
         // this is now the song, watched like any other. Callers that came
@@ -448,6 +468,9 @@ final class PlayerCoordinator: NSObject, ObservableObject {
         state = .unstarted
 
         guard documentReady, let webView else {
+            // No page to swap the song into: a new one, which begins at
+            // the start unless told where to pick up.
+            if start > 0 { resume = Resume(at: start, playing: true) }
             serve(videoId: videoId)
             return
         }
@@ -1095,7 +1118,7 @@ extension PlayerCoordinator: WKScriptMessageHandler {
                 // 연습: the song, or the section, again — before anything
                 // moves on to the next one.
                 if repeatsSong || loopStart != nil {
-                    seek(to: loopEnd != nil ? (loopStart ?? 0) : 0)
+                    seek(to: loopEnd != nil ? (loopStart ?? songStart) : songStart)
                     play()
                     return
                 }

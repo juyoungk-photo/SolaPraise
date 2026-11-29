@@ -3,7 +3,7 @@
 //  SolaPraise
 //
 //  찬양's way of looking, pinned over the feed: every lens as a chip you
-//  can see and tap — 최신, 주제, 말씀, 키, 찬송가, CCC 예배, 카탈로그
+//  can see and tap — CCC 예배, 최신, 주제, 말씀, 키, 찬송가, 카탈로그
 //  (SongIndex.Built.Lens.shown; 빠르기 and 자리 are down).
 //  What narrows the 최신 feed — its length and one channel or saved
 //  topic, each a menu — is a row of its own, under the pinned sets, just

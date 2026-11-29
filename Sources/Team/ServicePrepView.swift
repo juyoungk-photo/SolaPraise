@@ -1491,8 +1491,9 @@ struct ServicePrepView: View {
                 }
             }
 
-            // No 「찬양 이어 듣기」: a song's own ▶ already plays the whole set
-            // from that song on, as a playlist (play(_:in:videoId:)).
+            // 「이어 듣기」 is with the 콘티 and 전체 악보 buttons, under the
+            // songs (listenButton). A song's own ▶ plays the set from that
+            // song on, too.
 
             servicePDFRow(service)
 
@@ -1705,14 +1706,12 @@ struct ServicePrepView: View {
     /// playlist. Anything else plays alone.
     private func play(_ item: PlanItem, in service: TeamService, videoId id: String) {
         if item.kind == .song {
+            // Each from where its link begins (PlanItem.playable).
             let songs = team.plan(for: service).filter { $0.kind == .song && $0.videoId != nil }
-            let queue = songs.compactMap { song in
-                song.videoId.map { PlayableVideo(id: $0, title: song.title) }
-            }
             let start = songs.firstIndex { $0.id == item.id } ?? 0
-            host.play(queue: queue, startIndex: start, purpose: .worship, curated: true)
+            host.play(queue: songs.compactMap(\.playable), startIndex: start, purpose: .worship, curated: true)
         } else {
-            host.play(queue: [PlayableVideo(id: id, title: item.title)], startIndex: 0)
+            host.play(queue: [PlayableVideo(id: id, title: item.title, start: item.startSeconds)], startIndex: 0)
         }
     }
 
@@ -1756,8 +1755,10 @@ struct ServicePrepView: View {
                     // 곡 정보, which the title opens.
                     Text("\(Text(parts.title).font(.subheadline.weight(.medium)))\(key)\(songRole(item))\(toConfirmMark(item))\(lastWeekMark(item, in: service))")
                         .fixedSize(horizontal: false, vertical: true)
+                    // 「4:58부터」: its link begins part-way into the video.
                     let details = songDetails(person: item.person,
-                                              details: (parts.hymn.map { ["찬송가 \($0)장"] } ?? []) + parts.meta)
+                                              details: (parts.hymn.map { ["찬송가 \($0)장"] } ?? []) + parts.meta
+                                                  + (item.startSeconds.map { ["\(YouTubeID.clockText($0))부터"] } ?? []))
                     if let details { details.font(.caption2).lineLimit(1) }
                 } else {
                     Text(item.title).font(.subheadline)
@@ -1926,6 +1927,7 @@ struct ServicePrepView: View {
                 TimelineView(.everyMinute) { _ in
                     let after = hasHappened(service)
                     let set = HStack(spacing: 10) {
+                        listenButton(service)
                         contiMenu(service, contis: contis, built: built, pieces: pieces)
                         standButton(service, stand: stand)
                     }
@@ -2027,6 +2029,30 @@ struct ServicePrepView: View {
             .foregroundStyle(archived ? Color.green : Color.accentColor)
             .disabled(archived || archiveStore.isWorking)
             .accessibilityLabel(archived ? "CCC_예배찬양곡_모음에 보관됨" : "CCC_예배찬양곡_모음에 보관")
+        }
+    }
+
+    /// 이어 듣기: the service's songs, first to last, as one queue — the
+    /// set as a playlist of this app's own, each song from where its link
+    /// begins (PlanItem.playable). Not a YouTube playlist: nothing is
+    /// made or written anywhere.
+    ///
+    /// WHY A BUTTON: a song's own ▶ already played the set from that song
+    /// on, and for that this was left out — but nothing on the screen said
+    /// so, and the whole set looked like something the 예배 tab could not
+    /// play (user, 2026-11-28).
+    @ViewBuilder
+    private func listenButton(_ service: TeamService) -> some View {
+        let songs = team.plan(for: service).filter { $0.kind == .song }.compactMap(\.playable)
+        if !songs.isEmpty {
+            Button {
+                host.play(queue: songs, startIndex: 0, purpose: .worship, curated: true)
+            } label: {
+                ChartBadge(text: "이어 듣기", systemImage: "play.fill", large: true)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+            .accessibilityLabel("이 예배 찬양 \(songs.count)곡 이어 듣기")
         }
     }
 

@@ -130,6 +130,14 @@ final class PlayerHost: ObservableObject {
                     }
                 }
             }
+        // Where a song of the queue begins (PlayableVideo.start). The one
+        // playing first: a queue may hold a recording twice, for two songs
+        // of it.
+        coordinator.startOf = { [weak self] id in
+            guard let self else { return 0 }
+            let video = self.current?.id == id ? self.current : self.queue.first { $0.id == id }
+            return Double(video?.start ?? 0)
+        }
         // ⏮ ⏭ from earphones, a car or the lock screen, in the app, in PiP
         // or in the background — the same steps as the player's own.
         coordinator.onRemoteTrack = { [weak self] next in
@@ -137,9 +145,10 @@ final class PlayerHost: ObservableObject {
             if next {
                 guard self.hasNext else { return }
                 self.index += 1
-            } else if self.coordinator.currentTime > 3 || self.index == 0 {
-                // As in any music player: a song under way starts again.
-                self.coordinator.seek(to: 0)
+            } else if self.coordinator.currentTime > self.coordinator.songStart + 3 || self.index == 0 {
+                // As in any music player: a song under way starts again —
+                // where it begins, for one linked part-way into a video.
+                self.coordinator.seek(to: self.coordinator.songStart)
                 return
             } else {
                 self.index -= 1
@@ -342,6 +351,12 @@ final class PlayerHost: ObservableObject {
         let filled = queue.map { video -> PlayableVideo in
             guard video.publishedAt == nil, var better = byId[video.id] else { return video }
             better.purpose = video.purpose
+            // What the queue said of it and the clip's details cannot:
+            // where this song begins in it. Left behind, a 순서's song
+            // began at its place only if it was the first one played —
+            // the details arrive a moment later, and every song come to
+            // after that began at 0:00.
+            better.start = video.start
             changed = true
             return better
         }

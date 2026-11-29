@@ -136,6 +136,72 @@ enum YouTubeID {
         URL(string: "https://www.youtube.com/watch?v=\(videoId)")
     }
 
+    /// The link with where to begin in it — `…&t=298s` — when there is a
+    /// place to begin; else the plain one.
+    static func watchURL(_ videoId: String, start: Int?) -> URL? {
+        guard let start, start > 0 else { return watchURL(videoId) }
+        return URL(string: "https://www.youtube.com/watch?v=\(videoId)&t=\(start)s")
+    }
+
+    // MARK: - Where a link begins
+
+    /// Where a link says to begin, in seconds — the `t` a link shared from
+    /// part-way through a video carries: `t=298`, `t=298s`, `t=4m58s`,
+    /// `t=1h2m3s`, `start=298`, in the query or after `#`. Nil for a link
+    /// that names no time, or the very start.
+    ///
+    /// WHY: a song recommended for a service often comes as a link into
+    /// the middle of a long recording — 「여기 후렴의 분위기로」 — and the
+    /// link in the 순서 kept the video and lost the place (user,
+    /// 2026-11-28). The place stays in the link, on the sheet, so a link
+    /// pasted into the sheet by hand begins there too.
+    static func start(_ raw: String) -> Int? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().contains("youtu"), let comps = URLComponents(string: trimmed) else { return nil }
+        var items = comps.queryItems ?? []
+        if let fragment = comps.fragment, let more = URLComponents(string: "?" + fragment)?.queryItems {
+            items += more
+        }
+        guard let value = items.first(where: { $0.name == "t" || $0.name == "start" })?.value,
+              let seconds = clock(value), seconds > 0 else { return nil }
+        return seconds
+    }
+
+    /// 「298」, 「298s」, 「4m58s」, 「1h2m3s」 in seconds; nil for anything else.
+    static func clock(_ value: String) -> Int? {
+        var total = 0, digits = "", sawUnit = false
+        for character in value.lowercased() {
+            if character.isASCII, character.isNumber {
+                digits.append(character)
+                continue
+            }
+            guard let number = Int(digits) else { return nil }
+            switch character {
+            case "h": total += number * 3600
+            case "m": total += number * 60
+            case "s": total += number
+            default: return nil
+            }
+            digits = ""
+            sawUnit = true
+        }
+        if !digits.isEmpty {
+            // Digits with no unit are seconds — the whole value, or its tail.
+            guard let number = Int(digits) else { return nil }
+            total += number
+        } else if !sawUnit {
+            return nil
+        }
+        return total
+    }
+
+    /// 「4:58」, 「1:02:03」 — a place in a video, as a person reads it.
+    static func clockText(_ seconds: Int) -> String {
+        let h = seconds / 3600, m = seconds % 3600 / 60, s = seconds % 60
+        let tail = (s < 10 ? "0" : "") + String(s)
+        return h > 0 ? "\(h):\(m < 10 ? "0" : "")\(m):\(tail)" : "\(m):\(tail)"
+    }
+
     static func playlistURL(_ playlistId: String) -> URL? {
         URL(string: "https://www.youtube.com/playlist?list=\(playlistId)")
     }

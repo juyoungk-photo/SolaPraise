@@ -23,6 +23,9 @@ struct AddToServiceMenu<Label: View>: View {
     var key: String?
     /// The video's channel: it tells the team from the song in the title.
     var channel: String? = nil
+    /// Where the song begins in the video, when it was come to by a link
+    /// that named a place (PlayableVideo.start): kept in the 순서's link.
+    var start: Int? = nil
     @ViewBuilder var label: Label
 
     @EnvironmentObject private var team: TeamStore
@@ -75,7 +78,7 @@ struct AddToServiceMenu<Label: View>: View {
         let name = service.date.formatted(.dateTime.month(.defaultDigits).day())
             + " " + service.title
         let result = await team.appendSong(
-            title: title, videoId: videoId, key: key, channel: channel,
+            title: title, videoId: videoId, key: key, channel: channel, start: start,
             to: service, sheetId: sheetId
         )
         // Said where the person is looking. The 콘티 is on another tab, and

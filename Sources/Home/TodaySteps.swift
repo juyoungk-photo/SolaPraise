@@ -273,9 +273,7 @@ struct TodayServiceStep: View {
                 HStack(spacing: 8) {
                     if !playable.isEmpty {
                         Button {
-                            host.play(queue: playable.compactMap { item in
-                                          item.videoId.map { PlayableVideo(id: $0, title: item.title) }
-                                      },
+                            host.play(queue: playable.compactMap(\.playable),
                                       startIndex: 0, purpose: .worship, curated: true)
                         } label: {
                             Label("찬양 \(playable.count)곡 듣기", systemImage: "play.fill")

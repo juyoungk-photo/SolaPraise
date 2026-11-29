@@ -35,7 +35,10 @@ struct WorshipFeedView: View {
     /// and the quota ledger writes there at every API call. Seventy-four of
     /// eighty-nine drawings through one refresh were for that (2026-11-27;
     /// KeptDefault).
-    @Kept("worship.lens") private var lens: SongIndex.Built.Lens = .latest
+    ///
+    /// Until one is chosen, 「CCC 예배」 (Lens.opening; user, 2026-11-28) —
+    /// it was 최신, where the team's 콘티 playlist is not.
+    @Kept("worship.lens") private var lens: SongIndex.Built.Lens = .opening
     @ObservedObject private var songIndex = SongIndexStore.shared
     /// Per lens, the theme or key chosen from its chips (ShelfPicker).
     @State private var shelfPicks: [String: String] = [:]
@@ -81,6 +84,8 @@ struct WorshipFeedView: View {
     /// A saved topic's query, narrowing the feed to titles that have it.
     @State private var topicFilter: String?
     @State private var showAddPlaylist = false
+    /// 예배별 찬양 past its first few (serviceSetList).
+    @State private var showsAllSets = false
     @State private var showSettle = false
 
     @Query(sort: [SortDescriptor(\CachedPlaylist.title)])
@@ -219,10 +224,11 @@ struct WorshipFeedView: View {
                 }
                 #endif
                 // A device left on a lens that is down (빠르기, 자리) opens
-                // on 최신: there is no chip to leave it by. However the lens
-                // came to be one — stored, or asked for at launch.
+                // where a new one does: there is no chip to leave it by.
+                // However the lens came to be one — stored, or asked for
+                // at launch.
                 .onChange(of: lens, initial: true) { _, now in
-                    if !SongIndex.Built.Lens.shown.contains(now) { lens = .latest }
+                    if !SongIndex.Built.Lens.shown.contains(now) { lens = .opening }
                 }
                 #if DEBUG
                 .onAppear {
@@ -518,6 +524,7 @@ struct WorshipFeedView: View {
         }
         VStack(alignment: .leading, spacing: 6) {
             ForEach(pinnedPlaylists) { playlist in playlistRow(playlist) }
+            serviceSetList
             if !queue.isEmpty {
                 Button {
                     host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
@@ -530,10 +537,89 @@ struct WorshipFeedView: View {
         .padding(.horizontal, 16)
     }
 
+    /// Each service's 찬양 as a set to play — the coming ones soonest
+    /// first, then those held, latest first. Not the one 「이번 주 찬양」
+    /// shows over the lenses: that is the same set, a row higher.
+    private var serviceSets: [(service: TeamService, songs: [PlanItem])] {
+        let shown = nextSet?.service
+        func set(_ service: TeamService) -> (service: TeamService, songs: [PlanItem])? {
+            guard service != shown else { return nil }
+            let songs = team.plan(for: service).filter { $0.kind == .song && $0.videoId != nil }
+            return songs.isEmpty ? nil : (service, songs)
+        }
+        return team.services.filter { !$0.isPast }.sorted { $0.date < $1.date }.compactMap(set)
+            + team.services.filter(\.isPast).sorted { $0.date > $1.date }.compactMap(set)
+    }
+
+    /// How many services' sets show before 「더 보기」.
+    private static let setsShown = 5
+
+    /// 예배별 찬양: a service's songs in the order of its 순서, as one
+    /// queue — the app's own playlist of that service, each song from
+    /// where its link begins. Nothing on YouTube: it is the 순서 itself,
+    /// so a song moved or changed there is moved or changed here.
+    ///
+    /// WHY HERE: a service's set could be played from the 예배 tab, a
+    /// service at a time, and only the coming one from this tab (이번 주
+    /// 찬양); what was sung three Sundays ago was not in the tab one opens
+    /// to listen (user, 2026-11-28).
+    @ViewBuilder
+    private var serviceSetList: some View {
+        let sets = serviceSets
+        if !sets.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("예배별 찬양", systemImage: "calendar")
+                    .font(.dense(.footnote).weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 8)
+                ForEach(showsAllSets ? sets : Array(sets.prefix(Self.setsShown)), id: \.service) { set in
+                    Button { playSet(set.songs, from: 0) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "music.note.list")
+                                .font(.dense(.caption))
+                                .foregroundStyle(.tint)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(RosterMessage.day(set.service.date) + " " + set.service.title)
+                                    .font(.dense(.subheadline))
+                                    .foregroundStyle(Color.primary)
+                                    .lineLimit(1)
+                                Text(set.songs.map { PlanSongTitle.split($0.title).title }.joined(separator: " · "))
+                                    .font(.dense(.caption2))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 8)
+                            Text("\(set.songs.count)")
+                                .font(.dense(.caption).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "play.circle.fill")
+                                .font(.dense(.body))
+                                .foregroundStyle(.tint)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(Color(.secondarySystemBackground),
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(RosterMessage.day(set.service.date)) \(set.service.title) 찬양 \(set.songs.count)곡 이어 듣기")
+                }
+                if sets.count > Self.setsShown {
+                    Button(showsAllSets ? "접기" : "예배 \(sets.count - Self.setsShown)개 더 보기") {
+                        showsAllSets.toggle()
+                    }
+                    .font(.dense(.caption).weight(.medium))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
     private func playSet(_ songs: [PlanItem], from index: Int) {
-        host.play(queue: songs.compactMap { item in
-                      item.videoId.map { PlayableVideo(id: $0, title: item.title) }
-                  },
+        host.play(queue: songs.compactMap(\.playable),
                   startIndex: index, purpose: .worship, curated: true)
     }
 
@@ -963,11 +1049,35 @@ struct WorshipFeedView: View {
         case .memory:
             VStack(alignment: .leading, spacing: 22) {
                 sungHead
-                shelvesContent
+                if teamNeedsSignIn { signInForTeam } else { shelvesContent }
             }
         default:
             shelvesContent
         }
+    }
+
+    /// Nobody is signed in and the team's sheet did not come with the
+    /// app's key: what the team sang is a sign-in away.
+    private var teamNeedsSignIn: Bool {
+        TeamSheetSource.current != nil && team.services.isEmpty && !team.isLoading
+            && (team.isGuest || !team.canRead)
+    }
+
+    /// 「CCC 예배」 signed out: a way in, in place of 「예배 순서가 쌓이면…」
+    /// — which says nothing has been sung yet, to someone whose team has
+    /// sung for years. This is the lens a new install opens on
+    /// (Lens.opening), so it is the first thing a new member reads.
+    private var signInForTeam: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("로그인하면 팀이 부른 곡과 예배별 찬양이 여기 모입니다.")
+                .font(.dense(.footnote))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("로그인") { AccountPrompter.shared.ask("팀이 부른 곡을 보려면") }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
     }
 
     @ViewBuilder
