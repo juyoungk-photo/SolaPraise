@@ -19,6 +19,10 @@
 //  the rest behind 「더 보기」 (user, 2026-11-20: 「주제 칩이 매우 많으므로
 //  아이패드에서는 folding해서 여러줄로」).
 //
+//  With no topic and nothing typed it is the whole hymnal, and that is
+//  leafed through by its number index, a page at a time — not scrolled
+//  from 1 to 645 (NumberIndexBar; user, 2026-11-29).
+//
 
 import SwiftUI
 
@@ -34,6 +38,8 @@ struct HymnalView: View {
     @State private var text = ""
     /// iPad: every topic shown, not the first lines of them.
     @State private var allTopics = false
+    /// A number on the page laid open (NumberIndexBar).
+    @State private var at = 1
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     /// The topics a folded iPad shows — about two lines of them.
@@ -92,15 +98,36 @@ struct HymnalView: View {
                 }
             }
 
-            Text(hymns.isEmpty ? "맞는 찬송가가 없습니다." : "새찬송가 \(hymns.count)장")
-                .font(.dense(.caption))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
+            if topic == nil && text.trimmingCharacters(in: .whitespaces).isEmpty {
+                // The whole hymnal: by its index, a page at a time
+                // (NumberPages) — a topic or a search is already few.
+                let pages = NumberPages(numbers: hymns.map(\.number), size: NumberIndexBar.size(sizeClass))
+                let open = pages.page(holding: at)
+                NumberIndexBar(pages: pages, at: $at)
+                if pages.pages.indices.contains(open) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("\(pages.pages[open].title)장").font(.dense(.title3).weight(.bold).monospacedDigit())
+                        Text("새찬송가 \(hymns.count)장").font(.dense(.caption)).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 16)
+                    PageColumns(items: hymns.filter { pages.holds(open, $0.number) },
+                                columns: NumberIndexBar.columns(sizeClass)) { _, hymn in
+                        row(hymn)
+                        Divider().padding(.leading, 64)
+                    }
+                    NumberPageTurn(pages: pages, at: $at)
+                }
+            } else {
+                Text(hymns.isEmpty ? "맞는 찬송가가 없습니다." : "새찬송가 \(hymns.count)장")
+                    .font(.dense(.caption))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
 
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(hymns) { hymn in
-                    row(hymn)
-                    Divider().padding(.leading, 64)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(hymns) { hymn in
+                        row(hymn)
+                        Divider().padding(.leading, 64)
+                    }
                 }
             }
         }

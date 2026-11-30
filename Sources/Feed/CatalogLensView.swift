@@ -88,6 +88,9 @@ struct CatalogLensView: View {
                     video(CatalogSpace.Song(id: song.id, title: song.title, catalogID: song.id,
                                             entryID: built.entry(catalog: song.id)?.id))
                 }, onOpen: onOpen, onCatalog: onCatalog, onPlay: onPlay)
+                // Each book its own page and its own search: one book's
+                // 1501– is not another's.
+                .id(mode)
             }
         }
         .onAppear(perform: rebuildIfNeeded)
@@ -619,6 +622,9 @@ struct CatalogBookView: View {
     let onPlay: ([(title: String, video: String)]) -> Void
 
     @State private var text = ""
+    /// A number on the page laid open (NumberIndexBar).
+    @State private var at = 1
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var songs: [(no: Int?, song: SongCatalog.Song)] {
         var out: [(no: Int?, song: SongCatalog.Song)] = []
@@ -636,8 +642,17 @@ struct CatalogBookView: View {
     }
 
     var body: some View {
-        let shown = songs
-        let playable = shown.prefix(200).compactMap { pair in video(pair.song).map { (title: pair.song.title, video: $0) } }
+        let all = songs
+        // The whole book: by its number index, a page at a time
+        // (NumberPages) — what was typed is already few. A song the book
+        // has under no number stands on the last page.
+        let paged = text.trimmingCharacters(in: .whitespaces).isEmpty
+        let pages = NumberPages(numbers: paged ? all.compactMap(\.no) : [], size: NumberIndexBar.size(sizeClass))
+        let open = pages.page(holding: at)
+        let last = open == pages.pages.count - 1
+        let shown = pages.pages.isEmpty ? Array(all.indices)
+            : all.indices.filter { i in all[i].no.map { pages.holds(open, $0) } ?? last }
+        let playable = shown.prefix(200).compactMap { i in video(all[i].song).map { (title: all[i].song.title, video: $0) } }
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -654,32 +669,53 @@ struct CatalogBookView: View {
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .padding(.horizontal, 16)
 
-            Button {
-                onPlay(playable)
-            } label: {
-                Label("번호 순서로 이어 듣기 · 영상 있는 \(playable.count)곡", systemImage: "play.fill")
-                    .font(.dense(.subheadline).weight(.semibold))
+            if !pages.pages.isEmpty { NumberIndexBar(pages: pages, at: $at) }
+
+            HStack(alignment: .firstTextBaseline) {
+                if pages.pages.indices.contains(open) {
+                    Text(pages.pages[open].title).font(.dense(.title3).weight(.bold).monospacedDigit())
+                }
+                Spacer(minLength: 8)
+                Button {
+                    onPlay(playable)
+                } label: {
+                    Label("\(pages.pages.isEmpty ? "번호 순서로" : "이 쪽") 이어 듣기 · 영상 있는 \(playable.count)곡",
+                          systemImage: "play.fill")
+                        .font(.dense(.subheadline).weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .disabled(playable.isEmpty)
             }
-            .buttonStyle(.bordered)
-            .disabled(playable.isEmpty)
             .padding(.horizontal, 16)
 
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(shown.enumerated()), id: \.offset) { index, pair in
-                    if text.isEmpty, index > 0, let gap = Self.gap(after: shown[index - 1].no, before: pair.no) {
-                        Text(gap)
-                            .font(.dense(.caption))
-                            .foregroundStyle(.tertiary)
-                            .padding(.leading, 76).padding(.vertical, 8)
-                        Divider().padding(.leading, 76)
-                    }
-                    CatalogSongRow(catalog: catalog, built: built, song: pair.song,
-                                   lead: pair.no.map(String.init) ?? "–", hasVideo: video(pair.song) != nil,
-                                   onOpen: onOpen, onCatalog: onCatalog)
-                    Divider().padding(.leading, 76)
+            if pages.pages.isEmpty {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(shown, id: \.self) { i in row(all, at: i) }
                 }
+            } else {
+                PageColumns(items: shown, columns: NumberIndexBar.columns(sizeClass)) { _, i in row(all, at: i) }
+                NumberPageTurn(pages: pages, at: $at)
             }
         }
+    }
+
+    /// A song's row, and before it the numbers the catalog does not have
+    /// between it and the song before — also the song before on the page
+    /// before, so a page that starts after a gap says so.
+    @ViewBuilder
+    private func row(_ all: [(no: Int?, song: SongCatalog.Song)], at i: Int) -> some View {
+        let pair = all[i]
+        if text.isEmpty, i > 0, let gap = Self.gap(after: all[i - 1].no, before: pair.no) {
+            Text(gap)
+                .font(.dense(.caption))
+                .foregroundStyle(.tertiary)
+                .padding(.leading, 76).padding(.vertical, 8)
+            Divider().padding(.leading, 76)
+        }
+        CatalogSongRow(catalog: catalog, built: built, song: pair.song,
+                       lead: pair.no.map(String.init) ?? "–", hasVideo: video(pair.song) != nil,
+                       onOpen: onOpen, onCatalog: onCatalog)
+        Divider().padding(.leading, 76)
     }
 
     /// The numbers between two the catalog has, said as missing — a book
@@ -699,6 +735,17 @@ struct CatalogBookView: View {
 
 // MARK: - A worship team's albums
 
+/// The catalog's worship teams, and the one picked laid out as its albums:
+/// a card an album — its picture, name, year, kind and how many songs —
+/// the newest first, so a team of forty albums is seen at once and not
+/// read through as forty lists of songs (user, 2026-11-29: 「앨범이 많은
+/// 그룹들이 있어 … 앨범당 카드를 먼저 보여줄까? 아님 폴딩?」). Both: the
+/// cards come first, and a card pressed opens its songs under its own row
+/// of cards — one album open at a time, the rest folded. Kinds (정규,
+/// 라이브, EP …) narrow a team of many; singles are one card (TeamAlbums).
+///
+/// iPad: five cards to a row and an album's songs in two columns. iPhone:
+/// two cards to a row, one column.
 struct CatalogTeamsView: View {
     let catalog: SongCatalog
     let built: SongIndex.Built
@@ -707,96 +754,198 @@ struct CatalogTeamsView: View {
     let onPlay: ([(title: String, video: String)]) -> Void
 
     @Kept("catalog.team") private var team = ""
+    /// The album whose songs are open, and the kind shown — of this team.
+    @State private var open: String?
+    @State private var kind: TeamAlbums.Kind?
+    /// Read from the catalog once, not at every draw.
+    @State private var model: TeamAlbums?
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    struct Album: Identifiable {
-        let id: String
-        let title: String
-        let year: Int?
-        var tracks: [(track: Int, song: SongCatalog.Song, video: String)]
-    }
-
-    private var teams: [(id: String, name: String, count: Int)] {
-        var count: [String: Int] = [:]
-        for song in catalog.songs { for album in song.albums ?? [] { count[album.ch, default: 0] += 1 } }
-        return count.compactMap { id, n in catalog.sources[id].map { (id, $0.name, n) } }
-            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.id < $1.id }
-    }
-
-    private func albums(of team: String) -> [Album] {
-        var byList: [String: Album] = [:]
-        for song in catalog.songs {
-            for place in song.albums ?? [] where place.ch == team {
-                byList[place.list, default: Album(id: place.list, title: place.title, year: place.year, tracks: [])]
-                    .tracks.append((place.track ?? 999, song, place.video))
-            }
-        }
-        return byList.values.map { album in
-            var album = album
-            album.tracks.sort { ($0.track, $0.song.title) < ($1.track, $1.song.title) }
-            return album
-        }
-        .sorted { ($0.year ?? 0, $0.title) > ($1.year ?? 0, $1.title) }
-    }
+    /// A team with more albums than this is given its kinds to narrow by.
+    private static let albumsBeforeKinds = 8
 
     var body: some View {
-        let all = teams
-        let picked = all.contains { $0.id == team } ? team : all.first?.id ?? ""
+        let all = model?.teams ?? []
+        let picked = all.first { $0.id == team } ?? all.first
         VStack(alignment: .leading, spacing: 10) {
-            let content = ForEach(all, id: \.id) { item in
-                Button { team = item.id } label: {
+            Color.clear.frame(height: 0)
+                .onAppear { if model == nil { model = TeamAlbums(catalog: catalog) } }
+            let content = ForEach(all) { item in
+                let on = picked?.id == item.id
+                Button {
+                    team = item.id
+                    open = nil; kind = nil
+                } label: {
                     HStack(spacing: 4) {
                         Text(item.name).font(.dense(.caption).weight(.medium)).lineLimit(1)
-                        Text("\(item.count)").font(.dense(.caption2).monospacedDigit())
-                            .foregroundStyle(picked == item.id ? Color.white.opacity(0.8) : Color.secondary)
+                        Text("\(item.albums.count)").font(.dense(.caption2).monospacedDigit())
+                            .foregroundStyle(on ? Color.white.opacity(0.8) : Color.secondary)
                     }
-                    .foregroundStyle(picked == item.id ? Color.white : Color.primary)
+                    .foregroundStyle(on ? Color.white : Color.primary)
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Capsule().fill(picked == item.id ? Color.accentColor : Color(.tertiarySystemFill)))
+                    .background(Capsule().fill(on ? Color.accentColor : Color(.tertiarySystemFill)))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("\(item.name), 앨범 \(item.albums.count)")
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
             if sizeClass == .regular {
                 ChipFlow(spacing: 6, lineSpacing: 6) { content }.padding(.horizontal, 16)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) { content }.padding(.horizontal, 16)
-                }
-            }
-            if all.isEmpty {
-                Text("이 빌드의 카탈로그에는 팀 앨범이 없습니다.")
-                    .font(.dense(.footnote)).foregroundStyle(.secondary).padding(.horizontal, 16)
-            }
-            LazyVStack(alignment: .leading, spacing: 14) {
-                ForEach(albums(of: picked)) { album in
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(album.title).font(.dense(.subheadline).weight(.semibold)).lineLimit(2)
-                                Text([album.year.map(String.init), "\(album.tracks.count)곡"].compactMap { $0 }
-                                    .joined(separator: " · "))
-                                    .font(.dense(.caption)).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button {
-                                onPlay(album.tracks.map { ($0.song.title, $0.video) })
-                            } label: {
-                                Image(systemName: "play.circle.fill").font(.title2)
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Color.accentColor)
-                            .accessibilityLabel("\(album.title) 듣기")
-                        }
-                        .padding(.horizontal, 16).padding(.bottom, 4)
-                        ForEach(Array(album.tracks.enumerated()), id: \.offset) { _, track in
-                            CatalogSongRow(catalog: catalog, built: built, song: track.song,
-                                           lead: track.track == 999 ? "–" : String(track.track), hasVideo: true,
-                                           onOpen: onOpen, onCatalog: onCatalog)
-                        }
+                // Some forty teams on one strip: the one picked is kept in
+                // sight, or the albums below belong to a chip off the edge.
+                ScrollViewReader { strip in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) { content }.padding(.horizontal, 16)
+                    }
+                    .onChange(of: picked?.id, initial: true) { _, id in
+                        if let id { strip.scrollTo(id, anchor: .center) }
                     }
                 }
             }
+            if model != nil && all.isEmpty {
+                Text("이 빌드의 카탈로그에는 팀 앨범이 없습니다.")
+                    .font(.dense(.footnote)).foregroundStyle(.secondary).padding(.horizontal, 16)
+            }
+            if let picked { albums(of: picked) }
         }
+    }
+
+    @ViewBuilder
+    private func albums(of team: TeamAlbums.Team) -> some View {
+        let kinds = TeamAlbums.Kind.allCases.filter { kind in team.albums.contains { $0.kind == kind } }
+        let narrowed = team.albums.count > Self.albumsBeforeKinds && kinds.count > 1
+        let shown = narrowed && kind != nil ? team.albums.filter { $0.kind == kind } : team.albums
+        HStack(alignment: .firstTextBaseline) {
+            Text(team.name).font(.dense(.title3).weight(.bold)).lineLimit(1)
+            Text("앨범 \(team.albums.count) · \(team.songs)곡").font(.dense(.caption)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 16)
+        if narrowed {
+            ChipFlow(spacing: 6, lineSpacing: 6) {
+                kindChip("전체", count: team.albums.count, on: kind == nil) { kind = nil; open = nil }
+                ForEach(kinds, id: \.self) { item in
+                    kindChip(item.title, count: team.albums.filter { $0.kind == item }.count, on: kind == item) {
+                        kind = item; open = nil
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        // Rows of cards; the open album's songs under the row its card is
+        // in. Plain rows in a lazy column: a lazy row inside one hung the
+        // Mac (SongCardRow).
+        let across = sizeClass == .regular ? 5 : 2
+        let rows = stride(from: 0, to: shown.count, by: across).map { Array(shown[$0..<min($0 + across, shown.count)]) }
+        LazyVStack(alignment: .leading, spacing: 14) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(row) { album in card(album).frame(maxWidth: .infinity, alignment: .topLeading) }
+                    ForEach(Array(row.count..<across), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
+                }
+                .padding(.horizontal, 16)
+                if let album = row.first(where: { $0.id == open }) { songs(of: album) }
+            }
+        }
+    }
+
+    private func kindChip(_ title: String, count: Int, on: Bool, tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            HStack(spacing: 4) {
+                Text(title).font(.dense(.caption).weight(.medium))
+                Text("\(count)").font(.dense(.caption2).monospacedDigit())
+                    .foregroundStyle(on ? Color.accentColor.opacity(0.8) : Color.secondary)
+            }
+            .foregroundStyle(on ? Color.accentColor : Color.primary)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Capsule().strokeBorder(on ? Color.accentColor : Color(.separator), lineWidth: on ? 1.5 : 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// 「2023 · 라이브 · 12곡」.
+    private func caption(_ album: TeamAlbums.Album) -> String {
+        [album.year.map(String.init), album.kind == .single ? nil : album.kind.title, "\(album.tracks.count)곡"]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func card(_ album: TeamAlbums.Album) -> some View {
+        let on = open == album.id
+        return Button { open = on ? nil : album.id } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                Color(.secondarySystemBackground)
+                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .overlay {
+                        if let cover = album.cover,
+                           let url = URL(string: "https://i.ytimg.com/vi/\(cover)/mqdefault.jpg") {
+                            CachedAsyncImage(url: url) { phase in
+                                if case .success(let image) = phase { image.resizable().scaledToFill() } else { blank(album) }
+                            }
+                        } else {
+                            blank(album)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: on ? 3 : 0))
+                Text(album.title)
+                    .font(.dense(.footnote).weight(.semibold))
+                    .foregroundStyle(on ? Color.accentColor : Color.primary)
+                    .lineLimit(2, reservesSpace: true)
+                    .multilineTextAlignment(.leading)
+                Text(caption(album)).font(.dense(.caption2)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(album.title), \(caption(album))")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// Where an album has no picture: no video of any of its songs.
+    private func blank(_ album: TeamAlbums.Album) -> some View {
+        Image(systemName: album.kind == .single ? "music.note" : "opticaldisc")
+            .font(.title2)
+            .foregroundStyle(.tertiary)
+    }
+
+    /// The open album's songs, as wide as the page, under its row of cards.
+    private func songs(of album: TeamAlbums.Album) -> some View {
+        let playable = album.playable
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(album.title).font(.dense(.subheadline).weight(.semibold)).lineLimit(2)
+                    Text(caption(album)).font(.dense(.caption)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    onPlay(playable)
+                } label: {
+                    Label("이어 듣기", systemImage: "play.fill").font(.dense(.subheadline).weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(playable.isEmpty)
+                .accessibilityLabel("\(album.title) 이어 듣기")
+                Button { open = nil } label: {
+                    Image(systemName: "chevron.up").font(.dense(.subheadline).weight(.semibold))
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("접기")
+            }
+            .padding(.horizontal, 16)
+            PageColumns(items: album.tracks, columns: sizeClass == .regular ? 2 : 1) { _, track in
+                CatalogSongRow(catalog: catalog, built: built, song: track.song, lead: track.lead,
+                               hasVideo: track.video != nil, onOpen: onOpen, onCatalog: onCatalog)
+            }
+        }
+        .padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(.secondarySystemBackground)))
+        .padding(.horizontal, 8)
     }
 }
 
