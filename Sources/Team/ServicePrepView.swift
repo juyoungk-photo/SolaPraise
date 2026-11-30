@@ -346,7 +346,9 @@ struct ServicePrepView: View {
                     // Give the folder a moment to be read, then open as a tap would.
                     try? await Task.sleep(for: .seconds(3))
                     await placeContiPages(first)
-                    standOpen = StandOpen(service: first)
+                    let songs = team.plan(for: first).filter { $0.kind == .song }
+                    let start = DebugHarness.standSong.flatMap { songs.indices.contains($0 - 1) ? songs[$0 - 1].title : nil }
+                    standOpen = StandOpen(service: first, startSong: start)
                 }
                 if DebugHarness.openSummary {
                     try? await Task.sleep(for: .seconds(2))

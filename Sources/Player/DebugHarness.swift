@@ -360,6 +360,14 @@ enum DebugHarness {
         return (String(parts.first ?? ""), parts.count > 1 ? String(parts[1]) : "")
     }
 
+    /// With -uiTestOpenStand: the stand opened on the Nth song (1-based)
+    /// of the 순서, and the bar under the chart pressed to play it — what
+    /// it plays, and from where, is printed: -uiTestStandSong 2
+    static var standSong: Int? {
+        guard let i = args.firstIndex(of: "-uiTestStandSong"), i + 1 < args.count else { return nil }
+        return Int(args[i + 1])
+    }
+
     /// With -uiTestSongInfo: its title typed as given and 저장 pressed —
     /// what the device then calls that part of the video is printed
     /// (SongTitleChoices): -uiTestSongTitle "은혜로"

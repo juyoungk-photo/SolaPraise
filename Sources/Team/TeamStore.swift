@@ -1009,12 +1009,23 @@ final class TeamStore: ObservableObject {
     /// A song's video in the 순서: the service on `day` first, else the
     /// nearest that has the song with one.
     func videoId(forSong song: String, on day: Date) -> String? {
+        songLine(forSong: song, on: day)?.videoId
+    }
+
+    /// The song's line in the 순서 that has its video — the service on
+    /// `day` first, else the nearest with one. The line, not only the
+    /// video: the song is the part of the video its link says
+    /// (`PlanItem.playable`), and a medley's second song played from the
+    /// video's start is its first. `video`: only a line of that video.
+    func songLine(forSong song: String, on day: Date, video: String? = nil) -> PlanItem? {
         guard !song.isEmpty else { return nil }
         let nearest = services.sorted { abs($0.date.timeIntervalSince(day)) < abs($1.date.timeIntervalSince(day)) }
         for service in nearest {
-            if let id = plan(for: service).first(where: { $0.kind == .song && $0.videoId != nil
-                                                          && PlanSongTitle.sameSong($0.title, song) })?.videoId {
-                return id
+            if let line = plan(for: service).first(where: {
+                $0.kind == .song && $0.videoId != nil && (video == nil || $0.videoId == video)
+                    && PlanSongTitle.sameSong($0.title, song)
+            }) {
+                return line
             }
         }
         return nil

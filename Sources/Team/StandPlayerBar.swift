@@ -13,6 +13,14 @@
 //  Same on both devices: one thin line, no thumbnail — ten seconds back,
 //  play, ten seconds on, where it is, the bar, its length, 책갈피.
 //
+//  THE SONG, NOT THE VIDEO (2026-11-29): where the song is a part of its
+//  video — a line of the 순서 with a span in its link, the second song of
+//  a medley — the bar is that part: it plays from the song's start, stops
+//  at its end, and runs from the one to the other. Played from the
+//  video's start, the chart of the second song had the first song under
+//  it. Times are the video's, as the player and the 순서 say them
+//  (「4:57부터」), and so the 책갈피 are the same in both.
+//
 //  The video itself plays in the system's floating PiP window, over the
 //  chart, where it can be pushed aside: the stand covers the app's player.
 //
@@ -24,24 +32,25 @@ struct StandPlayerBar: View {
     @EnvironmentObject private var host: PlayerHost
     @EnvironmentObject private var team: TeamStore
 
-    /// The song's video: the one it was opened from, else the 순서's.
-    @State private var videoId: String?
+    /// The song's recording: the video it was opened from, else the
+    /// 순서's — and the part of it the song is, where its line says.
+    @State private var song: PlayableVideo?
     /// Where the finger has the bar, while it drags.
     @State private var scrub: Double?
     @State private var marks: [SongBookmarks.Mark] = []
 
     var body: some View {
         Group {
-            if let videoId {
+            if let song {
                 // The player says where it is without publishing it: looked
                 // at twice a second while the bar is up.
                 HStack(spacing: 10) {
                     TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                        row(videoId)
+                        row(song)
                     }
                     // Outside the half-second redraw: a menu redrawn under
                     // the finger closed before it opened.
-                    bookmarkMenu(videoId, playing: isThis(videoId))
+                    bookmarkMenu(song, playing: isThis(song))
                 }
                 .font(.caption)
                 .foregroundStyle(.white)
@@ -54,27 +63,70 @@ struct StandPlayerBar: View {
             }
         }
         .task(id: item.id) {
-            videoId = item.videoId ?? team.videoId(forSong: item.song, on: item.attachment.date)
-            marks = videoId.map(SongBookmarks.load) ?? []
+            song = Self.recording(of: item, team: team, playing: host.current)
+            marks = (song?.id).map(SongBookmarks.load) ?? []
+            #if DEBUG
+            if DebugHarness.openStand {
+                print("[Harness] stand 「\(item.song)」 plays \(song.map { "\($0.id) \($0.start ?? 0)s to \($0.end.map(String.init) ?? "the end")" } ?? "nothing")")
+            }
+            // -uiTestStandSong N: play pressed, and where it then is.
+            if DebugHarness.standSong != nil, let song {
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                playPause(song)
+                for _ in 0..<3 {
+                    try? await Task.sleep(for: .seconds(6))
+                    guard !Task.isCancelled else { return }
+                    print("[Harness] stand 「\(item.song)」 at \(Int(host.coordinator.currentTime))s, \(host.coordinator.state), this song \(isThis(song))")
+                }
+            }
+            #endif
         }
     }
 
-    private func row(_ videoId: String) -> some View {
+    /// The song's recording and the part of it the song is.
+    ///
+    /// The 순서's line for the song says both — of the video the chart
+    /// was opened from, when it was opened from one. A chart opened from
+    /// a video the 순서 does not have plays that video: the part of it
+    /// being played, when it is the one playing.
+    static func recording(of item: ScoreStandItem, team: TeamStore, playing: PlayableVideo?) -> PlayableVideo? {
+        if let line = team.songLine(forSong: item.song, on: item.attachment.date, video: item.videoId),
+           let video = line.videoId {
+            return PlayableVideo(id: video, title: item.song, start: line.startSeconds, end: line.endSeconds)
+        }
+        guard let video = item.videoId else { return nil }
+        let same = playing?.id == video ? playing : nil
+        return PlayableVideo(id: video, title: item.song, start: same?.start, end: same?.end)
+    }
+
+    /// Where the song begins and stops in its video, in seconds: its own
+    /// marks, else the video's start and — once it plays — its length.
+    private func span(of song: PlayableVideo, duration: Double) -> (from: Double, to: Double) {
+        let from = Double(song.start ?? 0)
+        let to = song.end.map(Double.init) ?? duration
+        return (from, to > from ? to : from)
+    }
+
+    private func row(_ song: PlayableVideo) -> some View {
         let player = host.coordinator
-        let playing = isThis(videoId)
-        let duration = playing ? player.duration : 0
-        let now = scrub ?? (playing ? player.currentTime : 0)
+        let playing = isThis(song)
+        let (from, to) = span(of: song, duration: playing ? player.duration : 0)
+        let now = min(max(scrub ?? (playing ? player.currentTime : from), from), max(to, from))
         return HStack(spacing: 6) {
             // Ten seconds back and on, either side of play: a bar missed,
-            // heard again, without aiming for it on the bar.
-            Button { player.skip(forward: false) } label: {
+            // heard again, without aiming for it on the bar. Back stops
+            // at the song's start: before it is another song.
+            Button {
+                if player.currentTime - 10 < from { player.seek(to: from) } else { player.skip(forward: false) }
+            } label: {
                 Image(systemName: "gobackward.10")
                     .font(.system(size: 15, weight: .semibold))
                     .frame(width: 30, height: 30)
             }
             .disabled(!playing)
             .accessibilityLabel("10초 뒤로")
-            Button { playPause(videoId) } label: {
+            Button { playPause(song) } label: {
                 Image(systemName: playing && player.state == .playing ? "pause.fill" : "play.fill")
                     .font(.system(size: 17, weight: .semibold))
                     .frame(width: 30, height: 30)
@@ -91,67 +143,79 @@ struct StandPlayerBar: View {
             Text(Self.clock(now))
                 .monospacedDigit()
                 .frame(minWidth: 36, alignment: .trailing)
-            Slider(value: Binding(get: { min(now, max(duration, 1)) }, set: { scrub = $0 }),
-                   in: 0...max(duration, 1)) { editing in
+            Slider(value: Binding(get: { now }, set: { scrub = $0 }),
+                   in: from...max(to, from + 1)) { editing in
                 guard !editing, let target = scrub else { return }
                 player.seek(to: target)
                 scrub = nil
             }
             .tint(.white.opacity(0.8))
-            .overlay { markTicks(duration: duration) }
-            .disabled(!playing || duration <= 0)
+            .overlay { markTicks(from: from, to: to) }
+            .disabled(!playing || to <= from)
             .accessibilityLabel("재생 위치")
-            Text(Self.clock(duration))
+            // Where the song stops; not yet known for one that runs to
+            // the end of a video that has not begun.
+            Text(to > from || from == 0 ? Self.clock(to) : "–:––")
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.6))
                 .frame(minWidth: 36, alignment: .leading)
         }
     }
 
-    /// The marked places along the bar, each in its colour. Only shown: a
-    /// mark that took taps sat over the bar's thumb and stopped the drag.
-    private func markTicks(duration: Double) -> some View {
+    /// The marked places along the bar, each in its colour — those in
+    /// the song. Only shown: a mark that took taps sat over the bar's
+    /// thumb and stopped the drag.
+    private func markTicks(from: Double, to: Double) -> some View {
         GeometryReader { geo in
-            if duration > 0 {
-                ForEach(marks) { mark in
+            if to > from {
+                ForEach(marks.filter { $0.time >= from && $0.time <= to }) { mark in
                     Capsule()
                         .fill(mark.color)
                         .frame(width: 3, height: 14)
-                        .position(x: 8 + (geo.size.width - 16) * min(1, mark.time / duration), y: geo.size.height / 2)
+                        .position(x: 8 + (geo.size.width - 16) * (mark.time - from) / (to - from), y: geo.size.height / 2)
                 }
             }
         }
         .allowsHitTesting(false)
     }
 
-    private func bookmarkMenu(_ videoId: String, playing: Bool) -> some View {
-        SongBookmarkMenu(videoId: videoId, marks: $marks, canMark: playing,
-                         now: { host.coordinator.currentTime },
-                         jump: { jump(to: $0, videoId: videoId) }) { hasMarks in
+    private func bookmarkMenu(_ song: PlayableVideo, playing: Bool) -> some View {
+        // The song's own marks: another song of the same video has its.
+        let from = Double(song.start ?? 0), to = song.end.map(Double.init)
+        return SongBookmarkMenu(videoId: song.id, marks: $marks, canMark: playing,
+                                shows: { time in time >= from && (to.map { time <= $0 } ?? true) },
+                                now: { host.coordinator.currentTime },
+                                jump: { jump(to: $0, in: song) }) { hasMarks in
             Image(systemName: hasMarks ? "bookmark.fill" : "bookmark")
                 .font(.system(size: 15, weight: .semibold))
                 .frame(width: 30, height: 30)
         }
     }
 
-    private func isThis(_ videoId: String) -> Bool {
-        host.mode != .closed && host.queue.indices.contains(host.index) && host.queue[host.index].id == videoId
+    /// Whether what plays is this song: its video, at this part of it —
+    /// a medley's first song playing is not its second (`YouTubeID.part`).
+    private func isThis(_ song: PlayableVideo) -> Bool {
+        guard host.mode != .closed, host.queue.indices.contains(host.index) else { return false }
+        let playing = host.queue[host.index]
+        return playing.id == song.id && YouTubeID.part(from: song.start, to: song.end, covers: playing.start)
     }
 
-    /// This song: paused or played; another playing: this one instead.
-    private func playPause(_ videoId: String) {
-        if isThis(videoId) {
+    /// This song: paused or played; another playing: this one instead —
+    /// from where the song begins. Another part of the video already
+    /// playing is moved to, not loaded again (PlayerCoordinator.load).
+    private func playPause(_ song: PlayableVideo) {
+        if isThis(song) {
             host.coordinator.togglePlay()
         } else {
-            host.playInPictureInPicture(queue: [PlayableVideo(id: videoId, title: item.song)], purpose: .worship)
+            host.playInPictureInPicture(queue: [song], purpose: .worship)
         }
     }
 
-    private func jump(to mark: Double, videoId: String) {
-        if isThis(videoId) {
+    private func jump(to mark: Double, in song: PlayableVideo) {
+        if isThis(song) {
             host.coordinator.seek(to: mark)
         } else {
-            host.playInPictureInPicture(queue: [PlayableVideo(id: videoId, title: item.song)], purpose: .worship)
+            host.playInPictureInPicture(queue: [song], purpose: .worship)
             // Once the video has loaded enough to seek in.
             Task {
                 try? await Task.sleep(for: .seconds(1.5))
@@ -173,6 +237,9 @@ struct SongBookmarkMenu<Face: View>: View {
     @Binding var marks: [SongBookmarks.Mark]
     /// The song is playing here, so there is a place to mark.
     let canMark: Bool
+    /// Which marks are listed: under a chart, those in its song's part
+    /// of the video. All of them in the player.
+    var shows: (Double) -> Bool = { _ in true }
     let now: () -> Double
     let jump: (Double) -> Void
     @ViewBuilder let face: (_ hasMarks: Bool) -> Face
@@ -185,14 +252,15 @@ struct SongBookmarkMenu<Face: View>: View {
                 Label("지금 위치에 책갈피", systemImage: "bookmark")
             }
             .disabled(!canMark)
-            if !marks.isEmpty {
+            let shown = marks.filter { shows($0.time) }
+            if !shown.isEmpty {
                 Section("가기") {
-                    ForEach(marks) { mark in
+                    ForEach(shown) { mark in
                         Button("\(mark.dot)  \(StandPlayerBar.clock(mark.time))") { jump(mark.time) }
                     }
                 }
                 Menu("책갈피 지우기") {
-                    ForEach(marks) { mark in
+                    ForEach(shown) { mark in
                         Button("\(mark.dot)  \(StandPlayerBar.clock(mark.time))", role: .destructive) {
                             marks = SongBookmarks.remove(mark, from: videoId)
                         }
@@ -200,7 +268,7 @@ struct SongBookmarkMenu<Face: View>: View {
                 }
             }
         } label: {
-            face(!marks.isEmpty)
+            face(marks.contains { shows($0.time) })
         }
         .menuOrder(.fixed)
         .accessibilityLabel("책갈피")
