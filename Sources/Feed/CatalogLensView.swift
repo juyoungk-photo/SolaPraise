@@ -1195,14 +1195,14 @@ struct CatalogTeamsView: View {
         let albumsShown = show == "albums" && !team.albums.isEmpty
         HStack(alignment: .firstTextBaseline) {
             Text(team.name).font(.dense(.title3).weight(.bold)).lineLimit(1)
-            Text(team.albums.isEmpty ? "\(team.songs)곡" : "\(team.songs)곡 · 앨범 \(team.albums.count)")
+            Text(team.albums.isEmpty ? "\(team.songs)곡" : "\(team.songs)곡 · \(team.albumsLabel.name) \(team.albumsLabel.count)")
                 .font(.dense(.caption)).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 16)
         if !team.albums.isEmpty {
             HStack(spacing: 6) {
                 kindChip("곡", count: team.songs, on: !albumsShown) { show = "songs"; open = nil }
-                kindChip("앨범", count: team.albums.count, on: albumsShown) { show = "albums"; open = nil }
+                kindChip(team.albumsLabel.name, count: team.albumsLabel.count, on: albumsShown) { show = "albums"; open = nil }
             }
             .padding(.horizontal, 16)
         }

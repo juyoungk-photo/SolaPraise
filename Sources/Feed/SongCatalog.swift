@@ -474,6 +474,24 @@ struct SongCatalog {
         return nil
     }
 
+    /// Whether a Short's title names one of the catalog's songs — the
+    /// 「known」 of SongIndex.build's clip rule, where a clip stands for
+    /// a song only when the song is known, because a clip's title is as
+    /// often a caption.
+    ///
+    /// Any match, where the caption has Korean in it. In Latin letters
+    /// alone, only the catalog's own title for the song: not a second
+    /// title and not the English name of a song sung in Korean. A minute's
+    /// notice of a meeting under a slogan in English was read as the song
+    /// that goes by those words in English, and stood as its one video —
+    /// first in a team's 이어 듣기, and all the song's page had to play
+    /// (user, 2026-11-30).
+    func knowsClip(_ title: String) -> Bool {
+        guard let found = match(title) else { return false }
+        if title.unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }) { return true }
+        return found.how == .title
+    }
+
     /// Whether a title is one of the catalog's songs by its own words —
     /// its title, a second title or its English one, whole. Not a piece of
     /// it and not a hymn number: for telling the song from the rest of a

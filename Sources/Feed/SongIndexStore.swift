@@ -181,7 +181,7 @@ final class SongIndexStore: ObservableObject {
                 let catalog = SongCatalog.bundled
                 var built = SongIndex.build(notes: notes, services: services, videos: inputs,
                                             known: Self.chartKeys(charts) + known,
-                                            isKnownSong: { catalog?.match($0) != nil })
+                                            isKnownSong: { catalog?.knowsClip($0) == true })
                 // The channels' whole history, read to songs where the
                 // catalog was built — joined before the catalog lends its facts,
                 // so a song added here gets them like any other.

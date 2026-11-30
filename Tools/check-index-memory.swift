@@ -114,7 +114,7 @@ enum CheckIndexMemory {
         // already read; what is measured is joining them.
         let others = joined(count / 2)
         let gauge = MemoryFootprint.Peak(every: 0.01)
-        var built = SongIndex.build(services: [], videos: inputs, isKnownSong: { catalog.match($0) != nil })
+        var built = SongIndex.build(services: [], videos: inputs, isKnownSong: { catalog.knowsClip($0) })
         // As a device joins the catalog's videos to its own songs
         // (SongIndex.Built.add): a row for every song, half of them under
         // a longer title — the ones asked whether the catalog has them

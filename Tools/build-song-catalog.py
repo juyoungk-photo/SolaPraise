@@ -1017,7 +1017,9 @@ def draft_key(records):
 
 VIDEO_PIECE = re.compile(r"\s*[|│ㅣ]\s*")
 NOT_A_TITLE = re.compile(r"(?i)\bver\b|ver\.|live|official|conference|컨퍼런스|worship|feat|acoustic|session|cover|"
-                         r"m/v|\bmv\b|lyric|가사|full|mr\b|inst|\d{4}|\bsub\b|자막|video|audio|teaser|clip|\bkey\b|chord|_|\[")
+                         r"m/v|\bmv\b|lyric|가사|full|mr\b|inst|\d{4}|\bsub\b|자막|video|audio|teaser|clip|\bkey\b|chord|_|\[|"
+                         # What a channel calls a kind of video, and a name cut short.
+                         r"version|how to play|song story|\bguest\b|\bcam\b|re-?edit|\bby$|^with$|\]")
 # A video's title that is no song's: a rehearsal, a vlog, an announcement.
 NOT_A_SONG = re.compile(r"리허설|장면|브이로그|vlog|인터뷰|비하인드|예고|티저|공지|하이라이트|메이킹|오픈|소개|스케치|첼로|"
                         r"(?i:cello|piano solo)|"
@@ -1052,7 +1054,7 @@ def album_mentions(record, channel, known_artists):
                 if norm(piece) in boiler or norm(bare) in boiler or not bare:
                     continue
                 if latin(bare) >= 3 and not hangul(bare) and not NOT_A_TITLE.search(bare) \
-                        and norm(bare) not in known_artists:
+                        and not INSTRUMENT.match(bare) and norm(bare) not in known_artists:
                     english.append(bare)
                 break   # only the piece right after the song
         published = item.get("published") or record.get("published") or ""
@@ -1096,6 +1098,35 @@ def album_mentions(record, channel, known_artists):
                         "year": int(year.group(0)) if year else (int(published[:4]) if published[:4].isdigit() else None),
                         "track": item.get("pos")})
     return out
+
+
+def drop_channel_words(mentions, review):
+    """An English piece of a channel's titles that stands beside three
+    songs is the channel's word for a kind of video — 「가나다 노래 | HOW
+    TO PLAY | 메인건반」, 「… | E.Guitar」, 「… | Song Story」 — and no
+    song's English name.
+
+    A playlist's shared pieces are left out where they are read
+    (album_mentions), but only within the playlist, and an upload is a
+    playlist of one. So such a word became the English name of each song
+    it stood beside — and a wrong name is not only shown: a publisher's
+    translation of that title, under its true English name, was 「kept
+    apart, another original」 and stood as a second song of the same
+    title. One had the team's albums, the other the videos (user,
+    2026-11-30: a team's single whose song's page had one video, another
+    team's notice)."""
+    beside = defaultdict(set)
+    for m in mentions:
+        if m.get("video"):
+            for e in m["english"]:
+                beside[(m["src"], norm(e))].add(norm(m["title"]))
+    words = {key: len(titles) for key, titles in beside.items() if len(titles) >= 3}
+    for m in mentions:
+        if m.get("video") and m["english"]:
+            m["english"] = [e for e in m["english"] if (m["src"], norm(e)) not in words]
+    for (src, word), count in sorted(words.items()):
+        review.append(f"a channel's word, not a song's English name: {src} {word} (beside {count} songs)")
+    return words
 
 
 # ---------------------------------------------------------------------------
@@ -1208,7 +1239,12 @@ def load_releases(config, review, known_artists):
                                 **({"from": [seed["official"]]} if seed.get("official") else {})})
                 known_artists.add(norm(name))
             name = next(s["name"] for s in sources if s["id"] == ids[key])
-            mentions += release_mentions(record, ids[key], name)
+            made = release_mentions(record, ids[key], name)
+            # The team's other names — a channel is often under one of
+            # them (attach_weak_releases asks who sings a song).
+            for m in made:
+                m["team"] = [name] + list(ministries.get(key, {}).get("aliases") or [])
+            mentions += made
         for source in sources:
             albums = [r for r in records if ids.get(r.get("ministry") or r.get("artist")) == source["id"]]
             source["note"] = f"앨범 {len(albums)}장"
@@ -1288,29 +1324,64 @@ def attach_canon(canon, mentions, clusters, review, merges):
 def attach_weak_releases(weak, mentions, clusters, review):
     """English-titled tracks of Korean teams: each joins the one song that
     already goes by that English title — the same team's first, if two
-    do — and is dropped otherwise, never a song of its own."""
+    do — and is dropped otherwise, never a song of its own.
+
+    And not on the word of another team's video alone. Two songs go by
+    one English name far more often than by one Korean: a store's two words
+    — 「Abc Only」, a 「Light」, a 「Prayer」 — are whatever the team
+    called its own song in English, and a track of 2005 was joined to another team's song of
+    2016 because that team's video had put the same two words beside its
+    title (2026-11-30). A name only videos give a song joins a track when
+
+      • the song is a translated one — a hymn, or one foreign writers
+        wrote: the name beside it is the name it came by, and a team's
+        track under it is that song; or
+      • the team is known for the song — its channel has it, a chart or
+        its writers name the team, an album of its own lists it in Korean.
+
+    A name printed for the song — on a chart, in a songbook's index, by
+    the hymnal or a publisher — joins as before. A track left out here
+    is left for the team's own videos to say (attach_tracks_by_videos)."""
     by_english = defaultdict(set)
+    proven = defaultdict(set)
     teams = {}
     for root, ids in clusters.items():
         group = [mentions[i] for i in ids]
+        translated = any(m["hymn"] for m in group) or \
+            any(latin(b) >= 3 and not hangul(b) for m in group for b in m["by"])
         for m in group:
             for e in m["english"] + ([m["title"]] if latin(m["title"]) >= 3 and not hangul(m["title"]) else []):
                 if len(norm(e)) >= 4:
                     by_english[norm(e)].add(root)
-        teams[root] = {norm(a) for m in group for a in m["artists"]}
-    joined, left = 0, []
+                    if translated or not m.get("video"):
+                        proven[norm(e)].add(root)
+        teams[root] = {norm(a) for m in group for a in m["artists"] + m["by"]}
+
+    def sings(m, root):
+        return any(same_team_name(name, artist) for name in m.get("team") or m["artists"][:1] for artist in teams[root])
+
+    joined, left, unproven = 0, [], 0
     for m in weak:
-        roots = by_english.get(norm(m["title"]), set())
+        key = norm(m["title"])
+        roots = by_english.get(key, set())
         if len(roots) > 1:
-            same_team = {r for r in roots if norm(m["artists"][0]) in teams[r]}
+            same_team = {r for r in roots if sings(m, r)}
             roots = same_team if len(same_team) == 1 else set()
+        if len(roots) == 1:
+            root = next(iter(roots))
+            if root not in proven[key] and not sings(m, root):
+                unproven += 1
+                review.append(f"english-titled track, only another team's video names the song so: {m['artists'][0]} "
+                              f"{m['title']} ({m['release'].get('album', '')}) — {mentions[clusters[root][0]]['title']}")
+                roots = set()
         if len(roots) != 1:
             left.append(m)
             continue
         mentions.append(m)
         clusters[next(iter(roots))].append(len(mentions) - 1)
         joined += 1
-    review.append(f"english-titled tracks: {joined} joined a song known by that title, {len(left)} left out")
+    review.append(f"english-titled tracks: {joined} joined a song known by that title, {len(left)} left out "
+                  f"({unproven} that only another team's video named so)")
     return left
 
 
@@ -2924,6 +2995,7 @@ def cmd_build(config, out_path):
             else:
                 keep.append(alt)
         mention["alts"] = keep
+    drop_channel_words(mentions, review)
 
     # --- Releases: the teams' discographies and the classics.
     release_list, release_sources = load_releases(config, review, known_artists)
@@ -3466,6 +3538,27 @@ def cmd_check_releases():
     stray = release_mentions({"album": "셋째", "released": "2011-01-01", "tracks": [{"no": 1, "title": "Unknown Light"}]}, "d1", "가나워십")
     attach_weak_releases(stray, pool, clusters, [])
     expect(len(clusters[0]) == 2 and len(pool) == 2, "…and is left out when no song is")
+    # Whose song an English name is (2026-11-30): another team's video
+    # alone does not say a team's track is the song it names so.
+    def named(by=(), hymn=None, video="vid1", artists=("다라워십",)):
+        return {"src": "v1", "title": "은혜의 강", "alts": [], "english": ["River"] if video else [], "by": list(by), "hymn": hymn,
+                "artists": list(artists), **({"video": video} if video else {})}
+    def joins(song, team="가나워십", names=None, extra=()):
+        track = release_mentions({"album": "강", "released": "2005-01-01", "tracks": [{"no": 1, "title": "River Song"}]}, "d1", team)
+        for m in track:
+            m["team"] = names or [team]
+        song = dict(song, english=["River Song"] if song["english"] else [])
+        pool, clusters = [song] + list(extra), {0: list(range(1 + len(extra)))}
+        left = attach_weak_releases(track, pool, clusters, [])
+        return not left
+    expect(not joins(named()), "a name only another team's video gives a song joins no track of this team's")
+    expect(joins(named(artists=["GANA WORSHIP"]), names=["가나워십", "Gana Worship"]),
+           "…but joins the team's own, the channel under another of its names")
+    expect(joins(named(by=["Jane Doe"])) and joins(named(hymn=12)),
+           "…and a translated song's — foreign writers', a hymn's: the name it came by")
+    expect(joins(named(by=["가나워십"])), "…and a song the team wrote")
+    expect(joins(named(), extra=[dict(named(video=None), english=["River Song"])]),
+           "a name a chart prints for the song joins as before")
     # The classics: made-up titles, writers and albums.
     def classic(title, by=(), year=1990):
         return {"src": "cl", "title": title, "english": [title], "by": list(by), "canon": True, "alts": [],
@@ -3632,6 +3725,36 @@ def cmd_check_joins():
     expect(len(clusters) == 3 and ref["title"] == "새벽 별 노래하네 (River Song (At Evening))"
            and ref["alts"] == ["새벽 별 노래하네", "새 후렴"],
            "another song's title: the original's name goes beside it, and the title stays a name of it")
+
+    # A channel's word beside its songs is no song's English name, and a
+    # song so misnamed is not kept from its translation (2026-11-30: a
+    # team's album on one half of a song, its videos on the other). Made up.
+    def upload(video, title, song, channel="UC1"):
+        record = {"kind": "uploads", "title": "", "channel": "가나워십", "playlistId": "uploads-" + channel, "published": "2024-01-01",
+                  "items": [{"title": title, "song": song, "seconds": 300, "videoId": video, "published": "2024-01-01", "pos": None}]}
+        return album_mentions(record, {"id": "v1", "name": "가나워십"}, {norm("가나워십")})
+    lessons = upload("a", "저녁 강 | PLAY ALONG | 건반 | 가나워십 캠프 | River Song", "저녁 강") \
+        + upload("b", "새벽 별 노래 | PLAY ALONG | 건반", "새벽 별 노래") + upload("c", "물가의 노래 | PLAY ALONG", "물가의 노래") \
+        + upload("d", "들판에 서서 | Standing Field | 가나워십", "들판에 서서")
+    expect([m["english"] for m in lessons] == [["PLAY ALONG"], ["PLAY ALONG"], ["PLAY ALONG"], ["Standing Field"]],
+           f"read alone, each upload takes the piece after its song for the English name — {[m['english'] for m in lessons]}")
+    words = drop_channel_words(lessons, [])
+    expect(list(words) == [("v1", "playalong")] and [m["english"] for m in lessons] == [[], [], [], ["Standing Field"]],
+           f"a piece beside three of a channel's songs is the channel's word, not a name; one beside one song stays — {[m['english'] for m in lessons]}")
+    expect(upload("e", "저녁 강 | HOW TO PLAY | 건반", "저녁 강")[0]["english"] == []
+           and upload("f", "저녁 강 | E.Guitar", "저녁 강")[0]["english"] == []
+           and upload("g", "저녁 강 | Song Story", "저녁 강")[0]["english"] == [],
+           "a lesson, an instrument's part and a talk about the song name nothing")
+    def translated(song):
+        ref = reference_mention("pc", "저녁 강", alts=[], english=["River Song"], by=["Jane Doe"])
+        ms, clusters = [song], {0: [0]}
+        attach_references([ref], ms, clusters, [], [])
+        return ref, clusters
+    ref, clusters = translated(dict(lessons[0], by=[], scripture=[], orig=[], english=["PLAY ALONG"]))
+    expect(len(clusters) == 2 and ref["title"] == "저녁 강 (River Song)",
+           "(a wrong English name keeps the song's own translation apart: why the word must go)")
+    ref, clusters = translated(dict(lessons[0], by=[], scripture=[], orig=[]))
+    expect(len(clusters) == 1 and len(clusters[0]) == 2, "with the word gone, the translation is the song")
     print("\nall passed" if not failures else f"\n{failures} FAILED")
     sys.exit(1 if failures else 0)
 

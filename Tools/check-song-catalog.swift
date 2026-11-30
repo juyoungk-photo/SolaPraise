@@ -96,7 +96,8 @@ enum CheckSongCatalog {
        "books":[{"book":"h","no":8},{"book":"o","no":9}],"charts":[]},
       {"id":"c0014","title":"빛의 노래","english":["Song Of Light"],"ccli":1234567,"themes":["Easter","Praise"],
        "by":["Ann Roe","Jane Doe"],"knownBy":"Jane Doe","refs":[{"src":"p","id":42}],"charts":[]},
-      {"id":"c0015","title":"다른 빛 노래","english":["Light Song (Live)"],"ccli":1234567,"charts":[]}
+      {"id":"c0015","title":"다른 빛 노래","english":["Light Song (Live)"],"ccli":1234567,"charts":[]},
+      {"id":"c0016","title":"Evening Light","charts":[{"src":"b","post":14}]}
      ],
      "aliases":{"c0099":"c0013"}}
     """#
@@ -135,6 +136,15 @@ enum CheckSongCatalog {
         expect(id("모르는 제목 (별빛 아래 서서)") == "c0001", "the second title in parentheses")
         expect(id("새벽 별 노래 [찬송가 12장]") == "c0001", "a hymn number in brackets")
         expect(id("푸른 들판 지나 Green Fields") == "c0002", "the Korean half beside an English one")
+        // A Short's caption (knowsClip): with Korean in it, any match; in
+        // Latin letters alone only a song's own title — a slogan in
+        // English is not the Korean song that goes by those words.
+        expect(catalog.knowsClip("새벽 별 노래") && catalog.knowsClip("별빛 아래 서서") && catalog.knowsClip("새벽 별 노래 (Live)"),
+               "a clip's Korean caption names the song by its title, a second title or a piece")
+        expect(how("SONG OF THE HIGH PLACE") == .english && !catalog.knowsClip("SONG OF THE HIGH PLACE"),
+               "a clip's caption in English is not the Korean song known by that name in English")
+        expect(catalog.knowsClip("Evening Light") && !catalog.knowsClip("Evening"),
+               "…but is a song titled so in English")
         // Search, for a person choosing: near titles welcome, best first.
         func found(_ text: String) -> [String] { catalog.search(text).map(\.id) }
         expect(found("승리의 깃발").prefix(2) == ["c0004", "c0005"], "search: the whole title, then a longer one")

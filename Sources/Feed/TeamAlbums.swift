@@ -115,6 +115,19 @@ struct TeamAlbums {
         var playable: [(title: String, video: String)] {
             all.compactMap { track in track.video.map { (track.song.title, $0) } }
         }
+
+        /// What its albums are called beside its songs, and how many:
+        /// 「앨범 3」 — or, of a team that has released singles alone,
+        /// 「싱글 12」, the songs it released so. The singles stand as one
+        /// card, and 「앨범 1」 over a card named 「싱글」 read as one
+        /// album of that name (user, 2026-11-30: 「앨범에 싱글 1개가
+        /// 있네. 무슨 앨범?」).
+        var albumsLabel: (name: String, count: Int) {
+            if albums.allSatisfy({ $0.kind == .single }), let singles = albums.first {
+                return ("싱글", singles.tracks.count)
+            }
+            return ("앨범", albums.count)
+        }
     }
 
     /// The team with most songs first.
@@ -349,7 +362,7 @@ struct TeamAlbums {
                         tracks.append(Track(lead: single.year.map(String.init) ?? "–", song: track.song, video: track.video))
                     }
                 }
-                albums.append(Album(id: "\(id)/singles", title: "싱글", year: singles.compactMap(\.year).max(),
+                albums.append(Album(id: "\(id)/singles", title: "싱글로 낸 곡", year: singles.compactMap(\.year).max(),
                                     kind: .single, tracks: tracks))
             }
             let all = everySong(sung: sung, albums: albums)

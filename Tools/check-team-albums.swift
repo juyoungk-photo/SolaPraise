@@ -112,6 +112,12 @@ enum CheckTeamAlbums {
         expect(singles.count == 1 && singles.first?.tracks.map(\.lead) == ["2021", "2020", "2019"],
                "three singles: one card, newest first, each by its year — \(singles.first?.tracks.map(\.lead) ?? [])")
         expect(ga.albums.last?.kind == .single, "the singles' card comes last")
+        expect(ga.albumsLabel.name == "앨범" && ga.albumsLabel.count == ga.albums.count,
+               "a team with albums: 「앨범」 and how many cards — \(ga.albumsLabel)")
+        var onlySingles = ga
+        onlySingles.albums = singles
+        expect(onlySingles.albumsLabel.name == "싱글" && onlySingles.albumsLabel.count == 3,
+               "a team of singles alone: 「싱글」 and the songs released so, not 「앨범 1」 — \(onlySingles.albumsLabel)")
         let live = ga.albums.first { $0.title == "실황" }
         expect(live?.tracks.first?.video == "v1-own22", "the team's own video of a song before another's")
         expect(live?.tracks.count == 3 && live?.tracks.dropFirst().first?.video == nil, "a track with no video anywhere is still listed")
