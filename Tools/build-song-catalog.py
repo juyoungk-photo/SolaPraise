@@ -1104,6 +1104,11 @@ def album_mentions(record, channel, known_artists):
 TRACK_NOISE = re.compile(r"\s*[\(\[](?:[^)\]]*\b(?:live|ver\.?|version|feat\.?|featuring|with|acoustic|remaster(?:ed)?|"
                          r"radio|edit|reprise|demo|session|bonus|original|korean|kor|eng|english)\b[^)\]]*|"
                          r"[^)\]]*(?:버전|라이브|실황|편곡|어쿠스틱|리마스터)[^)\]]*)[\)\]]", re.I)
+# The same said without brackets, after a dash and in quotes — 「"가나다
+# Abc - Acoustic"」: a version of the song, not a song of that name (user,
+# 2026-11-29: two such tracks stood as songs beside the songs they are).
+TRACK_TAIL = re.compile(r"\s[-–—]\s*(?:live|ver\.?|version|acoustic|remaster(?:ed)?|radio edit|reprise|demo|"
+                        r"버전|라이브|실황|어쿠스틱|리마스터)\s*$", re.I)
 TRACK_MR = re.compile(r"(?i)\b(?:mr|inst\.?|instrumental|accompaniment|karaoke|반주|연주곡?)\b|\(mr\)|반주|연주곡")
 COMPILATION = re.compile(r"(?i)\bbest\b|베스트|모음|collection|컬렉션|anthology|essential|greatest|hits\b|선곡|"
                          r"repackage|리패키지|remaster|anniversary|주년|클래식|\bclassics?\b|재발매|reissue")
@@ -1118,6 +1123,7 @@ def release_parts(title):
     if TRACK_MR.search(title):
         return []
     bare = tidy(TRACK_NOISE.sub("", title))
+    bare = tidy(TRACK_TAIL.sub("", bare.strip('"“”')))
     parts = [tidy(p) for p in re.split(r"\s+[+/&]\s+|\s*\+\s*", bare) if tidy(p)]
     return parts if all(not NOT_A_SONG.search(p) for p in parts) else []
 
@@ -1156,6 +1162,11 @@ def release_mentions(record, source_id, artist):
             release = {"src": source_id, "album": record.get("album", ""), "no": track.get("no"),
                        "kind": "compilation" if compilation else kind}
             if year: release["year"] = year
+            # The day, to tell the first of two releases of one year: a
+            # single in April is where a song came from, not its acoustic
+            # session in June. Not written out (release_facts).
+            day = next((str(d)[:10] for d in (record.get("officialDate"), record.get("released")) if d), None)
+            if day: release["_day"] = day
             if record.get("url"): release["url"] = record["url"]
             out.append({"src": source_id, "post": None, "group": None, "title": title, "alts": [],
                         "artists": [artist], "hymn": None, "keys": [], "orig": [],
@@ -1439,7 +1450,9 @@ def release_facts(group):
             continue
         seen.add(key)
         releases.append({k: v for k, v in r.items() if k != "artist"} | ({"artist": r["artist"]} if r.get("artist") else {}))
-    releases.sort(key=lambda r: (r.get("year") or 9999, r["src"]))
+    # By the year, and within it by the day where the source gives one —
+    # the year alone first: a classic's first release has no day.
+    releases.sort(key=lambda r: (r.get("year") or 9999, r.get("_day") or "", r["src"]))
     # A classic came from its own recording: a Korean team's album of its
     # translation is a later one, whatever date the store gives it.
     canon = {m["src"] for m in group if m.get("canon")}
@@ -1450,7 +1463,7 @@ def release_facts(group):
         origin = {"year": first["year"], "album": first.get("album")}
         artist = first.get("artist")
         if artist: origin["artist"] = artist
-    return releases, origin
+    return [{k: v for k, v in r.items() if k != "_day"} for r in releases], origin
 
 
 # ---------------------------------------------------------------------------
@@ -3095,7 +3108,7 @@ def cmd_build(config, out_path):
         if releases:
             # The artist is the source's, said once there; a classic's
             # release carries its own.
-            song["releases"] = [{k: v for k, v in r.items() if k != "artist"} for r in releases]
+            song["releases"] = [{k: v for k, v in r.items() if k not in ("artist", "_day")} for r in releases]
         if origin: song["origin"] = origin
         # Whose recording a translation is known by — not a hymn's, which
         # the publisher's new setting of it does not make one singer's.
@@ -3353,6 +3366,19 @@ def cmd_check_releases():
     hymns = release_mentions({"album": "찬송가 모음 첫 번째", "released": "1999-01-01", "tracks": [{"no": 1, "title": "새벽의 노래"}]},
                              "d1", "가나워십")
     expect(release_facts(ms + hymns)[1]["year"] == 2004, "an album of hymns, though older, is not where a song came from")
+    versions = release_mentions({"album": "어쿠스틱", "released": "2012-01-01", "tracks": [
+        {"no": 1, "title": '"Morning Song 새벽의 노래 - Acoustic"'}, {"no": 2, "title": '"Morning Song - Acoustic" (Eng Ver.)'},
+        {"no": 3, "title": "저녁 강 - 물가에서"}]}, "d1", "가나워십")
+    expect([(m["title"], m["english"], bool(m.get("weak"))) for m in versions]
+           == [("새벽의 노래", ["Morning Song"], False), ("Morning Song", ["Morning Song"], True), ("저녁 강 - 물가에서", [], False)],
+           f"a version in quotes and after a dash is its song, in either language; a dash before other words is the title's — "
+           f"{[(m['title'], m['english']) for m in versions]}")
+    june = release_mentions({"album": "어쿠스틱 세션", "released": "2012-06-22", "tracks": [{"no": 1, "title": "저녁 강"}]}, "d1", "가나워십")
+    april = release_mentions({"album": "저녁 강 - Single", "released": "2012-04-07", "kind": "single",
+                              "tracks": [{"no": 1, "title": "저녁 강"}]}, "d1", "가나워십")
+    releases, origin = release_facts(june + april)
+    expect(origin == {"year": 2012, "album": "저녁 강 - Single"} and all("_day" not in r for r in releases),
+           f"two releases of one year: the earlier day is where the song came from — {origin}")
     english = release_mentions({"album": "둘째", "released": "2010-01-01", "tracks": [{"no": 1, "title": "Morning Song"}]},
                                "d1", "가나워십")
     expect(english and english[0].get("weak"), "a Korean team's English-titled track makes no song of its own")
