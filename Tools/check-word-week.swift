@@ -37,6 +37,10 @@ struct Video: Equatable {
     let title: String
     var length: Int? = nil
     var waiting = false
+    /// When it went up.
+    var up: Date? = nil
+    /// One of the church's streams.
+    var stream = false
 }
 
 @main
@@ -70,6 +74,7 @@ enum CheckWordWeek {
 
     static func sunday(_ videos: [Video], now: Date, marks: [String] = []) -> WordWeek.Sunday<Video>? {
         WordWeek.latestSunday(among: videos, title: \.title, duration: \.length, isWaiting: \.waiting,
+                              published: \.up, isStream: \.stream,
                               sermonMarks: marks, now: now, calendar: calendar)
     }
 
@@ -125,6 +130,45 @@ enum CheckWordWeek {
         } else {
             expect(false, "the 11/8 service is a Sunday's")
         }
+
+        // MARK: The Sunday, on the day
+        // The stream goes up named for its sermon alone: no day, no mark.
+        let live = Video(id: "live29", title: "나는 진정한 Christian 인가?\n(마 7:13-14, 21-23)\n@박준성 목사", up: day(11, 29, hour: 12))
+        if let found = sunday(church + [live], now: day(11, 29, hour: 15), marks: ["교회-"]) {
+            same(found.day, day(11, 29), "a title with no day is the Sunday's by the clock")
+            expect(found.sermon == nil, "the preaching is not cut out yet — and it is not last week's")
+            same(found.service?.id, "live29", "what went up at the hour is the service")
+            same(found.headline, "나는 진정한 Christian 인가?", "named over three lines")
+            same(found.passages.map(\.display), ["마 7:13-14", "마태복음 7:21-23"], "two passages of one chapter")
+            same(found.preacher, "박준성 목사", "who gave it")
+        } else {
+            expect(false, "the day's service is found by the clock")
+        }
+        // That night the cut is up, and a second upload of the service.
+        let cut = Video(id: "cut29", title: "11/29/2026 \"나는 진정한 Christian 인가?\" (마 7:13-14, 21-23) 교회-박준성 목사",
+                        length: 2400, up: day(11, 29, hour: 20))
+        let again = Video(id: "again29", title: live.title, up: day(11, 29, hour: 23))
+        for marks in [["교회-"], []] {
+            let found = sunday(church + [again, cut, live], now: day(11, 29, hour: 23), marks: marks)
+            same(found?.sermon?.id, "cut29", "the cut is the sermon, with the church's mark or without (\(marks))")
+            same(found?.service?.id, "live29", "the service is what went up at its hour, not the midnight upload")
+        }
+        // Of two services that morning with nothing to tell them by, the later.
+        let first = Video(id: "first29", title: live.title, up: day(11, 29, hour: 10), stream: true)
+        same(sunday([first, live], now: day(11, 29, hour: 15))?.service?.id, "live29", "of the morning's services, the last")
+        // What is no service is not made one by going up on a Sunday.
+        expect(sunday([Video(id: "news", title: "교회 소식", up: day(11, 29, hour: 14))], now: day(11, 29, hour: 15)) == nil,
+               "a Sunday upload that names no passage and is no stream")
+        same(sunday([Video(id: "km", title: "2nd KM", up: day(11, 29, hour: 12), stream: true)], now: day(11, 29, hour: 15))?.service?.id,
+             "km", "a stream of the church's on a Sunday is the service, whatever it is called")
+        expect(sunday([Video(id: "wed", title: "수요 말씀 (요 3:16)", up: day(11, 25, hour: 19))], now: day(11, 29, hour: 15)) == nil,
+               "a weekday's is not")
+        expect(sunday([Video(id: "soon", title: live.title, up: day(11, 29, hour: 12))], now: day(11, 29, hour: 9)) == nil,
+               "nor one the clock has not come to")
+        // A false start is no service: the real one is.
+        let starts = [Video(id: "false15", title: "[2부예배] 11.15.2026 고난의 갈림길에서 (룻 1:16-18, 2:10-12) @박요셉 목사", length: 172),
+                      Video(id: "one15", title: "[1부예배] 11.15.2026 고난의 갈림길에서 (룻 1:16-18,2:10-12) @박요셉 목사", length: 5720)]
+        same(sunday(starts, now: day(11, 16, hour: 9))?.service?.id, "one15", "three minutes called 2부 are not the service")
 
         // MARK: Titles
         same(WordWeek.headline(of: "「2026년 12월 1일 | 매일성경」 너는 내 것이라 [이사야 43:1-13]"), "너는 내 것이라", "a reading's name")

@@ -24,6 +24,21 @@
 //  series mark in front, or with the mark the reader's own 「주일 말씀」
 //  playlist is filtered by; the whole service is the one with a mark.
 //
+//  ON THE DAY ITSELF the titles say less. The stream goes up at the hour
+//  of the service named for its sermon alone —
+//
+//      나는 진정한 Christian 인가? (마 7:13-14, 21-23) @목사
+//
+//  — no day, no mark; the media team types 「[2부예배] 11.29.2026」 into
+//  it later, and cuts the preaching out that night or early in the week
+//  (seen 2026-11-29: stream 12:23, cut 20:02, a second upload of the
+//  service 23:34; the week before, the cut at 21:52). So a title with no
+//  day in it is the Sunday's by the clock: it went up on a Sunday, and
+//  names a passage or is one of the church's streams. That is the whole
+//  service; until the cut is up the Sunday has no sermon of its own, and
+//  the screen says so instead of showing last week's (user, 2026-11-29:
+//  「일요일 밤인데도 지난주 말씀이 뜨네」).
+//
 //  Foundation only: checked in Tools/check-word-week.swift.
 //
 
@@ -70,14 +85,29 @@ enum WordWeek {
         let preacher: String?
     }
 
+    /// A stream shorter than this is a test or a false start, not a
+    /// service (as ServiceRecordings.shortest).
+    static let shortestService = 10 * 60
+    /// The hour after which a service's video is a second upload of it,
+    /// not the service going up: of the day's services the last before
+    /// this is the main one.
+    static let evening = 18
+
     /// The latest Sunday that has a video — its preaching, its service or
     /// both — among the church's videos. Nil where none says a Sunday.
     ///
     /// `sermonMarks` are what the reader's own 말씀 playlists are filtered
     /// by: the church's mark for its sermons, where it has one. A stream
     /// only scheduled (`isWaiting`) is not yet a video of that day.
+    ///
+    /// The day is the one in the title; a title with none is the day it
+    /// went up (`published`) when that is a Sunday and it names a passage
+    /// or is one of the church's streams (`isStream`) — the service, as
+    /// it stands until someone types its day in.
     static func latestSunday<V>(among videos: [V], title: (V) -> String,
                                 duration: (V) -> Int?, isWaiting: (V) -> Bool,
+                                published: (V) -> Date? = { _ in nil },
+                                isStream: (V) -> Bool = { _ in false },
                                 sermonMarks: [String] = [],
                                 now: Date = Date(), calendar: Calendar = .current) -> Sunday<V>? {
         let today = calendar.startOfDay(for: now)
@@ -89,32 +119,52 @@ enum WordWeek {
             // of the church's (CLAUDE.md, Memory).
             autoreleasepool {
                 let text = title(video)
-                guard let day = EpisodeDate.inTitle(text, now: now), day <= today,
-                      calendar.component(.weekday, from: day) == 1 else { return }
+                let named = EpisodeDate.inTitle(text, now: now)
+                let hasPassage = ScriptureReference.passage(in: text) != nil
+                // By the clock, where the title names no day.
+                var day = named
+                if day == nil, hasPassage || isStream(video), let up = published(video), up <= now {
+                    day = calendar.startOfDay(for: up)
+                }
+                guard let day, day <= today, calendar.component(.weekday, from: day) == 1 else { return }
                 let marked = leadingMark(of: text) != nil
-                if marks.contains(where: { text.contains($0) }) || (!marked && ScriptureReference.passage(in: text) != nil) {
+                if marks.contains(where: { text.contains($0) })
+                    || (marks.isEmpty && named != nil && !marked && hasPassage) {
                     sermons[day, default: []].append(video)
-                } else if marked {
+                } else if marked || named == nil {
+                    // A false start is no service.
+                    if let length = duration(video), length > 0, length < shortestService { return }
                     services[day, default: []].append(video)
                 }
             }
         }
         guard let day = Set(sermons.keys).union(services.keys).max() else { return nil }
-        // Of two services that day, the second — the one the team plays
-        // and the church calls its main one — else the longer.
-        let service = (services[day] ?? []).max { a, b in
-            let (first, second) = (title(a).contains("2부"), title(b).contains("2부"))
-            if first != second { return !first }
-            return (duration(a) ?? 0) < (duration(b) ?? 0)
-        }
+        let service = mainService(services[day] ?? [], title: title, published: published, calendar: calendar)
         // Of two cuts, the shorter is the preaching alone.
         let sermon = (sermons[day] ?? []).min { (duration($0) ?? .max) < (duration($1) ?? .max) }
         guard let named = sermon ?? service else { return nil }
         let text = title(named)
         return Sunday(day: day, sermon: sermon, service: service,
-                      headline: headline(of: text) ?? text,
+                      headline: headline(of: text) ?? text.replacingPattern(#"\s+"#, with: " "),
                       passages: passages(in: text),
                       preacher: preacher(in: text))
+    }
+
+    /// Of a Sunday's services, the one to offer: the one called the
+    /// second (「2부」) — the one the team plays and the church calls its
+    /// main one — else the last to go up before the evening, else the
+    /// first of what went up after: a video of the service put up again
+    /// at midnight is not the service.
+    private static func mainService<V>(_ services: [V], title: (V) -> String, published: (V) -> Date?,
+                                       calendar: Calendar) -> V? {
+        guard services.count > 1 else { return services.first }
+        let second = services.filter { title($0).contains("2부") }
+        let among = second.isEmpty ? services : second
+        let timed = among.compactMap { video in published(video).map { (video, $0) } }
+        guard timed.count == among.count else { return among.first }
+        let byDay = timed.filter { calendar.component(.hour, from: $0.1) < evening }
+        if let last = byDay.max(by: { $0.1 < $1.1 }) { return last.0 }
+        return timed.min { $0.1 < $1.1 }?.0
     }
 
     // MARK: - The days
@@ -204,17 +254,22 @@ enum WordWeek {
 
     /// Every passage in a title: the first as ScriptureReference reads it,
     /// and what follows it in the same brackets — 「(룻 3:7-11, 4:13-22)」
-    /// is two of one book.
+    /// is two of one book, 「(마 7:13-14, 21-23)」 two of one chapter.
     static func passages(in title: String) -> [ScriptureReference.Passage] {
         guard let first = ScriptureReference.passage(in: title) else { return [] }
         guard let code = first.bookCode, let verses = first.verses,
               let group = title.rangeOfPattern(#"[(\[（][^)\]）]*\d{1,3}\s*:\s*\d{1,3}[^)\]）]*[)\]）]"#) else { return [first] }
-        let inner = String(title[group])
-        guard let regex = NSRegularExpression.cached(#"(\d{1,3})\s*:\s*(\d{1,3}(?:\s*[-–—]\s*\d{1,3})?)"#) else { return [first] }
+        let inner = title[group].trimmingCharacters(in: CharacterSet(charactersIn: "()[]（） "))
+        // 「c:v-v」, or 「v-v」 of the chapter before it.
+        guard let piece = NSRegularExpression.cached(#"^\D*?(?:(\d{1,3})\s*:\s*)?(\d{1,3}(?:\s*[-–—]\s*\d{1,3})?)\s*$"#) else { return [first] }
         var out = [first]
-        let ns = inner as NSString
-        for match in regex.matches(in: inner, range: NSRange(location: 0, length: ns.length)) {
-            guard let chapter = Int(ns.substring(with: match.range(at: 1))) else { continue }
+        var chapter = first.chapter
+        for part in inner.split(separator: ",").map(String.init) {
+            let ns = part as NSString
+            guard let match = piece.firstMatch(in: part, range: NSRange(location: 0, length: ns.length)) else { continue }
+            if match.range(at: 1).location != NSNotFound, let named = Int(ns.substring(with: match.range(at: 1))) {
+                chapter = named
+            }
             let range = ns.substring(with: match.range(at: 2))
                 .replacingPattern(#"[–—]"#, with: "-").replacingOccurrences(of: " ", with: "")
             if chapter == first.chapter && range == verses { continue }

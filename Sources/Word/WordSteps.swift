@@ -249,6 +249,48 @@ struct WordChannelTile: View {
     }
 }
 
+// MARK: - Chips
+
+/// Where a button will be, for what is not up yet: 「설교 클립 준비 중」,
+/// 「모닝워십 준비 중」. Dotted, and nothing to press — the step says what
+/// is coming instead of showing an older thing in its place.
+struct WaitingChip: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "clock")
+            .font(.subheadline.weight(.medium))
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 38)
+            .foregroundStyle(.secondary)
+            .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.6),
+                                            style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            .accessibilityElement(children: .combine)
+    }
+}
+
+/// A channel's own picture in a button, small and round: whose video the
+/// button plays. A symbol where the picture has not been read.
+struct ChannelAvatar: View {
+    let url: URL?
+    let fallback: String
+
+    var body: some View {
+        if let url {
+            CachedAsyncImage(url: url) { image in
+                image.resizable().aspectRatio(contentMode: .fill)
+            } placeholder: {
+                Circle().fill(Color.secondary.opacity(0.3))
+            }
+            .frame(width: 20, height: 20)
+            .clipShape(Circle())
+        } else {
+            Image(systemName: fallback)
+        }
+    }
+}
+
 /// The passages a step opens to read: the Sunday's may be two.
 struct PassageSet: Identifiable {
     let passages: [ScriptureReference.Passage]

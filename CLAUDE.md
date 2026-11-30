@@ -73,6 +73,13 @@ found by the user rather than by me:
   channels are the shelf under the week (`WordChannelView`), never the
   screen itself. A new thing for this screen is a step with a place in
   that order, or a tile on the shelf.
+  The Sunday is the day's own as soon as its service is up: on the day a
+  stream is named for its sermon alone, so it is known by the clock, not
+  by a day in its title (`WordWeek.latestSunday`). What is not up yet —
+  the preaching cut out of the service, the church's morning QT — is a
+  dotted chip in its button's place (`WaitingChip`), never an older
+  thing shown instead (user, 2026-11-29). In 매일 묵상 one's own church's
+  QT stands before 「매일성경QT」, each by its channel's picture.
 - **A service's recording begins where the service does, wherever it is
   opened from** — 찬양's 예배 실황 row, 말씀's 주일 말씀 step, a church's
   video list: one reading (`ServiceRecordingStore.places`), the place

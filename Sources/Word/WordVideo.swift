@@ -30,18 +30,43 @@ struct WordVideo: Identifiable, Equatable {
     let isLive: Bool
     /// Scheduled, not yet begun.
     let isWaiting: Bool
+    /// One of the church's streams, as its Live playlist lists them
+    /// (ServiceRecordingStore): `publishedAt` is then the moment it
+    /// actually went up, which is what says a stream with no day in its
+    /// title is the Sunday's service (WordWeek).
+    let isStream: Bool
 
-    init(_ video: CachedVideo, now: Date = Date()) {
+    /// A cached video — with what the church's Live playlist says of it,
+    /// where it is one of its streams.
+    init(_ video: CachedVideo, stream: ServiceRecording? = nil, now: Date = Date()) {
         id = video.videoId
         title = video.title
         channelId = video.channelId
         channelTitle = video.channelTitle
-        duration = video.durationSeconds
+        duration = stream?.duration.flatMap { $0 > 0 ? $0 : nil } ?? video.durationSeconds
         thumbnailURL = video.thumbnailURL
-        publishedAt = video.publishedAt
+        publishedAt = stream?.startedAt ?? video.publishedAt
         viewCount = video.viewCount
-        isLive = video.isLiveNow == true && video.liveCheckedAt.map { now.timeIntervalSince($0) < 3600 } == true
+        isLive = stream?.isLive
+            ?? (video.isLiveNow == true && video.liveCheckedAt.map { now.timeIntervalSince($0) < 3600 } == true)
         isWaiting = video.isUpcoming
+        isStream = stream != nil
+    }
+
+    /// A stream the feed does not hold — it keeps a channel's newest
+    /// fifteen, and a day of uploads can push the morning's service out.
+    init(_ stream: ServiceRecording) {
+        id = stream.id
+        title = stream.title
+        channelId = nil
+        channelTitle = nil
+        duration = stream.duration.flatMap { $0 > 0 ? $0 : nil }
+        thumbnailURL = stream.thumbnailURL
+        publishedAt = stream.startedAt
+        viewCount = nil
+        isLive = stream.isLive
+        isWaiting = false
+        isStream = true
     }
 
     var playable: PlayableVideo {

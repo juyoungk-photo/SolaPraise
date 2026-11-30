@@ -83,6 +83,7 @@ struct WordFeedView: View {
     @State private var showSettings = false
     @State private var showAddChannel = false
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
     /// The passages a step offered to open.
     @State private var reading: PassageSet?
     @State private var showReading = false
@@ -244,15 +245,20 @@ struct WordFeedView: View {
                 }
             }
             .feedRefreshable { await refresh() }
-            .task {
-                #if DEBUG
-                print("[SolaPraise] WordFeed channels=\(channels.count) allChannels=\(allChannels.count)")
-                #endif
-                // Only auto-refresh when there is nothing to show; otherwise
-                // the cached feed is already correct and a fetch is waste.
-                if !channels.isEmpty && HomeVideos.none(in: modelContext) { await refresh() }
-                await readRecordings()
+            // Arriving at the tab, and coming back to the app on it: what
+            // the channels put up since is fetched, a quarter of an hour
+            // apart at the most (FeedRefreshPolicy).
+            //
+            // It was fetched only when nothing was cached, or by a pull —
+            // so on a Sunday night the tab still showed last week's
+            // sermon, with the day's service and its cut both on the
+            // channel for hours (user, 2026-11-29).
+            .task { await arrive() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await arrive() } }
             }
+            // The streams read: the week is read again with them.
+            .onReceive(ServiceRecordingStore.shared.$recordings.dropFirst()) { readWeek(recordings: $0) }
             .task(id: WeekAsk(videos: videosChanged, channels: channels.map(\.youtubeChannelId),
                               qt: qtChannelId, day: today)) { readWeek() }
             .onChange(of: shownDay) { _, _ in findChurch() }
@@ -415,10 +421,11 @@ struct WordFeedView: View {
     /// 「룻기 3:7-11, 4:13-22」: passages said together, a book named once.
     private static func together(_ passages: [ScriptureReference.Passage]) -> String? {
         guard let first = passages.first else { return nil }
-        var book = first.koreanBook
+        // By the book itself: 「마」 and 「마태복음」 are one.
+        var book = first.englishBook
         return passages.enumerated().map { index, passage in
-            defer { book = passage.koreanBook }
-            guard index > 0, passage.koreanBook == book, let verses = passage.verses else { return passage.display }
+            defer { book = passage.englishBook }
+            guard index > 0, passage.englishBook == book, let verses = passage.verses else { return passage.display }
             return "\(passage.chapter):\(verses)"
         }.joined(separator: ", ")
     }
@@ -433,6 +440,13 @@ struct WordFeedView: View {
             }
             .buttonStyle(TodayActionStyle(prominent: true))
             .accessibilityLabel("\(sunday.headline) 설교 듣기")
+        } else {
+            // The service is up and the preaching is not yet cut out of
+            // it — that comes the same night or early in the week. Said
+            // in the button's own place, so the step is not last week's
+            // until then (user, 2026-11-29: 「점선 칩으로 표시해도 되고」).
+            WaitingChip(text: "설교 클립 준비 중")
+                .accessibilityLabel("설교만 따로 올린 영상은 아직 올라오지 않았습니다")
         }
     }
 
@@ -504,21 +518,23 @@ struct WordFeedView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                // The passage, then who opens it: one's own church first
+                // — its morning service is the day's QT among its own
+                // people — then 매일성경's (user, 2026-11-29). Each by
+                // its channel's own picture, so the two are told apart.
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
-                        readingButtons(found)
-                        churchButton
+                        dayPassageButton(found)
+                        churchChip
+                        qtButton(found)
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) { readingButtons(found) }
-                        churchButton
+                        HStack(spacing: 8) {
+                            dayPassageButton(found)
+                            churchChip
+                        }
+                        qtButton(found)
                     }
-                }
-                if case .awaited(let series) = church {
-                    Text("오늘 \(series) 영상은 아직 올라오지 않았습니다.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 WordNoteRow(note: notes.note(.daily, on: day),
                             prompt: day == today ? "오늘의 묵상 적기" : "이 날의 묵상 적기") {
@@ -553,34 +569,61 @@ struct WordFeedView: View {
         .todayStep()
     }
 
-    @ViewBuilder
-    private func readingButtons(_ found: WordWeek.Reading<WordVideo>) -> some View {
+    private func dayPassageButton(_ found: WordWeek.Reading<WordVideo>) -> some View {
         Button { reading = PassageSet(passages: [found.passage]) } label: { Label("본문", systemImage: "book") }
             .buttonStyle(TodayActionStyle(prominent: true))
             .accessibilityLabel("매일성경 \(found.passage.display) 읽기")
+    }
+
+    /// 매일성경QT: the 매일성경 channel's own episode on the day's
+    /// passage, by that channel's picture — called so, and not 「QT」, to
+    /// be told from the church's (user, 2026-11-29).
+    private func qtButton(_ found: WordWeek.Reading<WordVideo>) -> some View {
         Button {
             host.play(queue: [found.video.playable], startIndex: 0, purpose: .word)
         } label: {
-            Label(found.video.lengthText.map { "QT · \($0)" } ?? "QT 영상", systemImage: "play.fill")
+            HStack(spacing: 6) {
+                ChannelAvatar(url: avatar(ofChannel: qtChannelId), fallback: "play.fill")
+                // Its length where there is the width for it.
+                Text(sizeClass == .regular ? found.video.lengthText.map { "매일성경QT · \($0)" } ?? "매일성경QT"
+                                           : "매일성경QT")
+            }
         }
         .buttonStyle(TodayActionStyle())
         .accessibilityLabel("매일성경 QT 영상 듣기")
     }
 
     /// One's own church on the day's passage: its morning service, on air
-    /// or recorded (ChurchDaily says which video that is).
+    /// or recorded (ChurchDaily says which video that is) — before
+    /// 매일성경's. On a morning it meets and is not up yet, a dotted chip
+    /// in its place: the recording comes hours after the service.
     @ViewBuilder
-    private var churchButton: some View {
-        if case .episode(let video, let series, let live) = church {
+    private var churchChip: some View {
+        switch church {
+        case .episode(let video, let series, let live):
             Button {
                 host.play(queue: [video.playable], startIndex: 0, purpose: .word)
             } label: {
-                Label(live ? "\(series) 실황" : series,
-                      systemImage: live ? "dot.radiowaves.left.and.right" : "building.columns")
+                HStack(spacing: 6) {
+                    ChannelAvatar(url: avatar(ofChannel: video.channelId),
+                                  fallback: live ? "dot.radiowaves.left.and.right" : "building.columns")
+                    Text(live ? "\(series) 실황" : series)
+                }
             }
             .buttonStyle(TodayActionStyle(prominent: live))
             .accessibilityLabel(live ? "\(series) 실황 보기" : "우리 교회 \(series) 듣기, \(video.title)")
+        case .awaited(let series):
+            WaitingChip(text: "\(series) 준비 중")
+                .accessibilityLabel("오늘 \(series) 영상은 아직 올라오지 않았습니다")
+        case .none:
+            EmptyView()
         }
+    }
+
+    /// A channel's own picture, where it has been read.
+    private func avatar(ofChannel id: String?) -> URL? {
+        guard let id else { return nil }
+        return channels.first { $0.youtubeChannelId == id }?.thumbnailURL
     }
 
     private func noReadingText(_ day: Date) -> String {
@@ -816,7 +859,7 @@ struct WordFeedView: View {
 
     /// Works the week out from the 말씀 channels' videos: the Sunday from
     /// the church's, the days from the 매일성경 channel's.
-    private func readWeek() {
+    private func readWeek(recordings: [ServiceRecording]? = nil) {
         let qt = qtChannelId
         let psalm = WordChannels.psalm
         let now = Date()
@@ -824,14 +867,31 @@ struct WordFeedView: View {
         // Every 말씀 channel but the 매일성경 one, which the others are
         // read against, and the psalm readings', a thousand titles of
         // chapters read aloud.
-        let churchVideos = channels
+        // The church's streams, by the moment each went up: on the day
+        // itself a service's title has no day in it, and the clock is
+        // what says it is the Sunday's (WordWeek).
+        let streams = Dictionary((recordings ?? ServiceRecordingStore.shared.recordings).map { ($0.id, $0) },
+                                 uniquingKeysWith: { first, _ in first })
+        var churchVideos = channels
             .filter { $0.youtubeChannelId != qt && $0.youtubeChannelId != psalm }
             .flatMap { videos(ofChannel: $0.youtubeChannelId) }
-            .map { WordVideo($0, now: now) }
+            .map { WordVideo($0, stream: streams[$0.videoId], now: now) }
+        let held = Set(churchVideos.map(\.id))
+        churchVideos += streams.values.filter { !held.contains($0.id) }
+            .sorted { $0.startedAt > $1.startedAt }
+            .map { WordVideo($0) }
         let marks = allPlaylists.filter { $0.purposeRaw == Purpose.word.rawValue }.compactMap(\.titleFilter)
+        #if DEBUG
+        // -uiTestWordNoSermon: the week as it is before the preaching is
+        // cut out and put up.
+        if DebugHarness.args.contains("-uiTestWordNoSermon") {
+            churchVideos.removeAll { video in marks.contains { !$0.isEmpty && video.title.contains($0) } }
+        }
+        #endif
         let read = Week(
             sunday: WordWeek.latestSunday(among: churchVideos, title: \.title, duration: \.duration,
-                                          isWaiting: \.isWaiting, sermonMarks: marks, now: now),
+                                          isWaiting: \.isWaiting, published: \.publishedAt,
+                                          isStream: \.isStream, sermonMarks: marks, now: now),
             readings: WordWeek.readings(among: qtVideos, title: \.title, now: now),
             church: churchVideos,
             books: ChurchDaily.readings(of: qtVideos, title: \.title, now: now))
@@ -986,21 +1046,43 @@ struct WordFeedView: View {
 
     // MARK: - Actions
 
-    private func refresh() async {
+    /// Fetches the 말씀 channels if they are due (FeedRefreshPolicy): the
+    /// feeds are plain RSS, so it costs no quota and needs no account.
+    private func arrive() async {
+        #if DEBUG
+        print("[SolaPraise] WordFeed channels=\(channels.count) allChannels=\(allChannels.count)")
+        // A sample or seeded screen is looked at as it is.
+        if DebugHarness.word != nil || DebugHarness.wordSeed || DebugHarness.wordRecording != nil { return }
+        #endif
+        guard !channels.isEmpty else { return }
+        if HomeVideos.none(in: modelContext)
+            || FeedRefreshPolicy.isDue(last: FeedStore.lastFetched(.word), newestAddition: channels.map(\.addedAt).max()) {
+            await refresh(pulled: false)
+        } else {
+            await readRecordings(force: false)
+        }
+    }
+
+    private func refresh(pulled: Bool = true) async {
         let client = auth.canReadYouTube ? AppServices.client(auth: auth, quota: quota) : nil
         await feed.refresh(purpose: .word, context: modelContext, client: client)
-        await readRecordings()
+        await readRecordings(force: pulled)
     }
 
     /// The church's streams and the hour each went up: what says where
     /// the Sunday service begins in its recording (ServiceRecordingStore —
     /// one unit, an hour apart at the most). The playlists are 찬양's
     /// own; with none put there, what is kept is left as it is.
-    private func readRecordings() async {
+    ///
+    /// Read again within the hour on a pull, and while a stream was last
+    /// seen on air: a service still 「실황 중」 an hour after its end is
+    /// the one thing here that goes stale by the minute.
+    private func readRecordings(force: Bool) async {
         let lists = ServiceRecordingStore.livePlaylists(among: allPlaylists).map(\.playlistId)
         guard auth.canReadYouTube, !lists.isEmpty else { return }
-        await ServiceRecordingStore.shared.refresh(playlists: lists,
-                                                   client: AppServices.client(auth: auth, quota: quota))
+        let store = ServiceRecordingStore.shared
+        await store.refresh(playlists: lists, client: AppServices.client(auth: auth, quota: quota),
+                            force: force || store.recordings.contains(where: \.isLive))
     }
 }
 
