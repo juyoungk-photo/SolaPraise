@@ -365,8 +365,21 @@ struct CatalogSpace {
               weights: [Link: Double], use: Double = 0, turn: Turn = Turn(),
               length: Int = 6, anchor: Int? = nil, avoiding: Set<Int> = [],
               reach: Double = 0.22, fewest: Int = 60, most: Int = 500) -> [Step] {
-        guard length > 0 else { return [] }
-        let placed = self.placed(x: x, y: y).filter { !avoiding.contains($0) || $0 == anchor }
+        flow(positions: songs.indices.map { position($0, x: x, y: y) }, at: point, to: end,
+             weights: weights, use: use, turn: turn, length: length, anchor: anchor, avoiding: avoiding,
+             reach: reach, fewest: fewest, most: most)
+    }
+
+    /// The same flow over any laying-out of the songs — one place a song,
+    /// in the unit square, nil for a song the map has no place for. Two
+    /// axes are one such map; the wheel of themes (ThemeWheel) another.
+    func flow(positions: [(x: Double, y: Double)?], at point: (x: Double, y: Double),
+              to end: (x: Double, y: Double)? = nil,
+              weights: [Link: Double], use: Double = 0, turn: Turn = Turn(),
+              length: Int = 6, anchor: Int? = nil, avoiding: Set<Int> = [],
+              reach: Double = 0.22, fewest: Int = 60, most: Int = 500) -> [Step] {
+        guard length > 0, positions.count == songs.count else { return [] }
+        let placed = songs.indices.filter { positions[$0] != nil && (!avoiding.contains($0) || $0 == anchor) }
         guard !placed.isEmpty else { return [] }
         let half = Self.turning(length)
         func wanted(_ k: Int) -> String? { k < half ? turn.from : (turn.to ?? turn.from) }
@@ -382,7 +395,7 @@ struct CatalogSpace {
             if let made = pools[key] { return made }
             var all: [(i: Int, d: Double)] = []
             for i in placed {
-                guard let q = position(i, x: x, y: y) else { continue }
+                guard let q = positions[i] else { continue }
                 all.append((i, hypot(q.x - p.x, q.y - p.y)))
             }
             all.sort { a, b in a.d != b.d ? a.d < b.d : a.i < b.i }

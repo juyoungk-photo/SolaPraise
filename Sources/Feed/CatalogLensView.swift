@@ -25,6 +25,11 @@
 //  while dragging, and the dots of every song are drawn once: the pad
 //  does not redraw thousands of dots under the finger. No animation.
 //
+//  The flow has two maps (「두 축」, 「주제 원」): the pad between two axes,
+//  and the wheel of themes (ThemeWheel), where each theme is a slice and a
+//  flow crossing a border has changed its theme. One list of places feeds
+//  the dots drawn and the flow found (`positions`).
+//
 //  iPad: the pad on the left, the knobs and the flow beside it. iPhone:
 //  one above the other. Same features on both.
 //
@@ -51,6 +56,11 @@ struct CatalogLensView: View {
 
     /// 「flow」, 「hymns」, a book's source id, or 「teams」.
     @Kept("catalog.mode") private var mode = "all"
+    /// The flow's map: 「axes」, the pad between two axes, or 「wheel」,
+    /// the wheel of themes (ThemeWheel).
+    @Kept("catalog.map") private var map = "axes"
+    /// What stands at the wheel's centre.
+    @Kept("catalog.centre") private var centre: ThemeWheel.Centre = .use
     @Kept("catalog.axisX") private var axisX: CatalogSpace.Axis = .era
     @Kept("catalog.axisY") private var axisY: CatalogSpace.Axis = .mood
     @Kept("catalog.dotX") private var dotX = 0.7
@@ -67,6 +77,8 @@ struct CatalogLensView: View {
     @Kept("catalog.turnTo") private var turnTo = ""
 
     @State private var space: CatalogSpace?
+    /// The wheel of themes, made when it is first asked for.
+    @State private var wheel: ThemeWheel?
     @State private var spaceToken = ""
     @State private var flow: [CatalogSpace.Step] = []
     @State private var anchor: String?
@@ -220,6 +232,7 @@ struct CatalogLensView: View {
         spaceToken = token
         let made = CatalogSpace(catalog: catalog, built: built, videos: VideoIndex.bundled, canPlay: canPlay)
         space = made
+        wheel = onWheel ? ThemeWheel(space: made, centre: centre) : nil
         var leading: Set<String> = []
         for song in made.songs { leading.formUnion(song.themes.prefix(CatalogSpace.leadingThemes)) }
         themeNames = SongThemes.all.map(\.name).filter(leading.contains)
@@ -247,13 +260,56 @@ struct CatalogLensView: View {
     private func recompute() {
         guard let space else { flow = []; return }
         let start = anchor.flatMap(space.index(of:))
-        flow = space.flow(x: axisX, y: axisY, at: (dotX, dotY), to: journey ? (endX, endY) : nil,
+        flow = space.flow(positions: positions(space), at: (dotX, dotY), to: journey ? (endX, endY) : nil,
                           weights: weights, use: use, turn: turn, anchor: start, avoiding: avoiding)
     }
 
+    private var onWheel: Bool { map == "wheel" }
+
+    /// Where each song stands on the map shown — the one thing the pad,
+    /// the flow and 「여기서 이어 찾기」 all read, so the dots drawn are the
+    /// dots the flow measures from, whichever map it is.
+    private func positions(_ space: CatalogSpace) -> [(x: Double, y: Double)?] {
+        if onWheel, let wheel, wheel.positions.count == space.songs.count { return wheel.positions }
+        return space.songs.indices.map { space.position($0, x: axisX, y: axisY) }
+    }
+
+    /// The other map. The dots stay where they are on the screen — brought
+    /// inside the wheel when they stood in a corner of the pad.
+    private func show(_ picked: String) {
+        guard picked != map, let space else { return }
+        map = picked
+        if onWheel {
+            if wheel == nil || wheel?.centre != centre { wheel = ThemeWheel(space: space, centre: centre) }
+            (dotX, dotY) = ThemeWheel.inside((dotX, dotY))
+            (endX, endY) = ThemeWheel.inside((endX, endY))
+        }
+        anchor = nil; avoiding = []
+        recompute()
+    }
+
+    private func setCentre(_ picked: ThemeWheel.Centre) {
+        guard picked != centre, let space else { return }
+        centre = picked
+        wheel = ThemeWheel(space: space, centre: picked)
+        anchor = nil; avoiding = []
+        recompute()
+    }
+
+    /// The flow's two themes. On the pad they are asked for in the two
+    /// menus. On the wheel a theme is a place: a flow that walks from one
+    /// slice to another is of the first slice's theme and then of the
+    /// second's — the menus would ask for what the dots already say, and
+    /// asked for both, the flow crossed the wheel for a menu's theme and
+    /// back for a dot's.
     private var turn: CatalogSpace.Turn {
-        CatalogSpace.Turn(from: themeNames.contains(turnFrom) ? turnFrom : nil,
-                          to: themeNames.contains(turnTo) ? turnTo : nil)
+        if onWheel {
+            guard journey, let wheel, let from = wheel.sector(at: (dotX, dotY))?.theme,
+                  let to = wheel.sector(at: (endX, endY))?.theme, from != to else { return CatalogSpace.Turn() }
+            return CatalogSpace.Turn(from: from, to: to)
+        }
+        return CatalogSpace.Turn(from: themeNames.contains(turnFrom) ? turnFrom : nil,
+                                 to: themeNames.contains(turnTo) ? turnTo : nil)
     }
 
     // MARK: - 흐름
@@ -264,7 +320,8 @@ struct CatalogLensView: View {
             if sizeClass == .regular {
                 HStack(alignment: .top, spacing: 20) {
                     VStack(alignment: .leading, spacing: 10) {
-                        axisMenus
+                        mapPicker
+                        if onWheel { centreMenu } else { axisMenus }
                         pad(space, side: 360)
                         shape
                         knobs
@@ -276,7 +333,8 @@ struct CatalogLensView: View {
                 .padding(.horizontal, 16)
             } else {
                 VStack(alignment: .leading, spacing: 12) {
-                    axisMenus
+                    mapPicker
+                    if onWheel { centreMenu } else { axisMenus }
                     pad(space, side: nil)
                     shape
                     knobs
@@ -286,6 +344,43 @@ struct CatalogLensView: View {
             }
         } else {
             ProgressView().padding(.horizontal, 16)
+        }
+    }
+
+    /// Which map the flow is found on (user, 2026-11-29): the pad between
+    /// two axes, or the wheel of themes. Both stay — the wheel is the one
+    /// being tried.
+    private var mapPicker: some View {
+        Picker("지도", selection: Binding(get: { map == "wheel" ? "wheel" : "axes" }, set: { show($0) })) {
+            Text("두 축").tag("axes")
+            Text("주제 원").tag("wheel")
+        }
+        .pickerStyle(.segmented)
+        .frame(maxWidth: 240)
+    }
+
+    /// In the axis menus' place, at their height: what the wheel's centre is.
+    private var centreMenu: some View {
+        HStack(spacing: 8) {
+            Menu {
+                ForEach(ThemeWheel.Centre.allCases) { option in
+                    Button { setCentre(option) } label: {
+                        let text = "\(option.centre) ↔ \(option.rim)"
+                        if option == centre { Label(text, systemImage: "checkmark") } else { Text(text) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text("가운데").foregroundStyle(.secondary)
+                    Text(centre.centre).fontWeight(.semibold)
+                    Image(systemName: "chevron.up.chevron.down").font(.dense(.caption2))
+                }
+                .font(.dense(.subheadline))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color(.secondarySystemBackground), in: Capsule())
+            }
+            Spacer(minLength: 0)
         }
     }
 
@@ -335,41 +430,61 @@ struct CatalogLensView: View {
 
     // MARK: The pad
 
+    /// The unit square on the pad: all of it but a margin — or, for the
+    /// wheel, a true square in its middle with room round it for the
+    /// themes' names.
+    private func ground(_ size: CGSize) -> CGRect {
+        guard onWheel else { return CGRect(x: 10, y: 10, width: max(size.width - 20, 1), height: max(size.height - 20, 1)) }
+        let side = max(min(size.width, size.height) - 2 * Self.wheelMargin, 1)
+        return CGRect(x: (size.width - side) / 2, y: (size.height - side) / 2, width: side, height: side)
+    }
+
+    private static let wheelMargin: CGFloat = 30
+
+    private func spot(_ p: CGPoint, in ground: CGRect) -> CGPoint {
+        CGPoint(x: ground.minX + p.x * ground.width, y: ground.minY + (1 - p.y) * ground.height)
+    }
+
     private func pad(_ space: CatalogSpace, side: CGFloat?) -> some View {
-        let placed = space.placed(x: axisX, y: axisY)
-        // Songs sharing a value are already spread by the space itself,
-        // so the dots are where the flow measures from.
-        let dots = placed.map { i -> CGPoint in
-            let p = space.position(i, x: axisX, y: axisY)!
-            return CGPoint(x: p.x, y: p.y)
-        }
-        let path = flow.compactMap { step in space.position(step.song, x: axisX, y: axisY) }
-            .map { CGPoint(x: $0.x, y: $0.y) }
+        // The dots are where the flow measures from: one list of places
+        // for both (`positions`).
+        let places = positions(space)
+        let dots = places.compactMap { $0.map { CGPoint(x: $0.x, y: $0.y) } }
+        let path = flow.compactMap { places[$0.song] }.map { CGPoint(x: $0.x, y: $0.y) }
+        let slices = onWheel ? (wheel?.sectors ?? []) : []
         return VStack(alignment: .leading, spacing: 4) {
             GeometryReader { geo in
                 let size = geo.size
+                let ground = ground(size)
                 ZStack(alignment: .topLeading) {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(Color(.secondarySystemBackground))
+                    if onWheel {
+                        ThemeWheelSlices(sectors: slices, ground: ground).equatable()
+                    }
                     CatalogDots(dots: dots).equatable()
-                        .padding(10)
+                        .frame(width: ground.width, height: ground.height)
+                        .offset(x: ground.minX, y: ground.minY)
                     if journey {
                         // The way asked for, under the way found.
                         let from = dragging ?? CGPoint(x: dotX, y: dotY), to = draggingEnd ?? CGPoint(x: endX, y: endY)
                         Path { line in
-                            line.move(to: CGPoint(x: 10 + from.x * (size.width - 20), y: 10 + (1 - from.y) * (size.height - 20)))
-                            line.addLine(to: CGPoint(x: 10 + to.x * (size.width - 20), y: 10 + (1 - to.y) * (size.height - 20)))
+                            line.move(to: spot(from, in: ground))
+                            line.addLine(to: spot(to, in: ground))
                         }
                         .stroke(Color.accentColor.opacity(0.45), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [2, 6]))
                         .allowsHitTesting(false)
                     }
                     CatalogPath(points: path)
-                        .padding(10)
-                    // The vertical axis's ends, inside at the left; the
-                    // horizontal one's sit under the pad, where the two
-                    // cannot meet in the corner.
-                    Text("↑ \(axisY.high)").padding(12)
-                    Text("↓ \(axisY.low)").frame(maxHeight: .infinity, alignment: .bottom).padding(12)
+                        .frame(width: ground.width, height: ground.height)
+                        .offset(x: ground.minX, y: ground.minY)
+                    if !onWheel {
+                        // The vertical axis's ends, inside at the left; the
+                        // horizontal one's sit under the pad, where the two
+                        // cannot meet in the corner.
+                        Text("↑ \(axisY.high)").padding(12)
+                        Text("↓ \(axisY.low)").frame(maxHeight: .infinity, alignment: .bottom).padding(12)
+                    }
                     // The dot. Dragged by itself only: a drag that starts
                     // elsewhere on the pad scrolls the page — on iPhone the
                     // pad is most of the screen. A tap anywhere moves it.
@@ -380,10 +495,10 @@ struct CatalogLensView: View {
                         .frame(width: 26, height: 26)
                         .frame(width: 48, height: 48)
                         .contentShape(Circle())
-                        .position(x: 10 + dot.x * (size.width - 20), y: 10 + (1 - dot.y) * (size.height - 20))
+                        .position(spot(dot, in: ground))
                         .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("catalogPad"))
-                            .onChanged { value in dragging = unit(value.location, in: size) }
-                            .onEnded { value in place(unit(value.location, in: size)) })
+                            .onChanged { value in dragging = unit(value.location, in: ground) }
+                            .onEnded { value in place(unit(value.location, in: ground)) })
                         .accessibilityLabel(journey ? "시작점" : "점")
                     if journey {
                         // Where the flow goes: a ring with its centre
@@ -397,10 +512,10 @@ struct CatalogLensView: View {
                             .frame(width: 26, height: 26)
                             .frame(width: 48, height: 48)
                             .contentShape(Circle())
-                            .position(x: 10 + end.x * (size.width - 20), y: 10 + (1 - end.y) * (size.height - 20))
+                            .position(spot(end, in: ground))
                             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("catalogPad"))
-                                .onChanged { value in draggingEnd = unit(value.location, in: size) }
-                                .onEnded { value in placeEnd(unit(value.location, in: size)) })
+                                .onChanged { value in draggingEnd = unit(value.location, in: ground) }
+                                .onEnded { value in placeEnd(unit(value.location, in: ground)) })
                             .accessibilityLabel("도착점")
                     }
                 }
@@ -410,31 +525,44 @@ struct CatalogLensView: View {
                 .contentShape(Rectangle())
                 .onTapGesture(coordinateSpace: .local) { location in
                     // With two dots, a tap moves the one it is nearer.
-                    let p = unit(location, in: size)
+                    let p = unit(location, in: ground)
                     if journey, hypot(p.x - endX, p.y - endY) < hypot(p.x - dotX, p.y - dotY) { placeEnd(p) } else { place(p) }
                 }
                 .accessibilityElement()
-                .accessibilityLabel("\(axisX.title)·\(axisY.title) 지도")
-                .accessibilityValue("\(axisX.title) \(Int(dotX * 100))%, \(axisY.title) \(Int(dotY * 100))%")
+                .accessibilityLabel(onWheel ? "주제 지도" : "\(axisX.title)·\(axisY.title) 지도")
+                .accessibilityValue(onWheel
+                    ? (wheel?.sector(at: (dotX, dotY))?.theme ?? "")
+                    : "\(axisX.title) \(Int(dotX * 100))%, \(axisY.title) \(Int(dotY * 100))%")
                 .accessibilityAdjustableAction { direction in
                     dotY = min(max(dotY + (direction == .increment ? 0.1 : -0.1), 0), 1)
+                    if onWheel { (dotX, dotY) = ThemeWheel.inside((dotX, dotY)) }
                     recompute()
                 }
             }
-            .aspectRatio(side == nil ? 1.15 : 1, contentMode: .fit)
+            // The wheel is round: its pad is square on iPhone too.
+            .aspectRatio(side == nil && !onWheel ? 1.15 : 1, contentMode: .fit)
             .frame(maxWidth: side)
             HStack {
-                Text("← \(axisX.low)")
-                Spacer(minLength: 8)
-                Text(axisX.title).foregroundStyle(.tertiary)
-                Spacer(minLength: 8)
-                Text("\(axisX.high) →")
+                if onWheel {
+                    Spacer(minLength: 8)
+                    Text("가운데 \(centre.centre) · 가장자리 \(centre.rim)").foregroundStyle(.tertiary)
+                    Spacer(minLength: 8)
+                } else {
+                    Text("← \(axisX.low)")
+                    Spacer(minLength: 8)
+                    Text(axisX.title).foregroundStyle(.tertiary)
+                    Spacer(minLength: 8)
+                    Text("\(axisX.high) →")
+                }
             }
             .font(.dense(.caption2).weight(.medium))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 12)
             .frame(maxWidth: side)
-            Text("\(journey ? "눌러서 가까운 점을 옮기거나 두 점을 끌어 보세요" : "눌러서 점을 옮기거나 점을 끌어 보세요") · \(placed.count)곡 · \(axisX.title): \(axisX.source) · \(axisY.title): \(axisY.source)")
+            let how = journey ? "눌러서 가까운 점을 옮기거나 두 점을 끌어 보세요" : "눌러서 점을 옮기거나 점을 끌어 보세요"
+            Text(onWheel
+                 ? "\(how) · 주제가 있는 \(dots.count)곡 (전체 \(space.songs.count)곡) · 이웃한 두 주제를 함께 가진 곡은 그 경계에 놓입니다"
+                 : "\(how) · \(dots.count)곡 · \(axisX.title): \(axisX.source) · \(axisY.title): \(axisY.source)")
                 .font(.dense(.caption2))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -455,9 +583,14 @@ struct CatalogLensView: View {
         recompute()
     }
 
-    private func unit(_ location: CGPoint, in size: CGSize) -> CGPoint {
-        CGPoint(x: min(max((location.x - 10) / max(size.width - 20, 1), 0), 1),
-                y: min(max(1 - (location.y - 10) / max(size.height - 20, 1), 0), 1))
+    /// A place on the pad as the map's own: in the unit square, and on
+    /// the wheel inside it.
+    private func unit(_ location: CGPoint, in ground: CGRect) -> CGPoint {
+        let p = (x: Double(min(max((location.x - ground.minX) / ground.width, 0), 1)),
+                 y: Double(min(max(1 - (location.y - ground.minY) / ground.height, 0), 1)))
+        guard onWheel else { return CGPoint(x: p.x, y: p.y) }
+        let inside = ThemeWheel.inside(p)
+        return CGPoint(x: inside.x, y: inside.y)
     }
 
     // MARK: Where the flow goes
@@ -485,12 +618,36 @@ struct CatalogLensView: View {
             }
             .tint(.accentColor)
             .accessibilityHint("흐름이 점에서 도착점으로 옮겨 갑니다")
-            ChipFlow(spacing: 6, lineSpacing: 6) {
-                themeMenu("앞 주제", picked: turnFrom) { turnFrom = $0 }
-                Image(systemName: "arrow.right")
-                    .font(.dense(.caption).weight(.bold)).foregroundStyle(.tertiary)
-                    .frame(height: 30)
-                themeMenu("뒤 주제", picked: turnTo) { turnTo = $0 }
+            if onWheel {
+                // In the menus' place, at their height: what the two
+                // dots make the flow's themes.
+                let asked = turn
+                HStack(spacing: 6) {
+                    if let from = asked.from, let to = asked.to {
+                        Text("\(from) → \(to)")
+                            .font(.dense(.subheadline).weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(Color.accentColor.opacity(0.15), in: Capsule())
+                        Text("점과 도착점이 놓인 주제")
+                    } else {
+                        Text(journey ? "도착점을 다른 주제에 두면 흐름의 주제가 바뀝니다"
+                                     : "도착점을 두면 한 주제에서 다른 주제로 옮겨 갑니다")
+                    }
+                }
+                .font(.dense(.caption))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(height: 30)
+            } else {
+                ChipFlow(spacing: 6, lineSpacing: 6) {
+                    themeMenu("앞 주제", picked: turnFrom) { turnFrom = $0 }
+                    Image(systemName: "arrow.right")
+                        .font(.dense(.caption).weight(.bold)).foregroundStyle(.tertiary)
+                        .frame(height: 30)
+                    themeMenu("뒤 주제", picked: turnTo) { turnTo = $0 }
+                }
             }
         }
     }
@@ -706,7 +863,7 @@ struct CatalogLensView: View {
             .buttonStyle(.plain)
             Button {
                 anchor = song.id
-                if let p = space.position(step.song, x: axisX, y: axisY) { dotX = p.x; dotY = p.y }
+                if let p = positions(space)[step.song] { dotX = p.x; dotY = p.y }
                 avoiding = []
                 recompute()
             } label: {
@@ -725,7 +882,7 @@ struct CatalogLensView: View {
     private func startFlow(_ i: Int) {
         guard let space else { return }
         anchor = space.songs[i].id
-        if let p = space.position(i, x: axisX, y: axisY) { dotX = p.x; dotY = p.y }
+        if let p = positions(space)[i] { dotX = p.x; dotY = p.y }
         avoiding = []
         mode = "flow"
         recompute()
@@ -757,6 +914,38 @@ private struct CatalogDots: View, Equatable {
             context.fill(path, with: .color(.secondary.opacity(0.35)))
         }
         .allowsHitTesting(false)
+    }
+}
+
+/// The wheel's slices under the dots: each theme a faint wedge, its
+/// name outside the rim. Low in contrast on purpose (user, 2026-11-29) —
+/// the songs and the flow are what is read; the slices say where one is.
+private struct ThemeWheelSlices: View, Equatable {
+    let sectors: [ThemeWheel.Sector]
+    let ground: CGRect
+
+    var body: some View {
+        Canvas { context, _ in
+            let centre = CGPoint(x: ground.midX, y: ground.midY), radius = ground.width / 2
+            for (at, sector) in sectors.enumerated() {
+                // 0 turns is the top, clockwise; Canvas angles run from
+                // the right, clockwise on screen.
+                let from = Angle.degrees(sector.from * 360 - 90), to = Angle.degrees(sector.to * 360 - 90)
+                var wedge = Path()
+                wedge.move(to: centre)
+                wedge.addArc(center: centre, radius: radius, startAngle: from, endAngle: to, clockwise: false)
+                wedge.closeSubpath()
+                let hue = sector.mid
+                context.fill(wedge, with: .color(Color(hue: hue, saturation: 0.55, brightness: 0.85)
+                    .opacity(at % 2 == 0 ? 0.20 : 0.12)))
+                let angle = sector.mid * 2 * Double.pi
+                let name = CGPoint(x: centre.x + (radius + 14) * sin(angle), y: centre.y - (radius + 14) * cos(angle))
+                context.draw(Text(sector.theme).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary),
+                             at: name)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
