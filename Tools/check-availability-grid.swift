@@ -13,7 +13,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/availgrid \
-//          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift Sources/Team/AvailabilityGrid.swift \
+//          Sources/API/YouTubeID.swift Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift Sources/Team/AvailabilityGrid.swift \
 //          Sources/Team/PartAliases.swift \
 //          Tools/check-availability-grid.swift
 //      /tmp/availgrid

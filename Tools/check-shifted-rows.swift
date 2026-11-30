@@ -21,7 +21,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/shiftcheck \
-//          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
+//          Sources/API/YouTubeID.swift Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
 //          Tools/check-shifted-rows.swift
 //      /tmp/shiftcheck
 //

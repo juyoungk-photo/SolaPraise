@@ -14,7 +14,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/songmemos \
-//          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
+//          Sources/API/YouTubeID.swift Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
 //          Sources/Feed/SongSearchSuggestions.swift Sources/Feed/PlanSongTitle.swift \
 //          Sources/Team/OfferingNote.swift Sources/Team/SongMemos.swift \
 //          Tools/check-song-memos.swift

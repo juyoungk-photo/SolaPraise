@@ -13,7 +13,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/auditcheck \
-//          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
+//          Sources/API/YouTubeID.swift Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
 //          Sources/Feed/SongSearchSuggestions.swift Sources/Feed/PlanSongTitle.swift \
 //          Sources/Team/SongTitleTidy.swift Sources/Team/AvailabilityGrid.swift \
 //          Sources/Team/ContiManifest.swift Sources/Team/ActingAccount.swift \
@@ -146,6 +146,17 @@ struct CheckSheetAudit {
         s = healthy
         s.songs?.append(["2026-10-11", "", "3", "Song A", url("AAAAAAAAAAA"), ""])
         check("the same video twice on a service is reported", ids(s).contains("songs.duplicates"))
+
+        // Two songs of one video (a medley), each its own part of it by
+        // the span in its link: a clean setup, not copies — the tidy-up
+        // for copies deletes rows.
+        s = healthy
+        s.songs?.append(["2026-10-11", "", "3", "Song M1", url("MMMMMMMMMMM") + "&end=297", ""])
+        s.songs?.append(["2026-10-11", "", "4", "Song M2", url("MMMMMMMMMMM") + "&t=297s", ""])
+        check("two parts of one video on a service are not copies", !ids(s).contains("songs.duplicates"), "got \(ids(s))")
+        check("…nor the same song twice", !ids(s).contains("songs.sameSongTwice"), "got \(ids(s))")
+        s.songs?.append(["2026-10-11", "", "5", "Song M2", "https://youtu.be/MMMMMMMMMMM?t=298", ""])
+        check("the same part of it again still is a copy", ids(s).contains("songs.duplicates"), "got \(ids(s))")
 
         // Order clash.
         s = healthy

@@ -304,8 +304,23 @@ enum DebugHarness {
     /// coming service, and the player closed (with -uiTestTeam
     /// -uiTestDock): -uiTestSetSong 1. With -uiTestDockStart instead of a
     /// line, -1: nothing pressed — the link's place alone names the song.
-    static var setSongLine: Int? {
+    ///
+    /// Several lines, one after another, each kept and added — two songs
+    /// of one video into one service, and the second again to see it
+    /// refused: -uiTestSetSong 0,1,1
+    static var setSongLines: [Int]? {
         guard let i = args.firstIndex(of: "-uiTestSetSong"), i + 1 < args.count else { return nil }
+        let lines = args[i + 1].split(separator: ",").compactMap { Int($0) }
+        return lines.isEmpty ? nil : lines
+    }
+
+    /// The sample team's coming service sings two songs out of one video
+    /// (with -uiTestTeam): the first to N seconds, the second from there
+    /// — a boundary made up so the step from one to the other comes
+    /// soon. Negative: the second song first, N seconds of it, then the
+    /// first — a step back in the video: -uiTestSampleMedley 20
+    static var sampleMedley: Int? {
+        guard let i = args.firstIndex(of: "-uiTestSampleMedley"), i + 1 < args.count else { return nil }
         return Int(args[i + 1])
     }
 

@@ -11,7 +11,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/recordtabscheck \
-//          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
+//          Sources/API/YouTubeID.swift Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
 //          Sources/Team/RecordTabs.swift Tools/check-record-tabs.swift
 //      /tmp/recordtabscheck
 //

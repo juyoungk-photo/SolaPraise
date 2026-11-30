@@ -45,8 +45,7 @@ struct SheetMusicLinks: View {
     private var found: ScoreDestination? {
         for service in team.services.filter({ !$0.isPast }).sorted(by: { $0.date < $1.date }) {
             let songs = team.plan(for: service).filter { $0.kind == .song }
-            if let item = songs.first(where: { videoId != nil && $0.videoId == videoId })
-                ?? songs.first(where: { PlanSongTitle.sameSong($0.title, title) }) {
+            if let item = songs.line(videoId: videoId, title: title) {
                 return ScoreDestination(service: service, song: item.title, key: item.key)
             }
         }

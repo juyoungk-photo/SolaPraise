@@ -45,7 +45,7 @@ struct MergeSongsView: View {
 
     private func isAlreadyThere(_ song: TeamSong) -> Bool {
         existing.contains { old in
-            (old.videoId != nil && old.videoId == song.videoId)
+            old.covers(song.videoId, from: song.startSeconds)
                 || PlanSongTitle.sameSong(old.title, song.chosenTitle ?? song.title)
         }
     }

@@ -129,17 +129,31 @@ struct CatalogLensView: View {
         for song in catalog.songs {
             for place in song.books ?? [] where place.no != nil { count[place.book, default: 0] += 1 }
         }
+        func rank(_ id: String) -> Int { Self.bookOrder.firstIndex(of: id) ?? Self.bookOrder.count }
         return catalog.sources.values.filter { $0.isBook && count[$0.id] != nil }
             .map { ($0.id, $0.short ?? $0.name, count[$0.id] ?? 0) }
-            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.id < $1.id }
+            .sorted { a, b in
+                rank(a.id) != rank(b.id) ? rank(a.id) < rank(b.id)
+                    : a.count != b.count ? a.count > b.count : a.id < b.id
+            }
     }
+
+    /// The songbooks' order on the chip row, as the user set it
+    /// (2026-11-29): 많은물소리, 많은물소리+, 시와찬미7, 찬미예수 — the
+    /// book the team sings from first, not the one with most songs (it
+    /// was by count, and 찬미예수's 2,054 stood first). 시와찬미11 was not
+    /// named; it stands by 시와찬미7. A book not listed comes after
+    /// these, the largest first.
+    private static let bookOrder = ["mww", "mw", "mwp", "scm7", "scm11", "cm"]
 
     private var modeChips: some View {
         // Laid open to leaf through first; the flow, where it leads, last
         // (user, 2026-11-23: 「카탈로그는 정말 유저가 펼쳐놓고 넘길 수
         // 있어야 하는 기능」 — the flow is the last stop, not the first).
+        // 팀 앨범 before the songbooks (user, 2026-11-29): 전체, 찬송가,
+        // 팀 앨범, then the books in `bookOrder`.
         let items: [(id: String, title: String)] = [("all", "전체")]
-            + (catalog == nil ? [] : [("hymns", "찬송가")] + books.map { ($0.id, $0.name) } + [("teams", "팀 앨범")])
+            + (catalog == nil ? [] : [("hymns", "찬송가"), ("teams", "팀 앨범")] + books.map { ($0.id, $0.name) })
             + [("flow", "흐름")]
         let content = ForEach(items, id: \.id) { item in
             chip(item.title, symbol: item.id == "flow" ? "point.3.connected.trianglepath.dotted" : nil,

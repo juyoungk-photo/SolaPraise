@@ -216,9 +216,10 @@ final class PlayerHost: ObservableObject {
     /// starts.
     func rearrange(_ newQueue: [PlayableVideo]) {
         guard !newQueue.isEmpty else { close(); return }
-        let playing = current?.id
+        let playing = current
         queue = newQueue
-        if let playing, let at = newQueue.firstIndex(where: { $0.id == playing }) {
+        if let playing, let at = newQueue.firstIndex(where: { $0.partId == playing.partId })
+            ?? newQueue.firstIndex(where: { $0.id == playing.id }) {
             index = at
         } else {
             index = min(index, newQueue.count - 1)
@@ -257,7 +258,8 @@ final class PlayerHost: ObservableObject {
     func goBack() {
         guard let back = returnTo else { return }
         returnTo = nil
-        if let at = queue.firstIndex(where: { $0.id == back.video.id }) {
+        if let at = queue.firstIndex(where: { $0.partId == back.video.partId })
+            ?? queue.firstIndex(where: { $0.id == back.video.id }) {
             index = at
         } else {
             // The queue was replaced: the song goes back in where it plays now.
@@ -297,7 +299,8 @@ final class PlayerHost: ObservableObject {
 
         self.queue = cleaned
         for video in cleaned { played[video.id] = video }
-        index = cleaned.firstIndex { $0.id == chosen.id } ?? 0
+        // The song chosen itself: its video may be in the queue twice.
+        index = cleaned.firstIndex(of: chosen) ?? cleaned.firstIndex { $0.id == chosen.id } ?? 0
         // Something new was chosen to watch: out of the floating window and
         // onto the screen.
         if coordinator.isPictureInPicture { coordinator.setPictureInPicture(false) }

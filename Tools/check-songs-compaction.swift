@@ -10,7 +10,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/compactcheck \
-//          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
+//          Sources/API/YouTubeID.swift Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
 //          Sources/Team/SongsCompaction.swift Tools/check-songs-compaction.swift
 //      /tmp/compactcheck
 //

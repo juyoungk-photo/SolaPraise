@@ -18,7 +18,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/churchcheck \
-//          Sources/Team/TeamSheet.swift \
+//          Sources/API/YouTubeID.swift Sources/Team/TeamSheet.swift \
 //          Sources/Team/SheetTidy.swift \
 //          Sources/Team/ChurchSheet.swift \
 //          Tools/check-church-sheet.swift

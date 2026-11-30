@@ -11,7 +11,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/weektab \
-//          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
+//          Sources/API/YouTubeID.swift Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
 //          Sources/Feed/SongSearchSuggestions.swift Sources/Feed/PlanSongTitle.swift \
 //          Sources/Team/OfferingNote.swift Sources/Team/SongMemos.swift Sources/Team/WeekTab.swift Tools/check-week-tab.swift
 //      /tmp/weektab

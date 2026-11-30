@@ -13,7 +13,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/dupcheck \
-//          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
+//          Sources/API/YouTubeID.swift Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
 //          Tools/check-duplicate-songs.swift
 //      /tmp/dupcheck
 //
@@ -72,6 +72,28 @@ struct CheckDuplicateSongs {
         check("a tab with no repeats reports nothing",
               TeamSheet.duplicateSongRows(in: clean).isEmpty,
               "got \(TeamSheet.duplicateSongRows(in: clean).rows)")
+
+        // Two songs out of one video — a medley, a whole service — each
+        // its own part of it by the span in its link. They are two songs,
+        // and the tidy-up, which clears what this finds, must not take
+        // the second for a copy of the first. The same part twice still is.
+        let m = "MMMMMMMMMMM"
+        let medley: [[String]] = [
+            ["Date", "Service", "Order", "Title", "YouTubeURL", "Key", "Transpose", "Notes"],
+            ["2026-11-29", "", "1", "Song One", url(m) + "&end=297"],                // 2 the first song, to 4:57
+            ["2026-11-29", "", "2", "Song Two", url(m) + "&t=297s"],                 // 3 the second, from 4:57
+            ["2026-11-29", "", "3", "Song Two", "https://youtu.be/\(m)?t=298"],      // 4 the second again, as a shared link
+            ["2026-11-29", "", "4", "Song One", url(m)],                             // 5 the first again, no span
+            ["2026-11-29", "", "5", "Song Three", url(m) + "&t=12m30s&end=900"],     // 6 a third part
+            ["2026-12-06", "", "1", "Song Two", url(m) + "&t=297s"],                 // 7 another day: fine
+        ]
+        let parts = TeamSheet.duplicateSongRows(in: medley)
+        check("two parts of one video are two songs, not a copy",
+              !parts.rows.contains(3) && !parts.rows.contains(6), "got \(parts.rows)")
+        check("the same part of a video twice is a copy, whatever the link's shape",
+              parts.rows == [4, 5], "got \(parts.rows)")
+        check("a medley's two songs alone report nothing",
+              TeamSheet.duplicateSongRows(in: Array(medley.prefix(3))).isEmpty)
 
         check("video id from watch, youtu.be and shorts links",
               TeamSheet.videoKey(url(a)) == a

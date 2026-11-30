@@ -335,6 +335,11 @@ enum TeamSheet {
         }
 
         var seen: Set<String> = []
+        // Where each day's kept rows begin in their videos: two rows of
+        // one video from different places are two songs of it (a medley,
+        // a whole service), not a copy — and what this finds, the tidy-up
+        // clears.
+        var parts: [String: [Int]] = [:]
         var duplicates: [Int] = []
         var kept: [String: [(row: Int, order: Int?)]] = [:]
         var affected: Set<String> = []
@@ -344,10 +349,19 @@ enum TeamSheet {
             let title = cell(cells, titleColumn)
             guard !title.isEmpty else { continue }
             let dayKey = dateFormatter.string(from: date)
-            let song = videoKey(cell(cells, urlColumn))
+            let link = cell(cells, urlColumn)
+            let song = videoKey(link)
                 ?? title.lowercased().filter { !$0.isWhitespace }
             let row = offset + 1
-            if seen.insert(dayKey + "|" + song).inserted {
+            let start = YouTubeID.start(link) ?? 0
+            let isCopy: Bool
+            if videoKey(link) != nil {
+                isCopy = (parts[dayKey + "|" + song] ?? []).contains { YouTubeID.samePart($0, start) }
+                parts[dayKey + "|" + song, default: []].append(start)
+            } else {
+                isCopy = !seen.insert(dayKey + "|" + song).inserted
+            }
+            if !isCopy {
                 kept[dayKey, default: []].append((row, Int(cell(cells, orderColumn))))
             } else {
                 duplicates.append(row)

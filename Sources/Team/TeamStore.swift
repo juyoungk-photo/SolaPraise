@@ -57,7 +57,41 @@ struct Attachment: Identifiable, Hashable {
     var belongsToService: Bool { song.trimmingCharacters(in: .whitespaces).isEmpty }
 }
 
-struct TeamSong: Identifiable, Hashable {
+/// A line of a 순서 as a part of its video: a video may hold several
+/// songs, and two lines of one service may each be one of them
+/// (YouTubeID, 「Parts of one video」).
+protocol VideoPart {
+    var videoId: String? { get }
+    var startSeconds: Int? { get }
+    var endSeconds: Int? { get }
+}
+
+extension Array where Element == PlanItem {
+    /// A song's line among these: by its video, else by its title. Where
+    /// the video is on several lines — two songs of a medley — the line
+    /// that is this song by its title, so one song's 악보 is not shown
+    /// for the other.
+    func line(videoId: String?, title: String) -> PlanItem? {
+        let ofVideo = videoId == nil ? [] : filter { $0.kind == .song && $0.videoId == videoId }
+        if ofVideo.count == 1 { return ofVideo[0] }
+        return ofVideo.first { PlanSongTitle.sameSong($0.title, title) }
+            ?? first { $0.kind == .song && PlanSongTitle.sameSong($0.title, title) }
+            ?? ofVideo.first
+    }
+}
+
+extension VideoPart {
+    /// Whether this line is that place in that video — its part of the
+    /// video has the place in it. The question every 「by its video」
+    /// asks: 「the same video」 alone took a medley's second song for its
+    /// first.
+    func covers(_ video: String?, from start: Int?) -> Bool {
+        guard let video, video == videoId else { return false }
+        return YouTubeID.part(from: startSeconds, to: endSeconds, covers: start)
+    }
+}
+
+struct TeamSong: Identifiable, Hashable, VideoPart {
     let order: Int
     let title: String
     let url: URL?
@@ -102,7 +136,7 @@ struct TeamSong: Identifiable, Hashable {
 }
 
 /// One line in the order of service.
-struct PlanItem: Identifiable, Hashable {
+struct PlanItem: Identifiable, Hashable, VideoPart {
     enum Kind: String, CaseIterable {
         case song, prayer, reading, sermon, announcement, offering, transition, other
 
@@ -833,7 +867,7 @@ final class TeamStore: ObservableObject {
         return services.contains { other in
             !other.isRehearsal && other.date >= from && other.date < start
                 && plan(for: other).contains { song in
-                    song.kind == .song && ((item.videoId != nil && song.videoId == item.videoId)
+                    song.kind == .song && (song.covers(item.videoId, from: item.startSeconds)
                                            || PlanSongTitle.sameSong(song.title, item.title))
                 }
         }
@@ -916,12 +950,12 @@ final class TeamStore: ObservableObject {
 
     /// A song's 순서 entries on services before `day`, most recent first —
     /// by its video, else by its title.
-    private func earlierEntries(videoId: String?, title: String, before day: Date) -> [(TeamService, PlanItem)] {
+    private func earlierEntries(videoId: String?, start place: Int? = nil, title: String, before day: Date) -> [(TeamService, PlanItem)] {
         let start = Calendar.current.startOfDay(for: day)
         var out: [(TeamService, PlanItem)] = []
         for service in services.filter({ $0.date < start }).sorted(by: { $0.date > $1.date }) {
             if let item = plan(for: service).first(where: { song in
-                song.kind == .song && ((videoId != nil && song.videoId == videoId) || PlanSongTitle.sameSong(song.title, title))
+                song.kind == .song && (song.covers(videoId, from: place) || PlanSongTitle.sameSong(song.title, title))
             }) {
                 out.append((service, item))
             }
@@ -938,7 +972,7 @@ final class TeamStore: ObservableObject {
             .map { plan(for: $0).filter { $0.kind == .song } }
         return { videoId, title in
             for songs in earlier {
-                guard let song = songs.first(where: { (videoId != nil && $0.videoId == videoId)
+                guard let song = songs.first(where: { $0.covers(videoId, from: nil)
                                                       || PlanSongTitle.sameSong($0.title, title) }) else { continue }
                 if let key = song.key?.trimmingCharacters(in: .whitespaces), !key.isEmpty { return key }
             }
@@ -948,8 +982,10 @@ final class TeamStore: ObservableObject {
 
     /// The key the team last played a song in, from its most recent earlier
     /// 순서 that gave one. A song coming round again came in keyless.
-    func lastKey(videoId: String?, title: String, before day: Date) -> String? {
-        earlierEntries(videoId: videoId, title: title, before: day)
+    /// - start: where the song begins in the video — a video of several
+    ///   songs gives each its own key.
+    func lastKey(videoId: String?, start: Int? = nil, title: String, before day: Date) -> String? {
+        earlierEntries(videoId: videoId, start: start, title: title, before: day)
             .lazy.compactMap { $0.1.key?.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty }
     }
@@ -1009,11 +1045,34 @@ final class TeamStore: ObservableObject {
     /// service that has it, its title without the hymn number's suffix.
     /// What a person tidied or chose on the sheet beats a fresh reading of
     /// the video's title, and it is the same on every teammate's device.
-    func songTitle(forVideo id: String) -> String? {
+    ///
+    /// - start: where in the video, for one of several songs: the line
+    ///   whose part of the video that place is in, not the first line
+    ///   that has the video.
+    func songTitle(forVideo id: String, from start: Int? = nil) -> String? {
         let today = Calendar.current.startOfDay(for: Date())
         let nearest = services.sorted { abs($0.date.timeIntervalSince(today)) < abs($1.date.timeIntervalSince(today)) }
         for service in nearest {
-            if let item = plan(for: service).first(where: { $0.kind == .song && $0.videoId == id }) {
+            if let item = plan(for: service).first(where: { $0.kind == .song && $0.covers(id, from: start) }) {
+                let title = PlanSongTitle.split(item.title).title
+                return title.isEmpty ? nil : title
+            }
+        }
+        return nil
+    }
+
+    /// The team's name for one part of a video that a 순서 has as a line
+    /// of its own — a line with a span, beginning where `start` does. The
+    /// leader's wording for that song of a medley; nil for a video the
+    /// team only ever has whole.
+    func partTitle(forVideo id: String, from start: Int?) -> String? {
+        let today = Calendar.current.startOfDay(for: Date())
+        let nearest = services.sorted { abs($0.date.timeIntervalSince(today)) < abs($1.date.timeIntervalSince(today)) }
+        for service in nearest {
+            if let item = plan(for: service).first(where: {
+                $0.kind == .song && $0.videoId == id && ($0.startSeconds != nil || $0.endSeconds != nil)
+                    && YouTubeID.samePart($0.startSeconds, start)
+            }) {
                 let title = PlanSongTitle.split(item.title).title
                 return title.isEmpty ? nil : title
             }
@@ -1025,11 +1084,11 @@ final class TeamStore: ObservableObject {
     /// number and all — 「어려운 일 당할 때 (찬송가 543장)」 — when it is the
     /// same song as `title`. What songTitle(forVideo:) strips for searching
     /// is put back when the song goes on the sheet again.
-    func sheetTitle(forVideo id: String, sameAs title: String) -> String? {
+    func sheetTitle(forVideo id: String, from start: Int? = nil, sameAs title: String) -> String? {
         let today = Calendar.current.startOfDay(for: Date())
         let nearest = services.sorted { abs($0.date.timeIntervalSince(today)) < abs($1.date.timeIntervalSince(today)) }
         for service in nearest {
-            if let item = plan(for: service).first(where: { $0.kind == .song && $0.videoId == id }) {
+            if let item = plan(for: service).first(where: { $0.kind == .song && $0.covers(id, from: start) }) {
                 return PlanSongTitle.sameSong(item.title, title) ? item.title : nil
             }
         }
@@ -3971,16 +4030,16 @@ final class TeamStore: ObservableObject {
         guard appendsInFlight.insert(flight).inserted else { return .alreadyThere }
         defer { appendsInFlight.remove(flight) }
         // The key the team last played it in, when nothing else gives one.
-        let key = key ?? lastKey(videoId: videoId, title: title, before: service.date)
+        let key = key ?? lastKey(videoId: videoId, start: start, title: title, before: service.date)
         // A hymn's number, kept: the title given may be the searched one.
-        let title = videoId.flatMap { sheetTitle(forVideo: $0, sameAs: title) } ?? title
+        let title = videoId.flatMap { sheetTitle(forVideo: $0, from: start, sameAs: title) } ?? title
         #if DEBUG
         // In memory, so the add, its bubble and the duplicate guard can be
         // driven in a simulator without a sheet.
         if isSample {
             let day = Calendar.current.startOfDay(for: service.date)
             if plan(for: service).contains(where: { item in
-                (videoId != nil && item.videoId == videoId) || (item.kind == .song && PlanSongTitle.sameSong(item.title, title))
+                item.covers(videoId, from: start) || (item.kind == .song && PlanSongTitle.sameSong(item.title, title))
             }) { return .alreadyThere }
             // A day the Songs tab orders, as on a sheet: the song goes onto
             // the Songs tab, under the songs already there, not into an
@@ -4006,8 +4065,10 @@ final class TeamStore: ObservableObject {
         if let planned = plans[Calendar.current.startOfDay(for: service.date)], !planned.isEmpty {
             // By the video, or by the song — another version of a song
             // already there is the same song twice (audit 2026-11-20).
+            // By the video's part: another song of a video already there
+            // (a medley's second) is another song (VideoPart.covers).
             if planned.contains(where: { item in
-                (videoId != nil && item.videoId == videoId)
+                item.covers(videoId, from: start)
                     || (item.kind == .song && PlanSongTitle.sameSong(item.title, title))
             }) { return .alreadyThere }
             // Tidied as on Songs: the song's title, not the video's.
@@ -4024,7 +4085,9 @@ final class TeamStore: ObservableObject {
             let day = Calendar.current.startOfDay(for: service.date)
             let dayText = TeamSheet.dateFormatter.string(from: service.date)
 
-            // Never the same video twice on one service.
+            // Never the same part of a video twice on one service — a
+            // row of the video with this place in it. Another part of it
+            // is another song (YouTubeID.part).
             //
             // There was no guard, and no sign on screen that an add had
             // worked, so a song that did not appear was added again — one
@@ -4033,7 +4096,10 @@ final class TeamStore: ObservableObject {
             // wrong columns (invisible to the parser) still counts.
             let already = videoId != nil && existing.dropFirst().contains { row in
                 row.contains { TeamSheet.day($0).map { Calendar.current.isDate($0, inSameDayAs: day) } ?? false }
-                    && row.contains { TeamSheet.videoKey($0) == videoId }
+                    && row.contains {
+                        TeamSheet.videoKey($0) == videoId
+                            && YouTubeID.part(from: YouTubeID.start($0), to: YouTubeID.end($0), covers: start)
+                    }
             }
             if already { return .alreadyThere }
             // By name too: a typed 헌금 찬양 got a new row on every tap, and
@@ -4089,7 +4155,9 @@ final class TeamStore: ObservableObject {
             // it. If it is not, saying so is the whole difference between a
             // person retrying blindly and a person seeing the warning above.
             let landed = (songs[day] ?? []).contains { song in
-                if let videoId { return song.url.flatMap { TeamSheet.videoKey($0.absoluteString) } == videoId }
+                // This part of the video: another song of it, there
+                // before, is not this one landed.
+                if let videoId { return song.videoId == videoId && YouTubeID.samePart(song.startSeconds, start) }
                 return song.title == tidy.title
             }
             return landed ? .added : .misplaced

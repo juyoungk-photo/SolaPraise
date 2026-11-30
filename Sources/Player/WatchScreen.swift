@@ -16,6 +16,10 @@ import SwiftData
 
 struct PlayableVideo: Identifiable, Hashable {
     let id: String              // YouTube video id
+    /// What tells two songs of a queue apart: the video, and where in it
+    /// the song begins — a queue may hold one video twice, for two songs
+    /// of it (a medley's, each a line of a 순서).
+    var partId: String { start.map { "\(id)@\($0)" } ?? id }
     let title: String
     let channelTitle: String?
     let durationSeconds: Int?
@@ -391,7 +395,7 @@ struct WatchScreen: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
 
-                ForEach(Array(queue.enumerated()), id: \.element.id) { position, item in
+                ForEach(Array(queue.enumerated()), id: \.element.partId) { position, item in
                     SwipeToRemoveRow {
                         removeFromQueue(position)
                     } content: {
@@ -409,7 +413,20 @@ struct WatchScreen: View {
                             .font(.dense(.caption))
                             .frame(width: 22)
 
-                            VideoMetaRow(video: item, thumbnailWidth: 72)
+                            VStack(alignment: .leading, spacing: 3) {
+                                VideoMetaRow(video: item, thumbnailWidth: 72)
+                                // One of several songs in its video: which,
+                                // and from where. Two lines of one video —
+                                // a medley's two songs — read alike without it.
+                                if let span = YouTubeID.spanText(start: item.start, end: item.end) {
+                                    Label([team.partTitle(forVideo: item.id, from: item.start), span]
+                                            .compactMap { $0 }.joined(separator: " · "),
+                                          systemImage: "flag.fill")
+                                        .font(.dense(.caption2))
+                                        .foregroundStyle(.tint)
+                                        .lineLimit(1)
+                                }
+                            }
 
                             // Per song, not just for whatever is playing.
                             // A 콘티 is worked through one song at a time,
@@ -638,14 +655,14 @@ struct WatchScreen: View {
     /// 확인 on this device, else the team's 순서 title for it. Searches,
     /// 악보, 음원 and 콘티에 추가 go by it; nil leaves them to the reading.
     private func namedSong(_ video: PlayableVideo) -> String? {
-        SongTitleChoices.title(for: video.id) ?? team.songTitle(forVideo: video.id)
+        SongTitleChoices.title(for: video.id) ?? team.songTitle(forVideo: video.id, from: video.start)
     }
 
     /// The song this video goes into 담아 둔 곡 as: the index's song for
     /// it, else the named song, else the video's title tidied as the sheet
     /// would have it — a song, not 「… | LIVE | 팀」.
     private func draftTitle(_ video: PlayableVideo) -> String {
-        setSong(video)?.title
+        partSong(video)
             ?? SongIndexStore.shared.built.entry(video: video.id)?.title
             ?? namedSong(video)
             ?? PlanSongTitle.forSheet(video.title, channel: video.channelTitle).title
@@ -653,7 +670,17 @@ struct WatchScreen: View {
 
     /// The title things are searched by: the named song, else the video's.
     private func searchTitle(_ video: PlayableVideo) -> String {
-        setSong(video)?.title ?? namedSong(video) ?? video.title
+        partSong(video) ?? namedSong(video) ?? video.title
+    }
+
+    /// The song a marked part of a video is, where the video holds
+    /// several: as the team's 순서 names that part on a line of its own
+    /// (the leader's wording), else as the channel's 찬양 순서 does.
+    /// Before any name the whole video goes by. Nil for a video played
+    /// whole.
+    private func partSong(_ video: PlayableVideo) -> String? {
+        guard video.start != nil || video.end != nil else { return nil }
+        return team.partTitle(forVideo: video.id, from: video.start) ?? setSong(video)?.title
     }
 
     /// The line of the channel's own 찬양 순서 that the marked part of
@@ -673,7 +700,7 @@ struct WatchScreen: View {
     private func suggestionChips(for current: PlayableVideo) -> some View {
         let suggestions = SongSearchSuggestions.make(
             title: current.title, description: descriptionForSuggestions,
-            channel: current.channelTitle, song: setSong(current)?.title ?? namedSong(current))
+            channel: current.channelTitle, song: partSong(current) ?? namedSong(current))
         if !suggestions.isEmpty || showsChordButton || DevGate.isUnlocked(auth: auth, planning: planning) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -956,27 +983,34 @@ struct WatchScreen: View {
     /// into the first coming service, the player closed
     /// (DebugHarness.setSongLine).
     private func runSetSongHarness() async {
-        guard let line = DebugHarness.setSongLine else { return }
+        guard let lines = DebugHarness.setSongLines else { return }
         for _ in 0..<100 where worshipSet.isEmpty {
             try? await Task.sleep(for: .milliseconds(300))
             if Task.isCancelled { return }
         }
         print("[Harness] 찬양 순서: " + worshipSet.map { "\($0.timeLabel) \($0.title)" }.joined(separator: " | "))
-        guard let playing = current else { return }
-        if worshipSet.indices.contains(line) { markSetSong(worshipSet[line], of: playing) }
-        try? await Task.sleep(for: .seconds(6))
-        guard let marked = current else { return }
-        print("[Harness] song 「\(searchTitle(marked))」 kept as 「\(draftTitle(marked))」, "
-              + "\(marked.start ?? 0)s to \(marked.end.map(String.init) ?? "the end"), at \(Int(player.currentTime))s")
-        if DebugHarness.args.contains("-uiTestSetSongStay") { return }
-        keep(marked)
-        if let service = team.upcomingForConti.first(where: team.mayEditConti), let sheetId = TeamSheetSource.current {
-            let result = await team.appendSong(title: searchTitle(marked), videoId: marked.id,
-                                               key: setSong(marked)?.item.key,
-                                               channel: marked.channelTitle, start: marked.start,
-                                               end: marked.end, to: service, sheetId: sheetId)
-            print("[Harness] 콘티에 추가: \(result)")
+        for line in lines {
+            guard let playing = current else { return }
+            // The line already marked is pressed off by a second press:
+            // pressed only when it is not the one marked.
+            if worshipSet.indices.contains(line), setSong(playing)?.item.id != worshipSet[line].id {
+                markSetSong(worshipSet[line], of: playing)
+            }
+            try? await Task.sleep(for: .seconds(6))
+            guard let marked = current else { return }
+            print("[Harness] song 「\(searchTitle(marked))」 kept as 「\(draftTitle(marked))」, "
+                  + "\(marked.start ?? 0)s to \(marked.end.map(String.init) ?? "the end"), at \(Int(player.currentTime))s")
+            if DebugHarness.args.contains("-uiTestSetSongStay") { continue }
+            if !draft.contains(draftTitle(marked)) { keep(marked) }
+            if let service = team.upcomingForConti.first(where: team.mayEditConti), let sheetId = TeamSheetSource.current {
+                let result = await team.appendSong(title: searchTitle(marked), videoId: marked.id,
+                                                   key: setSong(marked)?.item.key,
+                                                   channel: marked.channelTitle, start: marked.start,
+                                                   end: marked.end, to: service, sheetId: sheetId)
+                print("[Harness] 콘티에 추가 「\(searchTitle(marked))」: \(result)")
+            }
         }
+        if DebugHarness.args.contains("-uiTestSetSongStay") { return }
         try? await Task.sleep(for: .seconds(4))
         host.close()
     }

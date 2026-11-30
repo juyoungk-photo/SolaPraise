@@ -237,6 +237,34 @@ enum YouTubeID {
         return total
     }
 
+    // MARK: - Parts of one video
+    //
+    // A video may hold several songs — a medley, a whole service — and a
+    // 순서 may use two of them: each line its own part of the video, by
+    // the span in its link. So 「the same video」 is not yet 「the same
+    // song」; the part has to be the same too.
+
+    /// How far apart two places may be and still be the same one: a link
+    /// shared a few seconds before the song, a description's 04:57 for a
+    /// link's 298. No two songs begin this close.
+    static let partSlack = 10
+
+    /// Whether two uses of a video begin at the same place.
+    static func samePart(_ a: Int?, _ b: Int?) -> Bool {
+        abs((a ?? 0) - (b ?? 0)) <= partSlack
+    }
+
+    /// Whether a part of a video — from `start` to `end`, nil for its
+    /// start and its end — has `place` in it: it begins there, or it has
+    /// begun and not yet stopped. A line with no span is the whole video
+    /// and covers every place in it.
+    static func part(from start: Int?, to end: Int?, covers place: Int?) -> Bool {
+        if samePart(start, place) { return true }
+        let place = place ?? 0
+        guard place >= (start ?? 0) else { return false }
+        return end.map { place < $0 - partSlack } ?? true
+    }
+
     /// The part of a video a song is, as a person reads it: 「4:58부터」,
     /// 「4:58–6:10」, 「6:10까지」; nil for the whole of it.
     static func spanText(start: Int?, end: Int?) -> String? {

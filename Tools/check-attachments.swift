@@ -11,7 +11,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/attachmentscheck \
-//          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift Tools/check-attachments.swift
+//          Sources/API/YouTubeID.swift Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift Tools/check-attachments.swift
 //      /tmp/attachmentscheck
 //
 

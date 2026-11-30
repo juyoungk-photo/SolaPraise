@@ -14,7 +14,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/tidycheck \
-//          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
+//          Sources/API/YouTubeID.swift Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
 //          Tools/check-sheet-tidy.swift
 //      /tmp/tidycheck
 //

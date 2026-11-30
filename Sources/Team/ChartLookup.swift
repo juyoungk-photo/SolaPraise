@@ -45,8 +45,7 @@ enum ChartLookup {
         // list showed every copy — the same chart, over and over.
         for service in services {
             let songs = team.plan(for: service).filter { $0.kind == .song }
-            guard let song = songs.first(where: { videoId != nil && $0.videoId == videoId })
-                    ?? songs.first(where: { PlanSongTitle.sameSong($0.title, title) }) else { continue }
+            guard let song = songs.line(videoId: videoId, title: title) else { continue }
             let before = out.count
             for file in team.attachments(for: service, song: song.title).reversed() {
                 add(ScoreStandItem(attachment: file, song: song.title, teamKey: nil))

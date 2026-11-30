@@ -53,7 +53,7 @@ struct QueueManageSheet: View {
                 Section {
                     ForEach(Array(lines.enumerated()), id: \.element.id) { position, line in
                         HStack(spacing: 10) {
-                            if line.video.id == host.current?.id {
+                            if line.video.partId == host.current?.partId {
                                 Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint).frame(width: 22)
                             } else {
                                 Text("\(position + 1)").monospacedDigit().foregroundStyle(.secondary).frame(width: 22)

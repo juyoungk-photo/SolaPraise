@@ -12,7 +12,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/titletidy \
-//          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift Sources/Feed/SongSearchSuggestions.swift \
+//          Sources/API/YouTubeID.swift Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift Sources/Feed/SongSearchSuggestions.swift \
 //          Sources/Feed/PlanSongTitle.swift Sources/Team/SongTitleTidy.swift \
 //          Tools/check-song-title-tidy.swift
 //      /tmp/titletidy

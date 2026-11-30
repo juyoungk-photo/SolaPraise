@@ -482,6 +482,28 @@ final class PlayerCoordinator: NSObject, ObservableObject {
     ///   was left. Nil for where the song itself begins (startOf).
     func load(videoId: String, start: Double? = nil) {
         let start = start ?? startOf?(videoId) ?? 0
+        // The next song is in the video already playing — two songs of a
+        // medley, each a line of a 순서, or the same song gone back to.
+        // The video is not loaded again: where the next begins where
+        // this one stopped it simply plays on, as the medley was sung;
+        // else it moves there. Only a video that is playing or paused —
+        // one that failed, or ended, is loaded afresh below.
+        if videoId == loadedVideoId, documentReady, isReady, !didEnd, errorMessage == nil,
+           state == .playing || state == .buffering || state == .paused {
+            #if DEBUG
+            print("[FocusPlayer] same video \(videoId): on from \(Int(start))s, at \(Int(currentTime))s")
+            #endif
+            reportLeaving()
+            passedSongEnd = false
+            loopStart = nil
+            loopEnd = nil
+            if abs(currentTime - start) > 3 {
+                currentTime = start
+                run("player.seekTo(\(start), true);")
+            }
+            play()
+            return
+        }
         passedSongEnd = false
         #if DEBUG
         if start > 0 { print("[FocusPlayer] load \(videoId) from \(Int(start))s (page ready: \(documentReady))") }

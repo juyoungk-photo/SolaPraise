@@ -11,7 +11,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/rostermessage \
-//          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift Sources/Team/RosterMessage.swift \
+//          Sources/API/YouTubeID.swift Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift Sources/Team/RosterMessage.swift \
 //          Tools/check-roster-message.swift
 //      /tmp/rostermessage
 //

@@ -156,7 +156,7 @@ struct AddPlanItemSheet: View {
             Section {
                 ForEach(last.songs) { song in
                     let already = here.contains {
-                        (song.videoId != nil && $0.videoId == song.videoId) || PlanSongTitle.sameSong($0.title, song.title)
+                        $0.covers(song.videoId, from: song.startSeconds) || PlanSongTitle.sameSong($0.title, song.title)
                     }
                     let ticked = carried.contains { $0.id == song.id }
                     Button {
@@ -257,7 +257,7 @@ struct AddPlanItemSheet: View {
     /// by title for one with none.
     private func alreadyHere(_ name: String) -> PlanItem? {
         team.plan(for: service).first { line in
-            line.kind == .song && ((picked?.videoId).map { line.videoId == $0 } ?? false
+            line.kind == .song && (line.covers(picked?.videoId, from: picked?.startSeconds)
                 || PlanSongTitle.sameSong(line.title, name))
         }
     }

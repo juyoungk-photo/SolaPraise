@@ -15,7 +15,7 @@
 //
 //  Run:
 //      swiftc -O -o /tmp/layoutcheck \
-//          Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
+//          Sources/API/YouTubeID.swift Sources/Team/TeamSheet.swift Sources/Team/SheetTidy.swift \
 //          Tools/check-sheet-layout.swift
 //      /tmp/layoutcheck
 //

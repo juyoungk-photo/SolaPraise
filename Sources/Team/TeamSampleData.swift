@@ -141,6 +141,19 @@ enum TeamSampleData {
                      url: watch("0FM4gDmnPrk"), notes: nil, row: 7)
         ]
 
+        // Two songs out of one video, each its own line with its own part
+        // of it (-uiTestSampleMedley N): what a medley or a whole service
+        // recording gives a 순서.
+        if let at = DebugHarness.sampleMedley {
+            let video = "9ypxWDqUNL4", n = abs(at)
+            let first = PlanItem(order: 2, kind: .song, title: "주 내 아버지", minutes: 5, person: "주영", key: "G",
+                                 url: YouTubeID.watchURL(video, start: nil, end: n), notes: nil, row: 3)
+            let second = PlanItem(order: 3, kind: .song, title: "아 하나님의 은혜로", minutes: 2, person: "주영", key: "A",
+                                  url: YouTubeID.watchURL(video, start: n, end: at < 0 ? 2 * n : nil), notes: nil, row: 4)
+            plan.replaceSubrange(1...2, with: at < 0 ? [second, first] : [first, second])
+            for index in plan.indices { plan[index].order = index + 1 }
+        }
+
         // With a sample 콘티 file, a 순서 whose songs are the charts in it.
         if DebugHarness.sampleContiPath != nil {
             plan = [

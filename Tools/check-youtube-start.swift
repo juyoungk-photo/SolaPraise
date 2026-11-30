@@ -89,6 +89,31 @@ struct CheckYouTubeStart {
         expect(YouTubeID.spanText(start: nil, end: nil), nil, "the whole video: nothing to say")
         expect(YouTubeID.spanText(start: 0, end: nil), nil, "zero is the whole video")
 
+        // Parts of one video: two songs of a medley are two parts, and a
+        // line with no span is the whole of it.
+        expect(YouTubeID.samePart(298, 297), true, "a link's 298 and a list's 04:57")
+        expect(YouTubeID.samePart(nil, 0), true, "no start is the start")
+        expect(YouTubeID.samePart(nil, 8), true, "a few seconds in is still the start")
+        expect(YouTubeID.samePart(nil, 297), false, "the second song is not the first")
+        expect(YouTubeID.samePart(297, 750), false, "nor the third the second")
+        // The whole video has every place in it.
+        expect(YouTubeID.part(from: nil, to: nil, covers: 298), true, "the whole video covers the second song")
+        expect(YouTubeID.part(from: nil, to: nil, covers: nil), true, "…and its own start")
+        // The first song, to 4:57.
+        expect(YouTubeID.part(from: nil, to: 297, covers: nil), true, "the first song is the first song")
+        expect(YouTubeID.part(from: nil, to: 297, covers: 120), true, "from inside it")
+        expect(YouTubeID.part(from: nil, to: 297, covers: 297), false, "the second song is not in the first")
+        expect(YouTubeID.part(from: nil, to: 297, covers: 298), false, "…by a shared link either")
+        expect(YouTubeID.part(from: nil, to: 297, covers: 292), false, "…nor a moment before it")
+        // The second, from 4:57 on.
+        expect(YouTubeID.part(from: 297, to: nil, covers: 298), true, "the second song is the second")
+        expect(YouTubeID.part(from: 297, to: nil, covers: 292), true, "a link a moment before it")
+        expect(YouTubeID.part(from: 297, to: nil, covers: 350), true, "from inside the second")
+        expect(YouTubeID.part(from: 297, to: nil, covers: nil), false, "the first song is not in the second")
+        expect(YouTubeID.part(from: 297, to: 600, covers: 750), false, "past its end")
+        // A song begun after its intro is the same song.
+        expect(YouTubeID.part(from: nil, to: nil, covers: 30), true, "past the intro of a whole video")
+
         // As a person types it, in 곡 정보.
         expect(YouTubeID.typedClock("4:58"), 298, "typed minutes and seconds")
         expect(YouTubeID.typedClock(" 4:58 "), 298, "typed with spaces")
