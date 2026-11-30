@@ -603,12 +603,26 @@ struct WorshipFeedView: View {
 
     /// The worship playlists, the team's 콘티 playlist first
     /// (pinnedPlaylists): two to a row where there is the width.
+    ///
+    /// Said to be YouTube's (user, 2026-11-29: 「YouTube에서 관리되는
+    /// 재생목록임을 알리자」): 예배별 찬양 just above looks the same and is
+    /// the app's own, made of the 순서 — a song is put into or taken out
+    /// of these on YouTube, not here.
     @ViewBuilder
     private var playlistList: some View {
         let lists = pinnedPlaylists
         if !lists.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                headLabel("재생목록", "list.bullet")
+                Label {
+                    Text("YouTube 재생목록")
+                } icon: {
+                    // YouTube's mark as nearly as a system symbol draws it.
+                    Image(systemName: "play.rectangle.fill").foregroundStyle(.red)
+                }
+                .font(.dense(.footnote).weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.top, 8)
+                .accessibilityLabel("YouTube 재생목록, YouTube에서 관리하는 목록")
                 if sizeClass == .regular {
                     ForEach(Array(stride(from: 0, to: lists.count, by: 2)), id: \.self) { at in
                         HStack(alignment: .top, spacing: 28) {
@@ -641,8 +655,9 @@ struct WorshipFeedView: View {
             + team.services.filter(\.isPast).sorted { $0.date > $1.date }.compactMap(set)
     }
 
-    /// How many services' sets show before 「더 보기」.
-    private static let setsShown = 5
+    /// How many services' sets show before 「더 보기」: four are the month
+    /// (user, 2026-11-29: 「4개 row만 있어도 되고, 나머지는 더 보기」).
+    private static let setsShown = 4
 
     /// 예배별 찬양: a service's songs in the order of its 순서, as one
     /// queue — the app's own playlist of that service, each song from

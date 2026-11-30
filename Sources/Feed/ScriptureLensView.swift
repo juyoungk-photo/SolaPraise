@@ -56,8 +56,14 @@ struct ScriptureLensView: View {
                 }
             }
 
-            playBar(count: playable.count, total: songs.count) { onPlay(playable) }
-                .padding(.horizontal, 16)
+            // Only of a book or a chapter picked. Over every passage at
+            // once — 「말씀으로 만든 찬양 이어 듣기」, 440 songs from Genesis
+            // on — it was a queue nobody chooses (user, 2026-11-29:
+            // 「필요없는 기능. 없애」).
+            if book != nil {
+                playBar(count: playable.count, total: songs.count) { onPlay(playable) }
+                    .padding(.horizontal, 16)
+            }
 
             if songs.isEmpty {
                 Text("이 빌드의 찬양집에는 말씀이 적힌 곡이 없습니다.")
@@ -155,10 +161,10 @@ struct ScriptureLensView: View {
         .disabled(count == 0)
     }
 
-    /// 「시편 18편의 찬양 이어 듣기」, 「시편의 찬양…」, 「말씀으로 만든 찬양…」.
+    /// 「시편 18편의 찬양 이어 듣기」, 「시편의 찬양…」.
     private var title: String {
         guard let book, let name = scripture.books.first(where: { $0.code == book })?.name else {
-            return "말씀으로 만든 찬양 이어 듣기"
+            return "찬양 이어 듣기"
         }
         guard let chapter else { return "\(name)의 찬양 이어 듣기" }
         return "\(name) \(chapter)\(book == "PSA" ? "편" : "장")의 찬양 이어 듣기"
