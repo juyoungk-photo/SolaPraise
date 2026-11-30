@@ -9,7 +9,7 @@
 //  Two ways in, one chip row:
 //  • 「흐름」 — a pad between two axes picked from 시대, 고백·선포, 익숙함,
 //    화성, 자리 (CatalogSpace). A dot on the pad is where to look; the
-//    knobs below — 주제, 말씀, 키, 함께 부름, 같은 사람 — say what joins
+//    knobs below — 주제, 말씀, 키, 같은 콘티, 작곡가·앨범 — say what joins
 //    one song to the next, and the flow from the dot is drawn on the pad
 //    and listed with the reason for each join. Move the dot or a knob and
 //    the flow changes, as a drum pad's dot changes the beat. A song in the
@@ -173,9 +173,12 @@ struct CatalogLensView: View {
         let items: [(id: String, title: String)] = [("all", "전체")]
             + (catalog == nil ? [] : [("hymns", "찬송가"), ("teams", "팀 앨범")] + books.map { ($0.id, $0.name) })
             + [("flow", "흐름")]
+        // The lens is no beta any more; the flow in it still is (user,
+        // 2026-11-29) — kept only if it proves useful, and said beside
+        // its name.
         let content = ForEach(items, id: \.id) { item in
             chip(item.title, symbol: item.id == "flow" ? "point.3.connected.trianglepath.dotted" : nil,
-                 on: mode == item.id) { mode = item.id }
+                 beta: item.id == "flow", on: mode == item.id) { mode = item.id }
         }
         return Group {
             if sizeClass == .regular {
@@ -188,11 +191,13 @@ struct CatalogLensView: View {
         }
     }
 
-    private func chip(_ title: String, symbol: String? = nil, on: Bool, tap: @escaping () -> Void) -> some View {
+    private func chip(_ title: String, symbol: String? = nil, beta: Bool = false, on: Bool,
+                      tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
             HStack(spacing: 4) {
                 if let symbol { Image(systemName: symbol).font(.dense(.caption2)) }
                 Text(title).font(.dense(.caption).weight(.medium))
+                if beta { BetaChip() }
             }
             .foregroundStyle(on ? Color.white : Color.primary)
             .padding(.horizontal, 10)
@@ -460,27 +465,27 @@ struct CatalogLensView: View {
     /// A flow that changes on its way (user, 2026-11-29): a second dot to
     /// walk to — 고전 to 모던, 선포 to 임재 — and a theme for each half,
     /// 경배 and then 성령. With neither it is the six nearest the dot, as
-    /// it was. Wraps, so the three fit an iPhone's width or take two lines.
+    /// it was.
+    ///
+    /// The second dot is a switch, drawn as one: as a chip beside the two
+    /// theme menus it read as a third thing to pick from, not as something
+    /// turned on and off (user, 2026-11-29: 「끄고 켜는 건지 몰랐어」).
     private var shape: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("흐름의 변화")
                 .font(.dense(.caption).weight(.semibold))
                 .foregroundStyle(.secondary)
+            Toggle(isOn: Binding(get: { journey }, set: { on in
+                journey = on
+                avoiding = []
+                recompute()
+            })) {
+                Label("도착점 두기", systemImage: "smallcircle.filled.circle")
+                    .font(.dense(.subheadline))
+            }
+            .tint(.accentColor)
+            .accessibilityHint("흐름이 점에서 도착점으로 옮겨 갑니다")
             ChipFlow(spacing: 6, lineSpacing: 6) {
-                Button {
-                    journey.toggle()
-                    avoiding = []
-                    recompute()
-                } label: {
-                    Label("도착점", systemImage: journey ? "smallcircle.filled.circle.fill" : "smallcircle.filled.circle")
-                        .font(.dense(.subheadline).weight(journey ? .semibold : .regular))
-                        .foregroundStyle(journey ? Color.white : Color.primary)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Capsule().fill(journey ? Color.accentColor : Color(.secondarySystemBackground)))
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(journey ? .isSelected : [])
-                .accessibilityHint("흐름이 점에서 도착점으로 옮겨 갑니다")
                 themeMenu("앞 주제", picked: turnFrom) { turnFrom = $0 }
                 Image(systemName: "arrow.right")
                     .font(.dense(.caption).weight(.bold)).foregroundStyle(.tertiary)
@@ -516,16 +521,23 @@ struct CatalogLensView: View {
 
     // MARK: The knobs
 
+    /// One list under one name (user, 2026-11-29): five ways two songs
+    /// join, and 「많이 부름」, which is not a join but which songs come up
+    /// at all — most of a songbook is sung by no one, and a song the
+    /// congregation knows is good to sing again. It had a heading of its
+    /// own, 「고르는 곡」, that made one knob look like another kind of
+    /// thing; to the person turning them they are all what the next song
+    /// is chosen by.
     private var knobs: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("이어지는 이유")
+            Text("다음 곡을 고르는 기준")
                 .font(.dense(.caption).weight(.semibold))
                 .foregroundStyle(.secondary)
             ForEach(CatalogSpace.Link.allCases) { link in
                 HStack(spacing: 8) {
                     Label(link.title, systemImage: link.symbol)
                         .font(.dense(.caption))
-                        .frame(width: 92, alignment: .leading)
+                        .frame(width: Self.knobLabel, alignment: .leading)
                     Slider(value: Binding(get: { weightsShown[link] ?? 0 },
                                           set: { weightsShown[link] = $0 }),
                            in: 0...1) { editing in
@@ -541,17 +553,10 @@ struct CatalogLensView: View {
                 }
                 .frame(height: 30)
             }
-            // Not a reason two songs join but which songs come up at all:
-            // most of a songbook is sung by no one, and a song the
-            // congregation knows is good to sing again (user, 2026-11-29).
-            Text("고르는 곡")
-                .font(.dense(.caption).weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.top, 6)
             HStack(spacing: 8) {
                 Label("많이 부름", systemImage: "person.3.sequence")
                     .font(.dense(.caption))
-                    .frame(width: 92, alignment: .leading)
+                    .frame(width: Self.knobLabel, alignment: .leading)
                 Slider(value: $useShown, in: 0...1) { editing in
                     guard !editing else { return }
                     use = useShown
@@ -567,6 +572,9 @@ struct CatalogLensView: View {
             .frame(height: 30)
         }
     }
+
+    /// Wide enough for the longest knob's name, 「작곡가·앨범」.
+    private static let knobLabel: CGFloat = 104
 
     private func level(_ value: Double) -> String {
         value < 0.05 ? "끔" : value < 0.4 ? "약" : value < 0.75 ? "중" : "강"
@@ -620,8 +628,8 @@ struct CatalogLensView: View {
                 }
             }
             Text((anchor == nil
-                  ? (journey ? "점에서 도착점으로 옮겨 가며, 켠 이유로 이어지는 곡을 골랐습니다. 점을 옮기거나 이유를 바꾸면 흐름이 바뀝니다."
-                             : "지도의 점 가까이에서, 켠 이유로 이어지는 곡을 골랐습니다. 점을 옮기거나 이유를 바꾸면 흐름이 바뀝니다.")
+                  ? (journey ? "점에서 도착점으로 옮겨 가며, 켠 기준으로 이어지는 곡을 골랐습니다. 점을 옮기거나 기준을 바꾸면 흐름이 바뀝니다."
+                             : "지도의 점 가까이에서, 켠 기준으로 이어지는 곡을 골랐습니다. 점을 옮기거나 기준을 바꾸면 흐름이 바뀝니다.")
                   : "고른 곡에서 시작한 흐름입니다. 점을 옮기면 다시 점에서 시작합니다.")
                  + (use >= 0.05 ? " 많이 부름: 여러 팀과 우리 팀이 자주 부른 곡이 먼저 나옵니다 — 부르지 않은 곡도 빠지지는 않습니다." : ""))
                 .font(.dense(.caption))
@@ -632,9 +640,10 @@ struct CatalogLensView: View {
 
     /// Between two songs: why the second follows, and how the key moves.
     private func join(_ step: CatalogSpace.Step, turns: Bool) -> some View {
+        // The knob is 「작곡가·앨범」; a join says which of the two it was.
         let parts = step.reasons.filter { $0.link != .key }.map { reason in
-            reason.link == .people && reason.text == CatalogSpace.sameAlbum
-                ? reason.text : "\(reason.link.title) · \(reason.text)"
+            guard reason.link == .people else { return "\(reason.link.title) · \(reason.text)" }
+            return reason.text == CatalogSpace.sameAlbum ? reason.text : "\(CatalogSpace.sameWriter) · \(reason.text)"
         }
         // Where the flow turns from its first theme to its second.
         let turning: String? = {

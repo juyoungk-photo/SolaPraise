@@ -12,7 +12,7 @@
 //  angles, and connection that is not one fixed value but turned by a few
 //  knobs: like a drum pad where a dot between 단순–복잡 and another axis
 //  gives a different beat, a dot here gives a different flow of songs, and
-//  the knobs — 주제, 말씀, 키, 함께 부름, 같은 사람 — say what joins one
+//  the knobs — 주제, 말씀, 키, 같은 콘티, 작곡가·앨범 — say what joins one
 //  song to the next. All to keep finding songs and to lead a 예배.
 //
 //  A flow may also have somewhere to go (user, 2026-11-29): the six
@@ -107,13 +107,21 @@ struct CatalogSpace {
         case theme, scripture, key, together, people
         var id: String { rawValue }
 
+        /// The knob's name, and what a join by it is called.
+        ///
+        /// `together` was 「함께 부름」 and `people` 「같은 사람」, and neither
+        /// said what it was (user, 2026-11-29: 「이게 무슨 뜻?」, 「같은 팀이
+        /// 불렀다는 뜻이야?」). `together`: the two were in one 콘티 — the
+        /// team's own 순서, another team's set, a medley. `people`: one
+        /// person wrote both, or else both are on one album; nothing to do
+        /// with who sang them.
         var title: String {
             switch self {
             case .theme: return "주제"
             case .scripture: return "말씀"
             case .key: return "키"
-            case .together: return "함께 부름"
-            case .people: return "같은 사람"
+            case .together: return "같은 콘티"
+            case .people: return "작곡가·앨범"
             }
         }
 
@@ -122,14 +130,16 @@ struct CatalogSpace {
             case .theme: return "tag"
             case .scripture: return "text.book.closed"
             case .key: return "music.quarternote.3"
-            case .together: return "person.3"
+            case .together: return "music.note.list"
             case .people: return "person.crop.square"
             }
         }
     }
 
-    /// What a 같은 사람 join says when the two share an album, not a writer.
+    /// What a 작곡가·앨범 join says when the two share an album, not a writer.
     static let sameAlbum = "같은 앨범"
+    /// …and what stands before the writer's name when they share one.
+    static let sameWriter = "같은 작곡가"
 
     /// One reason two songs follow each other, and how strongly (0…1).
     struct Reason: Equatable {
