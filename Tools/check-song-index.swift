@@ -515,6 +515,30 @@ enum CheckSongIndex {
             SongIndex.Video(videoId: "c", title: "고요한 들판 | 어느 팀", channel: "어느 팀", isSong: false, isClip: true)])
         expect(unknownClip.entries.isEmpty, "with nothing to know the song by, a clip is no song")
 
+        // MARK: A namesake on one channel (SongCatalog.isAnother)
+
+        // Two songs of one title: on the channel said to hold the other,
+        // the title is not this song's — a video, a medley's part, a clip.
+        let namesakes: [SongIndex.Video] = [
+            .init(videoId: "own", title: "먼 길 | 어느 팀", channel: "어느 팀", channelId: "UCown", published: clipDay(1)),
+            .init(videoId: "theirs", title: "먼 길 - 다른 이", channel: "다른 이", channelId: "UCother", published: clipDay(2)),
+            .init(videoId: "theirs-medley", title: "먼 길 + 푸른 언덕 | 다른 이", channel: "다른 이", channelId: "UCother", published: clipDay(3)),
+            .init(videoId: "theirs-clip", title: "먼 길 #shorts", channel: "다른 이", channelId: "UCother",
+                  published: clipDay(4), isSong: false, isClip: true),
+            .init(videoId: "theirs-named", title: "먼 길 (다시 부름) - 다른 이", channel: "다른 이", channelId: "UCother",
+                  published: clipDay(5), chosenTitle: "먼 길")
+        ]
+        let told = SongIndex.build(services: [], videos: namesakes, isKnownSong: { $0 == "먼 길" },
+                                    isAnother: { $0 == "먼 길" && $1 == "UCother" })
+        expect(told.entry(titled: "먼 길")?.videos == ["theirs-named", "own"],
+               "a namesake's videos on its channel are not the song's — but one someone named is: \(told.entry(titled: "먼 길")?.videos ?? [])")
+        expect(told.entry(titled: "푸른 언덕")?.videos == ["theirs-medley"] && !told.sets.contains { $0.videoId == "theirs-medley" },
+               "the other song of its medley keeps the video; a medley with a namesake is no set of the two")
+        expect(!told.standIns.contains("theirs-clip"), "a namesake's clip stands in for nothing")
+        let unsaid = SongIndex.build(services: [], videos: namesakes, isKnownSong: { $0 == "먼 길" })
+        expect(Set(unsaid.entry(titled: "먼 길")?.videos ?? []) == ["own", "theirs", "theirs-medley", "theirs-named"],
+               "(with nothing said, a title is one song wherever it is: \(unsaid.entry(titled: "먼 길")?.videos ?? []))")
+
         // MARK: Where a video stands in the 최신 list
 
         expect(SongIndex.feedPlace(entry: "새벽의노래", hasIndex: true, isSet: false, title: "새벽의 노래", channel: nil)

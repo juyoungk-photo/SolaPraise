@@ -97,7 +97,8 @@ enum CheckSongCatalog {
       {"id":"c0014","title":"빛의 노래","english":["Song Of Light"],"ccli":1234567,"themes":["Easter","Praise"],
        "by":["Ann Roe","Jane Doe"],"knownBy":"Jane Doe","refs":[{"src":"p","id":42}],"charts":[]},
       {"id":"c0015","title":"다른 빛 노래","english":["Light Song (Live)"],"ccli":1234567,"charts":[]},
-      {"id":"c0016","title":"Evening Light","charts":[{"src":"b","post":14}]}
+      {"id":"c0016","title":"Evening Light","charts":[{"src":"b","post":14}]},
+      {"id":"c0017","title":"먼 길","variants":["먼 길을 걸어"],"apart":["UCother"],"charts":[{"src":"b","post":15}]}
      ],
      "aliases":{"c0099":"c0013"}}
     """#
@@ -145,6 +146,12 @@ enum CheckSongCatalog {
                "a clip's caption in English is not the Korean song known by that name in English")
         expect(catalog.knowsClip("Evening Light") && !catalog.knowsClip("Evening"),
                "…but is a song titled so in English")
+        // A namesake: on one channel the title is another song's.
+        expect(catalog.isAnother(title: "먼 길", channel: "UCother") && catalog.isAnother(title: " 먼길을 걸어 ", channel: "UCother"),
+               "a title, or a second title, that on one channel is another song")
+        expect(!catalog.isAnother(title: "먼 길", channel: "UCown") && !catalog.isAnother(title: "먼 길", channel: nil)
+                && !catalog.isAnother(title: "새벽 별 노래", channel: "UCother") && id("먼 길") == "c0017",
+               "…and on any other channel, or of any other title, is the catalog's song")
         // Search, for a person choosing: near titles welcome, best first.
         func found(_ text: String) -> [String] { catalog.search(text).map(\.id) }
         expect(found("승리의 깃발").prefix(2) == ["c0004", "c0005"], "search: the whole title, then a longer one")

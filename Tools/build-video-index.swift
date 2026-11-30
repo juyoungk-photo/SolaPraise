@@ -180,7 +180,8 @@ enum BuildVideoIndex {
                             isSong: FeedFilter.isSongLength(seconds: upload.seconds, title: upload.title),
                             isClip: FeedFilter.isSongClip(seconds: upload.seconds, title: upload.title))
         }
-        let built = SongIndex.build(services: [], videos: inputs, isKnownSong: { catalog.knowsClip($0) })
+        let built = SongIndex.build(services: [], videos: inputs, isKnownSong: { catalog.knowsClip($0) },
+                                    isAnother: { catalog.isAnother(title: $0, channel: $1) })
 
         var videoPlace: [String: Int] = [:]
         var videos: [[Any]] = []

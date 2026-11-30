@@ -264,6 +264,12 @@ struct SongCatalog {
         /// never a reason two songs are one (build-song-catalog.py
         /// attach_videos).
         let videos: [String]?
+        /// Channels (by id) on which this title is another song's: two
+        /// songs go by one title, and everything here joins a video to a
+        /// song by its title alone. Judged one by one, where the catalog
+        /// is built (build-song-catalog.py apply_apart) — nothing in a
+        /// title tells a cover from a namesake. See `isAnother`.
+        let apart: [String]?
         /// The CCLI song number: one original, whatever it is called here.
         let ccli: Int?
         /// What the hymnal or a publisher files it under: 「송영」「Easter」.
@@ -313,6 +319,9 @@ struct SongCatalog {
     /// everyone credited with a song. A title that is one of these is a
     /// person's name on a video, not a song (knows).
     private let people: Set<String>
+    /// A channel's id → the titles, normalised, that on that channel are
+    /// another song than the catalog's (Song.apart). A handful.
+    private let apart: [String: Set<String>]
 
     init(data: Data) throws {
         let file = try JSONDecoder().decode(File.self, from: data)
@@ -343,6 +352,29 @@ struct SongCatalog {
             for person in (song.by ?? []) + (song.translated ?? []) { named.insert(Self.key(person)) }
         }
         people = named
+        var others: [String: Set<String>] = [:]
+        for song in file.songs {
+            for channel in song.apart ?? [] {
+                for name in [song.title] + (song.variants ?? []) { others[channel, default: []].insert(Self.key(name)) }
+            }
+        }
+        apart = others
+    }
+
+    /// Whether a title, on this channel, is another song than the one
+    /// the catalog has by it: its videos there are not this song's.
+    ///
+    /// A team's own song had four videos of a namesake — another writer's
+    /// song of the same one word, on that writer's channel — among its
+    /// versions: played from its page and in the team's 이어 듣기 (user,
+    /// 2026-11-30). The catalog knows one song by the title, so the other
+    /// is not read as a song at all there; its videos stay videos.
+    ///
+    /// Asked of every title of every video (SongIndex.build): the channel
+    /// first, so that for all but a few channels nothing is read.
+    func isAnother(title: String, channel: String?) -> Bool {
+        guard let channel, let titles = apart[channel] else { return false }
+        return titles.contains(Self.key(title))
     }
 
     static let resource = "song-catalog"

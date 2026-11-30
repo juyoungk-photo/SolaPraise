@@ -2768,6 +2768,128 @@ def attach_videos(catalog, section):
     return counts
 
 
+# ---------------------------------------------------------------------------
+# Two songs of one title. Everything joins a video to a song by its title
+# — the app on a device as much as this builder — so a team's own song
+# had, among its versions, four videos of another writer's song of the
+# same one word, from that writer's channel (user, 2026-11-30).
+#
+# Nothing in a title tells a namesake from a cover: 「가나다 노래 - 홍길동
+# (원곡 김철수)」 is said of both. So it is judged, one title on one
+# channel at a time, and kept beside the config (same-title-judged.jsonl:
+# title, channel id, another true or false, why, when, by whom):
+#   • judged another: the catalog's song says so (`apart`: the channel's
+#     id), and a video of that title on that channel is read as no video
+#     of it — where the channels' videos are read (build-video-index.swift)
+#     and on a device (SongCatalog.isAnother);
+#   • not yet judged: where a video's title names an original or a writer
+#     the catalog does not know the song by, it is written out to be
+#     judged (same-title-candidates.jsonl).
+# The other song is not made a song here: the catalog knows one song by a
+# title, and its videos stay videos.
+
+TITLE_JUDGED = "catalog/same-title-judged.jsonl"
+TITLE_ASK = "catalog/same-title-candidates.jsonl"
+CLAIM_NAME = r"(?<![가-힣])[가-힣]{2,4}|[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ. ]{2,24}?"
+CLAIM_ORIGINAL = re.compile(r"원곡자?\s*[-:–]?\s*([^,()\[\]|/]{2,20})")
+CLAIM_IS_ORIGINAL = re.compile(r"(" + CLAIM_NAME + r")\s*(?:목사님?|전도사|간사)?\s*\(\s*원곡자\s*\)")
+CLAIM_BEFORE = re.compile(r"(" + CLAIM_NAME + r")\s*(?:목사님?|전도사|간사)?\s*[\(,]?\s*(?:작사|작곡)")
+CLAIM_AFTER = re.compile(r"(?:작사|작곡)[가자]?\s*[:：/]?\s*(?:작곡[가자]?)?\s*[:：]?\s*"
+                         r"([가-힣]{2,4}(?![가-힣])|[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ. ]{2,24})")
+NOT_A_CLAIM = re.compile(r"작사|작곡|편곡|프로젝트|미상|목사|허락|받|\.\.")
+
+
+def origin_claims(title):
+    """Who a video's title says the song is by or was first sung by:
+    「(원곡- 김철수)」, 「홍길동(작사,작곡가)」, 「작사 작곡 Ann Lee」."""
+    names = []
+    for m in CLAIM_ORIGINAL.finditer(title):
+        names += re.split(r"\s*-\s*", m.group(1))
+    for pattern in (CLAIM_IS_ORIGINAL, CLAIM_BEFORE, CLAIM_AFTER):
+        names += [m.group(1) for m in pattern.finditer(title)]
+    out = []
+    for name in names:
+        name = tidy(re.sub(r"\d+\s*집$", "", tidy(name)))
+        if len(norm(name)) >= 2 and not NOT_A_CLAIM.search(name) and name not in out:
+            out.append(name)
+    return out
+
+
+def load_title_judged(config):
+    path = at(config, config.get("same_titles", {}).get("judged", TITLE_JUDGED))
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def apply_apart(judged, songs, review):
+    """Each title judged another song's on a channel, onto the one song
+    the catalog has by that title. Returns how many."""
+    by_title = defaultdict(dict)
+    for song in songs:
+        song.pop("apart", None)
+        for name in [song["title"]] + song.get("variants", []):
+            by_title[norm(name)][id(song)] = song
+    applied = 0
+    for record in judged:
+        if not record.get("another"):
+            continue
+        hits = list(by_title.get(norm(record["title"]), {}).values())
+        if len(hits) != 1:
+            review.append(f"same title, judged another song on a channel, but {len(hits)} songs go by it: {record['title']}")
+            continue
+        apart = hits[0].setdefault("apart", [])
+        if record["channel"] not in apart:
+            apart.append(record["channel"])
+            applied += 1
+    return applied
+
+
+def same_title_candidates(catalog, section, judged):
+    """Videos whose title names an original or a writer the catalog does
+    not know the song by — a namesake, or a cover: to be judged."""
+    if not section:
+        return []
+    sources = {s["id"]: s.get("name", "") for s in catalog.get("sources", [])}
+    by_id = {song["id"]: song for song in catalog["songs"]}
+    aliases = catalog.get("aliases", {})
+    settled = {(norm(r["title"]), r["channel"]) for r in judged}
+    rows, channels = section["videos"], section["channels"]
+    out, seen = [], set()
+    for row in section["songs"]:
+        sid = row[6] if len(row) > 6 else ""
+        song = by_id.get(sid) or by_id.get(aliases.get(sid, ""))
+        if not song:
+            continue
+        people = song.get("artists", []) + song.get("by", []) + song.get("translated", []) \
+            + [song.get("knownBy") or "", (song.get("origin") or {}).get("artist") or ""] \
+            + [sources.get(r.get("src"), "") for r in song.get("releases", [])] \
+            + [sources.get(a.get("ch"), "") for a in song.get("albums", []) + song.get("sung", [])]
+        people = {norm(p) for p in people if len(norm(p)) >= 2}
+        if not people:
+            continue   # nothing to compare a claim with
+        names = {norm(n) for n in [song["title"]] + song.get("variants", [])}
+        for place in row[5]:
+            if not 0 <= place < len(rows):
+                continue
+            video = rows[place]
+            channel = channels[video[2]]
+            claims = origin_claims(video[1])
+            if not claims or (song["id"], channel[0]) in seen or any((n, channel[0]) in settled for n in names):
+                continue
+            if any(c == p or c in p or p in c for c in map(norm, claims) for p in people):
+                continue
+            # On the channel of someone the song is known by, 「원곡 누구」
+            # is who first sang their own song.
+            if any(p in norm(channel[1]) or norm(channel[1]) in p for p in people):
+                continue
+            seen.add((song["id"], channel[0]))
+            out.append({"title": song["title"], "song": song["id"], "channel": channel[0], "channelName": channel[1],
+                        "video": video[1], "says": claims, "knownBy": sorted(people)[:8]})
+    return out
+
+
 def write_catalog(catalog, out_path):
     # Whole or not at all: the app bundles this file at its next build.
     with open(out_path + ".part", "w", encoding="utf-8") as f:
@@ -3338,6 +3460,8 @@ def cmd_build(config, out_path):
         review.append(f"song info applied: {applied}")
     apply_bible(config, songs, review, resolved_aliases(registry, {s["id"] for s in songs}))
     read_counts = apply_read_themes(config, songs, resolved_aliases(registry, {s["id"] for s in songs}))
+    title_judged = load_title_judged(config)
+    apart = apply_apart(title_judged, songs, review)
     review.append("themes read: " + (", ".join(f"{k} {v}" for k, v in sorted(read_counts.items())) or "none yet"))
 
     sources = []
@@ -3389,6 +3513,17 @@ def cmd_build(config, out_path):
         review.append("videos: " + ", ".join(f"{k} {v}" for k, v in sorted(video_counts.items())))
     else:
         review.append(f"videos: none read yet ({videos_path(config)})")
+    # Namesakes: what was judged, and what a video's title gives cause to ask.
+    title_ask = same_title_candidates(catalog, catalog.get(VIDEOS_KEY), title_judged)
+    ask_titles = at(config, config.get("same_titles", {}).get("ask", TITLE_ASK))
+    with open(ask_titles + ".part", "w", encoding="utf-8") as f:
+        for item in title_ask:
+            f.write(json.dumps(item, ensure_ascii=False) + "\n")
+    os.replace(ask_titles + ".part", ask_titles)
+    review.append(f"same titles: {apart} titles judged another song's on a channel, {len(title_ask)} to judge "
+                  f"({os.path.basename(ask_titles)}: a video names an original or a writer the song is not known by)")
+    for item in title_ask:
+        review.append(f"same title? {item['title']} — {item['channelName']}: {item['video']} (says {', '.join(item['says'])})")
     write_catalog(catalog, out_path)
     with open(ids_path + ".part", "w", encoding="utf-8") as f:
         json.dump(registry, f, ensure_ascii=False, separators=(",", ":"))
@@ -3806,6 +3941,45 @@ def cmd_check_videos():
     text = json.dumps(made, ensure_ascii=False, separators=(",", ":"))
     expect(text.rfind(',"videos":{') > text.rfind('"aliases"') and text.endswith("}}"),
            "written, the list is found from the end of the file")
+    # Namesakes (2026-11-30). Made up.
+    expect(origin_claims("먼 길 - 홍길동, 김영희 (원곡- 김철수)") == ["김철수"]
+           and origin_claims("먼 길 -홍길동(작사,작곡가), 김영희 (원곡- 하나2집)") == ["하나", "홍길동"]
+           and origin_claims("먼 길 (작사 작곡 Ann Lee)") == ["Ann Lee"] and origin_claims("먼 길 | 홍길동 작곡 / 첫 줄") == ["홍길동"]
+           and origin_claims("먼 길 - 홍길동 목사(원곡자), 김영희") == ["홍길동"],
+           f"who a title says the song is by: {origin_claims('먼 길 -홍길동(작사,작곡가), 김영희 (원곡- 하나2집)')}, "
+           f"{origin_claims('먼 길 (작사 작곡 Ann Lee)')}, {origin_claims('먼 길 - 홍길동 목사(원곡자), 김영희')}")
+    expect(origin_claims("먼 길 (우리 팀 자작곡) - 어느 팀") == [] and origin_claims("[작곡가프로젝트] 먼 길") == []
+           and origin_claims("먼 길 [새 버전] (원곡자 허락받음...)") == [] and origin_claims("먼 길 | 어느 팀") == [],
+           f"…and where it names nobody: {origin_claims('[작곡가프로젝트] 먼 길')}, {origin_claims('먼 길 [새 버전] (원곡자 허락받음...)')}")
+    named = {"version": 1, "made": "2026-01-01", "sources": [{"id": "d1", "kind": "discography", "name": "가나워십"}],
+             "songs": [{"id": "c0001", "title": "먼 길", "variants": ["먼 길을 걸어"], "releases": [{"src": "d1", "album": "첫"}], "charts": []},
+                       {"id": "c0002", "title": "푸른 언덕", "by": ["김철수"], "charts": []},
+                       {"id": "c0003", "title": "이름 없는 노래", "charts": []},
+                       {"id": "c0004", "title": "같은 제목", "charts": []}, {"id": "c0005", "title": "같은 제목", "charts": []}]}
+    said = {"channels": [["UC1", "가나워십"], ["UC2", "홍길동"]],
+            "videos": [["a", "먼 길 | 가나워십", 0, "2026-01-01", 240], ["b", "먼 길 - 홍길동(작사,작곡가)", 1, "2026-02-01", 240],
+                       ["c", "먼 길 - 김영희 (원곡- 김철수)", 1, "2026-03-01", 240], ["d", "푸른 언덕 (원곡- 김철수)", 1, "2026-03-02", 240],
+                       ["e", "이름 없는 노래 (원곡- 김철수)", 1, "2026-03-03", 240],
+                       ["f", "먼 길 (원곡- 박영수)", 0, "2026-03-04", 240]],
+            "songs": [["먼길", "먼 길", 0, "", [], [0, 1, 2, 5], "c0001"], ["푸른언덕", "푸른 언덕", 0, "", [], [3], "c0002"],
+                      ["이름없는노래", "이름 없는 노래", 0, "", [], [4], "c0003"]]}
+    asks = same_title_candidates(named, said, [])
+    expect([(a["song"], a["channel"], a["says"]) for a in asks] == [("c0001", "UC2", ["홍길동"])],
+           f"to judge: a title that names someone the song is not known by — once a channel; not one that names its own "
+           f"writer, nor one on the channel of the team it is known by, nor a song nobody is known for: {[(a['song'], a['channel'], a['says']) for a in asks]}")
+    for verdict in (True, False):
+        judged = [{"title": "먼 길을 걸어", "channel": "UC2", "another": verdict}]
+        expect(same_title_candidates(named, said, judged) == [], "judged either way, it is not asked again")
+    notes = []
+    count = apply_apart([{"title": "먼길", "channel": "UC2", "another": True}, {"title": "먼 길", "channel": "UC2", "another": True},
+                         {"title": "푸른 언덕", "channel": "UC2", "another": False},
+                         {"title": "같은 제목", "channel": "UC2", "another": True}], named["songs"], notes)
+    expect(count == 1 and named["songs"][0].get("apart") == ["UC2"] and all("apart" not in s for s in named["songs"][1:]),
+           f"judged another: the one song of that title says which channel, once; judged the same says nothing: "
+           f"{[s.get('apart') for s in named['songs']]}")
+    expect(len(notes) == 1 and "2 songs" in notes[0], f"a title two songs go by is said, and marks neither: {notes}")
+    apply_apart([], named["songs"], [])
+    expect(all("apart" not in s for s in named["songs"]), "a judgement taken back is taken off the song")
     again = attach_videos(made, {**section, "songs": section["songs"][:1]})
     expect({s["id"]: s.get("videos") for s in made["songs"]} == {"c0001": ["v2", "v1", "v7"], "c0002": None, "c0003": None}
            and again["songs with videos"] == 1, "put in again, the videos are these and not the last ones too")

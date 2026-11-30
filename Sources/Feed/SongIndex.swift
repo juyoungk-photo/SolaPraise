@@ -528,8 +528,12 @@ enum SongIndex {
 
     /// `isKnownSong` says whether a title is a song known apart from the
     /// feed — the song catalog's (SongIndexStore) — for a clip to stand in.
+    /// `isAnother` says whether a title, on a channel (its id), is another
+    /// song than the one known by it (SongCatalog.isAnother): that video
+    /// is then no video of the song — unless someone named it one.
     static func build(notes: [SongNote] = [], services: [Service], videos: [Video],
-                      known: [KnownKey] = [], isKnownSong: (String) -> Bool = { _ in false }) -> Built {
+                      known: [KnownKey] = [], isKnownSong: (String) -> Bool = { _ in false },
+                      isAnother: (String, String?) -> Bool = { _, _ in false }) -> Built {
         var entries: [Entry] = []
         var at: [String: Int] = [:]
 
@@ -646,15 +650,18 @@ enum SongIndex {
             let parts = video.chosenTitle.map { $0.components(separatedBy: " + ") }
                 ?? songParts(video.title, channel: video.channel, published: video.published)
             guard !parts.isEmpty else { return }
+            // A namesake on this channel: not the song this title is.
+            let named = video.chosenTitle != nil
+            func other(_ part: String) -> Bool { !named && isAnother(part, video.channelId) }
             if parts.count > 1 {
-                let ids = parts.compactMap { add($0).map { entries[$0].id } }
+                let ids = parts.compactMap { other($0) ? nil : add($0).map { entries[$0].id } }
                 if Set(ids).count > 1 {
                     sets.append(SungSet(kind: .medley, videoId: video.videoId, channel: video.channel,
                                         date: video.published, songs: ids.map { ($0, nil) }))
                 }
             }
             for part in parts {
-                guard let index = add(part) else { continue }
+                guard !other(part), let index = add(part) else { continue }
                 if !entries[index].videos.contains(video.videoId) { entries[index].videos.append(video.videoId) }
                 // A medley's key, hymn number and description are every
                 // song's; read them for none.
@@ -684,7 +691,7 @@ enum SongIndex {
                 // 「예배 인도 : 누구」「[말씀]」 are in the list too.
                 let parts = songParts(item.title, channel: video.channel)
                 for song in parts {
-                    guard let index = add(song) else { continue }
+                    guard !isAnother(song, video.channelId), let index = add(song) else { continue }
                     if order.last?.id != entries[index].id {
                         order.append((entries[index].id, parts.count == 1 ? item.key.flatMap(SongKey.init) : nil))
                     }
@@ -730,7 +737,7 @@ enum SongIndex {
                 index = named
             } else {
                 let parts = songParts(video.title, channel: video.channel, published: video.published)
-                guard parts.count == 1, let song = parts.first,
+                guard parts.count == 1, let song = parts.first, !isAnother(song, video.channelId),
                       let known = slot(for: song) ?? (isKnownSong(song) ? add(song) : nil),
                       wholeBy[known, default: []].insert(video.channelId ?? video.channel ?? "").inserted
                 else { return }

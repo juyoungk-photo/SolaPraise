@@ -88,7 +88,10 @@ enum CheckIndexMemory {
     /// A catalog of the first few hundred of those songs.
     static func catalog(_ count: Int) -> SongCatalog {
         let songs = (0..<count).map { i in
-            #"{"id":"c\#(i)","title":"\#(song(i * 7))","english":["\#(english[i % english.count]) \#(i)"],"charts":[]}"#
+            // One in twenty a namesake on one channel (Song.apart): asked
+            // of every title that channel has (SongCatalog.isAnother).
+            #"{"id":"c\#(i)","title":"\#(song(i * 7))","english":["\#(english[i % english.count]) \#(i)"],"#
+                + (i % 20 == 0 ? #""apart":["UC0"],"# : "") + #""charts":[]}"#
         }.joined(separator: ",")
         let file = #"{"version":1,"made":"2026-01-01","sources":[],"songs":["# + songs + "]}"
         return try! SongCatalog(data: Data(file.utf8))
@@ -114,7 +117,8 @@ enum CheckIndexMemory {
         // already read; what is measured is joining them.
         let others = joined(count / 2)
         let gauge = MemoryFootprint.Peak(every: 0.01)
-        var built = SongIndex.build(services: [], videos: inputs, isKnownSong: { catalog.knowsClip($0) })
+        var built = SongIndex.build(services: [], videos: inputs, isKnownSong: { catalog.knowsClip($0) },
+                                    isAnother: { catalog.isAnother(title: $0, channel: $1) })
         // As a device joins the catalog's videos to its own songs
         // (SongIndex.Built.add): a row for every song, half of them under
         // a longer title — the ones asked whether the catalog has them
