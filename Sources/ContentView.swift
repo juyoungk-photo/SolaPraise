@@ -339,6 +339,12 @@ struct ContentView: View {
                                                       start: DebugHarness.dockStart)],
                                 purpose: title == nil ? nil : .worship)
                 if let seconds = DebugHarness.sleepSeconds { playerHost.setSleepTimer(after: TimeInterval(seconds)) }
+                if let seconds = DebugHarness.pipAfter {
+                    Task {
+                        try? await Task.sleep(for: .seconds(seconds))
+                        playerHost.dock()
+                    }
+                }
             }
             #endif
         }

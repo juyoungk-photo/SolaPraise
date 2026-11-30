@@ -22,13 +22,19 @@ struct FocusPlayerView: UIViewRepresentable {
 
     /// The web view belongs to the coordinator, so the same document survives
     /// being moved between presentations — full screen, mini player, and back.
-    func makeUIView(context: Context) -> WKWebView {
-        let web = coordinator.hostedWebView()
+    ///
+    /// It is shown inside a holder rather than as the view itself: when the
+    /// app is left with a song playing, the web view moves into the floating
+    /// window and back (LeavingWindow), and the holder is the place it left.
+    func makeUIView(context: Context) -> PlayerWebHolder {
+        let holder = PlayerWebHolder()
+        holder.backgroundColor = .black
+        coordinator.host(in: holder)
         coordinator.present(videoId: videoId, autoplay: autoplay)
-        return web
+        return holder
     }
 
-    func updateUIView(_ web: WKWebView, context: Context) {
+    func updateUIView(_ holder: PlayerWebHolder, context: Context) {
         coordinator.present(videoId: videoId, autoplay: autoplay)
     }
 

@@ -186,6 +186,15 @@ enum DebugHarness {
         return args[i + 1]
     }
 
+    /// With -uiTestDock: leave the player for PiP after this many seconds,
+    /// as its chevron does — a device cannot be tapped from the Mac, and
+    /// a PiP started in the app has to be seen to carry on outside it:
+    ///   -uiTestPiPAfter 8
+    static var pipAfter: Int? {
+        guard let i = args.firstIndex(of: "-uiTestPiPAfter"), i + 1 < args.count else { return nil }
+        return Int(args[i + 1])
+    }
+
     /// 악보 검색 opened on a page: -uiTestFinder file:///path/page.html
     static var finderURL: URL? {
         guard let i = args.firstIndex(of: "-uiTestFinder"), i + 1 < args.count else { return nil }

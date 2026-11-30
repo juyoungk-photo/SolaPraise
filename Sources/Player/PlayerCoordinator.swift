@@ -149,7 +149,8 @@ final class PlayerCoordinator: NSObject, ObservableObject {
     var onRemoteTrack: ((_ next: Bool) -> Void)?
     private var lifecycleObservers: [NSObjectProtocol] = []
     private var backgroundPause: Task<Void, Never>?
-    /// Set when PiP was started by leaving the app, so returning can put
+    /// Set when PiP was started to carry the song over a page opened
+    /// outside the app (carryIntoPictureInPicture), so returning can put
     /// the video back where it was. A PiP the viewer started stays.
     private var startedForLeaving = false
     /// Out of PiP was asked for and the video has not said it is back.
@@ -157,6 +158,10 @@ final class PlayerCoordinator: NSObject, ObservableObject {
     /// replaceWebViewStuckInPictureInPicture.
     private var exitPending = false
     private var exitWatch: Task<Void, Never>?
+    /// The window the video goes on in when the app is left while it
+    /// plays, opened by the system and not by a request — LeavingWindow.
+    let leavingWindow = LeavingWindow()
+    private var leavingWatch: AnyCancellable?
     /// Counts the web views this player has had. FocusPlayerView is
     /// identified by it, so a replaced one is built anew.
     @Published private(set) var webViewGeneration = 0
@@ -206,6 +211,17 @@ final class PlayerCoordinator: NSObject, ObservableObject {
 
         webView = web
         return web
+    }
+
+    /// Puts the web view on screen, in `holder`, and makes the floating
+    /// window for leaving the app out of that place.
+    func host(in holder: PlayerWebHolder) {
+        let web = hostedWebView()
+        // Out in the window still (the screen built again while away):
+        // it comes back to the new place when the window closes.
+        if !leavingWindow.isOpen { holder.hold(web) }
+        leavingWindow.attach(holder: holder, web: web)
+        readyLeavingWindow(state: state, inPictureInPicture: isPictureInPicture)
     }
 
     /// Shows `videoId`, swapping it inside the live player when one is already
@@ -292,6 +308,8 @@ final class PlayerCoordinator: NSObject, ObservableObject {
         if advanceAtEnd?() == true {
             return
         }
+        // Nothing next: no window left open on a player that has stopped.
+        leavingWindow.comeBack()
         // THE critical line. Stop before YouTube can paint its
         // end-screen grid, then let SwiftUI cover the player.
         stop()
@@ -716,6 +734,7 @@ final class PlayerCoordinator: NSObject, ObservableObject {
         webView?.configuration.userContentController
             .removeScriptMessageHandler(forName: Self.messageName)
         webView?.stopLoading()
+        leavingWindow.detach()
         webView = nil
         loadedVideoId = nil
         documentReady = false
@@ -861,6 +880,17 @@ extension PlayerCoordinator {
     /// requires before a video may enter PiP.
     func setPictureInPicture(_ on: Bool) {
         guard let webView, let frame = mediaFrame else { return }
+        if on {
+            // One window at a time: the one kept ready for leaving the app
+            // is put away before WebKit's is asked for, and is ready again
+            // if WebKit's does not come.
+            leavingWindow.opensOnLeaving = false
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard let self else { return }
+                self.readyLeavingWindow(state: self.state, inPictureInPicture: self.isPictureInPicture)
+            }
+        }
         let mode = on ? "picture-in-picture" : "inline"
         webView.evaluateJavaScript(
             "var v = document.querySelector('video'); if (v) { v.webkitSetPresentationMode('\(mode)'); } true;",
@@ -888,7 +918,9 @@ extension PlayerCoordinator {
 
     /// The one way out once WebKit will not let go of the video.
     ///
-    /// PiP asked for on the way out of the app (willLeave) may never start:
+    /// PiP asked for on the way out of the app may never start (it was
+    /// asked for in willLeave until 2026-11-30, and still is before a page
+    /// is opened outside the app):
     /// seen on the iPad simulator, every few times out, rotated or not — iOS
     /// held the request until the app next left, and no
     /// `enterpictureinpicture` came. Until it does, WebKit keeps a window
@@ -928,13 +960,12 @@ extension PlayerCoordinator {
     /// play, and the app declares background audio only so that the PiP
     /// window may keep running. So:
     ///
-    /// - on the way out (resign active), a playing video is moved to PiP;
-    /// - once in the background, anything not in PiP is paused.
-    ///
-    /// Resign-active also fires for Control Center and the notification
-    /// shade, which is why PiP is only *started* there — the pause waits
-    /// for an actual move to the background, and coming straight back
-    /// closes the window again.
+    /// - while a song plays on screen, a floating window is kept ready,
+    ///   and the system opens it as the app goes to the background
+    ///   (LeavingWindow) — not for Control Center or the notification
+    ///   shade, which only make the app inactive;
+    /// - once in the background, anything not in a window is paused;
+    /// - back in the app, the window closes onto the player screen.
     func observeLifecycle() {
         guard lifecycleObservers.isEmpty else { return }
         let center = NotificationCenter.default
@@ -950,8 +981,38 @@ extension PlayerCoordinator {
             center.addObserver(forName: UIApplication.didBecomeActiveNotification,
                                object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.didReturn() }
+            },
+            // The setting turned off or on (Settings) while a song plays.
+            center.addObserver(forName: UserDefaults.didChangeNotification,
+                               object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.readyLeavingWindow(state: self.state, inPictureInPicture: self.isPictureInPicture)
+                }
             }
         ]
+        // The window is ready to open exactly while a song plays on screen.
+        // The values as they are being set: @Published tells before it
+        // changes.
+        leavingWatch = $state.combineLatest($isPictureInPicture)
+            .sink { [weak self] state, inPictureInPicture in
+                self?.readyLeavingWindow(state: state, inPictureInPicture: inPictureInPicture)
+            }
+        // Its ✕, pressed away from the app: the viewer's own stop. Paused,
+        // and still paused on return.
+        leavingWindow.onClosed = { [weak self] in
+            guard let self else { return }
+            self.playingWhenLeft = false
+            self.run("player.pauseVideo();")
+        }
+    }
+
+    /// Whether leaving the app now carries the video out with it: a song
+    /// playing on the player screen, and the setting on. Not one already
+    /// in WebKit's window — that one goes on by itself.
+    private func readyLeavingWindow(state: YTPlayerState, inPictureInPicture: Bool) {
+        leavingWindow.opensOnLeaving = autoPictureInPicture && !inPictureInPicture
+            && (state == .playing || state == .buffering)
     }
 
     /// Whether leaving the app should carry the video into PiP. On by
@@ -983,12 +1044,14 @@ extension PlayerCoordinator {
         return true
     }
 
+    /// Nothing is asked for here. This used to ask WebKit for its window
+    /// (setPictureInPicture): by now the app is inactive, and iOS refuses a
+    /// PiP asked for then — no window came, the video stopped, and WebKit
+    /// would not give it back on return. The window that does open is the
+    /// one made ready beforehand, which the system opens itself as the app
+    /// goes to the background (LeavingWindow).
     private func willLeave() {
         playingWhenLeft = state == .playing || state == .buffering
-        guard state == .playing, !isPictureInPicture,
-              canPictureInPicture, autoPictureInPicture else { return }
-        startedForLeaving = true
-        setPictureInPicture(true)
     }
 
     private func didLeave() {
@@ -1000,7 +1063,8 @@ extension PlayerCoordinator {
             try? await Task.sleep(for: .seconds(1.5))
             guard let self, !Task.isCancelled else { return }
             guard UIApplication.shared.applicationState == .background else { return }
-            if !self.isPictureInPicture, self.state == .playing || self.state == .buffering {
+            if !self.isPictureInPicture, !self.leavingWindow.isOpen,
+               self.state == .playing || self.state == .buffering {
                 #if DEBUG
                 print("[FocusPlayer] background without PiP — paused")
                 #endif
@@ -1012,6 +1076,8 @@ extension PlayerCoordinator {
 
     private func didReturn() {
         backgroundPause?.cancel()
+        // Out in the window the system opened: back onto the player screen.
+        leavingWindow.comeBack()
         if startedForLeaving || exitPending {
             startedForLeaving = false
             exitPending = false
