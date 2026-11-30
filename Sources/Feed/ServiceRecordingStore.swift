@@ -50,6 +50,12 @@ final class ServiceRecordingStore: ObservableObject {
            let lists = UserDefaults.standard.stringArray(forKey: Self.readKey + ".lists") {
             read = (lists, at)
         }
+        #if DEBUG
+        if let seeded = DebugHarness.wordRecording {
+            recordings = [ServiceRecording(id: seeded.id, title: "[2부예배] 방송", thumbnail: nil,
+                                           startedAt: seeded.startedAt, duration: 6082)]
+        }
+        #endif
     }
 
     /// Reads the playlists' newest streams, if the kept list is an hour

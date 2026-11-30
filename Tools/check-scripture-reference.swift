@@ -38,6 +38,14 @@ struct CheckScriptureReference {
         // Longest first: the full name, not the short form inside it.
         check("요한일서 4:7", "요한일서 4:7")
         check("사무엘상 17장", "사무엘상 17장")
+        // A short form kept out of titles is read in brackets with its
+        // chapter and verse — how a church writes Ruth — and nowhere else.
+        check("11/22/2026 빈손에서 풍성함으로 (룻 3:7-11, 4:13-22) 교회-목사", "룻기 3:7-11")
+        check("[모닝워십] 월, 11.9.2026 돌아오는 길 (룻 1:1–14) @목사", "룻기 1:1-14")
+        check("[토요예배] 10.3.2026 남은 자 (학 2:1-9)", "학개 2:1-9")
+        check("주일에 11.15 모임", nil)
+        check("나 3:16 처럼 살기", nil)
+        check("(말 1부) 12:30 시작", nil)
         // No passage, twice: the costly case, and remembered too.
         check("2027 FIC Winter Camp | BREAKTHROUGH", nil)
         check("책 소개 영상", nil)

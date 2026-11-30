@@ -263,6 +263,53 @@ enum DebugHarness {
         return Int(args[i + 1])
     }
 
+    /// The 말씀 tab with one of its sheets or pages open, for a simulator
+    /// nobody is there to tap: -uiTestWord note | daily | journal |
+    /// channel | memory | recall | add | verses
+    static var word: String? {
+        guard let i = args.firstIndex(of: "-uiTestWord"), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
+    /// The 말씀 tab's weeks from this one: -uiTestWordWeek -1
+    static var wordWeek: Int? {
+        guard let i = args.firstIndex(of: "-uiTestWordWeek"), i + 1 < args.count else { return nil }
+        return Int(args[i + 1])
+    }
+
+    /// A church's stream kept as if read from its Live playlist, in
+    /// memory only — a video and the moment it went up, device time — so
+    /// that where a service's recording begins can be looked at with the
+    /// sample team (-uiTestTeam) and no sign-in:
+    ///   -uiTestWordRecording zPWqx5E7qYI@2026-11-22T12:23:52
+    static var wordRecording: (id: String, startedAt: Date)? {
+        guard let i = args.firstIndex(of: "-uiTestWordRecording"), i + 1 < args.count else { return nil }
+        let parts = args[i + 1].split(separator: "@", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return nil }
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return format.date(from: parts[1]).map { (parts[0], $0) }
+    }
+
+    /// The 말씀 tab with a week written on and verses kept, in memory
+    /// only: -uiTestWordSeed
+    static var wordSeed: Bool { args.contains("-uiTestWordSeed") }
+
+    /// With -uiTestWord memory: the step it opens at, 0 읽기 … 3 가리기:
+    /// -uiTestWordStage 2
+    static var wordStage: Int? {
+        guard let i = args.firstIndex(of: "-uiTestWordStage"), i + 1 < args.count else { return nil }
+        return Int(args[i + 1])
+    }
+
+    /// The 말씀 tab's 매일 묵상 on another day of its week, 0 주일 … 6 토:
+    /// -uiTestWordDay 1
+    static var wordDay: Int? {
+        guard let i = args.firstIndex(of: "-uiTestWordDay"), i + 1 < args.count else { return nil }
+        return Int(args[i + 1])
+    }
+
     /// Force the initial tab: -uiTestTab word | worship | library
     /// Start with a video already docked in the mini player:
     ///   -uiTestDock dQw4w9WgXcQ

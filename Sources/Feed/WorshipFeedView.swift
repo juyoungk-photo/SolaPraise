@@ -706,24 +706,13 @@ struct WorshipFeedView: View {
 
     // MARK: - 예배 실황
 
-    /// One service's recording, as its row shows it.
-    private struct RecordingRow: Identifiable {
-        let recording: ServiceRecording
-        /// The service it is the recording of; nil where no service is
-        /// known (signed out) and the streams are listed as they are.
-        let service: TeamService?
-        /// Where it plays from, in seconds; 0 for the start.
-        let start: Int
-        /// `start` is a place someone marked (「여기부터」), not the clock's.
-        let marked: Bool
-        var id: String { recording.id }
-    }
+    /// One service's recording, as its row shows it — and where it plays
+    /// from, which the 말씀 tab reads too (ServiceRecordingPlaces).
+    private typealias RecordingRow = ServiceRecordingPlace
 
     /// The church's Live playlists put in 찬양: whose streams the 실황 are.
     private var livePlaylists: [CachedPlaylist] {
-        allPlaylists.filter {
-            $0.purposeRaw == Purpose.worship.rawValue && ServiceRecordings.isLivePlaylist($0.playlistId)
-        }
+        ServiceRecordingStore.livePlaylists(among: allPlaylists)
     }
 
     private var recordingsKey: String {
@@ -736,43 +725,11 @@ struct WorshipFeedView: View {
                                      client: AppServices.client(auth: auth, quota: quota), force: force)
     }
 
-    /// Each service the team has held and its recording, the latest first
-    /// (ServiceRecordings.matches): from the place someone marked, else
-    /// from the service's hour by the clock.
-    ///
-    /// With no service known — signed out, the sheet not read — the
-    /// streams the playlist is pinned for, by its own title filter, from
-    /// their start: there is no hour to count from.
+    /// Each service the team has held and its recording, the latest first:
+    /// from the place someone marked, else from the service's hour by the
+    /// clock (ServiceRecordingStore.places).
     private var recordingRows: [RecordingRow] {
-        let all = recordingStore.recordings
-        guard !all.isEmpty else { return [] }
-        let marks = recordingStore.marks
-        func row(_ recording: ServiceRecording, _ service: TeamService?, _ start: Int) -> RecordingRow {
-            let mark = recording.isLive ? nil : marks[recording.id]
-            return RecordingRow(recording: recording, service: service, start: mark ?? start, marked: mark != nil)
-        }
-        let services = team.services.filter { !$0.isRehearsal }
-        guard !services.isEmpty else {
-            let filters = livePlaylists.compactMap(\.titleFilter).filter { !$0.isEmpty }
-            return all.filter { recording in
-                (recording.isLive || (recording.duration ?? 0) >= ServiceRecordings.shortest)
-                    && (filters.isEmpty || filters.contains { recording.title.contains($0) })
-            }.map { row($0, nil, 0) }
-        }
-        // Only the services the list reaches back to: each one's 순서 is
-        // read for what comes before its first song.
-        let reach = (all.last?.startedAt ?? Date()).addingTimeInterval(-ServiceRecordings.earliest)
-        let now = Date()
-        let byId = Dictionary(services.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let held = services.compactMap { service -> ServiceRecordings.Held? in
-            let start = service.start()
-            guard start <= now, start >= reach else { return nil }
-            let before = team.plan(for: service).prefix { $0.kind != .song }
-            return .init(id: service.id, start: start, lead: before.compactMap(\.minutes).reduce(0, +))
-        }
-        return ServiceRecordings.matches(held, recordings: all, now: now).map {
-            row($0.recording, byId[$0.id], $0.start)
-        }
+        recordingStore.places(team: team, filters: livePlaylists.compactMap(\.titleFilter))
     }
 
     /// How many recordings show before 「더 보기」: a row is taller than a
@@ -886,11 +843,7 @@ struct WorshipFeedView: View {
     /// sermon, so nothing is queued after it. A place marked in the
     /// player from here is kept (WatchScreen.markStart → the store).
     private func play(_ row: RecordingRow, from start: Int) {
-        let video = PlayableVideo(id: row.id, title: row.recording.title.replacingOccurrences(of: "\n", with: " "),
-                                  durationSeconds: row.recording.duration,
-                                  publishedAt: row.recording.startedAt,
-                                  start: start > 0 && !row.recording.isLive ? start : nil)
-        host.play(queue: [video], startIndex: 0, purpose: .worship, curated: true)
+        host.play(queue: [row.playable(from: start)], startIndex: 0, purpose: .worship, curated: true)
     }
 
     private func playSet(_ songs: [PlanItem], from index: Int) {

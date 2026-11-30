@@ -98,6 +98,22 @@ enum ChurchDaily {
         return .awaited(series: name(meets.key))
     }
 
+    /// What 매일성경 reads each day in hand, by book code: what `find` is
+    /// asked with, from the 매일성경 channel's own videos. One reading of
+    /// it for 오늘 and for the 말씀 tab.
+    static func readings<V>(of videos: [V], title: (V) -> String, now: Date = Date()) -> [Date: String] {
+        var readings: [Date: String] = [:]
+        for video in videos {
+            autoreleasepool {
+                let text = title(video)
+                guard let book = ScriptureReference.passage(in: text)?.bookCode,
+                      let day = EpisodeDate.inTitle(text, now: now) else { return }
+                readings[day] = book
+            }
+        }
+        return readings
+    }
+
     /// One video that follows the reading: where it is among the videos,
     /// the day it is for, and its channel's series.
     private struct Episode {

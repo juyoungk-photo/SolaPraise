@@ -2,26 +2,37 @@
 //  WordFeedView.swift
 //  SolaPraise
 //
-//  Purpose 2: the daily Word — QT and prayer from whitelisted channels.
+//  말씀: the week's way with the Word, on one screen that ends.
 //
-//  Everything here is finite by construction: a pinned hero card, then a hard
-//  cap of `perChannelCap` videos per channel, then an explicit end marker.
-//  There is no pagination and nothing below the fold that loads more.
+//      주일 말씀   — the Sunday's preaching, its passage, the whole
+//                    service from where it begins; what one took from it
+//      매일 묵상   — the week's days, each with its 매일성경 passage, its
+//                    QT, one's own church on it; what one wrote that day
+//      이번 주 묵상 — those notes in their order: Sunday's, then each day's
+//      암송        — the verse being learnt, one learnt verse to say again
+//      성경        — 성경 펴기, 이어 읽기, 오늘의 시편
+//      말씀 채널    — the channels themselves, on a shelf
+//
+//  WHY: this was each channel's four newest videos, one block under
+//  another, with a strip of chips to jump between them — 「여러 개의
+//  모음집처럼 화면이 복잡하고 잘 안 들어와」 (user, 2026-11-29, who had
+//  just had 오늘 made a way instead of a list of cards). What matters
+//  here is that Sunday's word goes on being meditated, that each day's QT
+//  follows it and the meditation grows — and then, memorising. So the
+//  screen is the week, in that order, and the channels are the shelf
+//  under it (WordChannelView is where a tile leads).
+//
+//  오늘 is one day's way; this is the week it belongs to. Both read the
+//  day's passage from the same channel by the same rule (WordChannels).
+//
+//  iPhone reads it down one column; iPad sets 주일 beside 매일. Both have
+//  every step.
 //
 
 import SwiftUI
 import SwiftData
 
 struct WordFeedView: View {
-
-    /// The hard cap. Changing this number is the only way to see more, which
-    /// is exactly the point.
-    private static var perChannelCap: Int {
-        #if DEBUG
-        if let override = DebugHarness.perChannelCap { return override }
-        #endif
-        return 4
-    }
 
     /// Acted on, not drawn — see Unobserved.
     @Environment(\.playerActions) private var host: PlayerHost!
@@ -40,6 +51,11 @@ struct WordFeedView: View {
     private var channels: [Channel] {
         allChannels.filter { $0.purposeRaw == Purpose.word.rawValue }
     }
+
+    /// For which channel is the 매일성경 one: the home card says, where
+    /// there is one (WordChannels.qt).
+    @Query(sort: [SortDescriptor(\HomeCard.sortOrder), SortDescriptor(\HomeCard.addedAt)])
+    private var cards: [HomeCard]
 
     // No `@Query` of every cached video here: the store reads such a list
     // again after each save, and this tab shows its own channels' — a few
@@ -60,13 +76,15 @@ struct WordFeedView: View {
     @Query(sort: [SortDescriptor(\CachedPlaylist.title)])
     private var allPlaylists: [CachedPlaylist]
 
+    /// The reader's own notes: drawn here, and changed only by writing.
+    @ObservedObject private var notes = MeditationStore.shared
+    @EnvironmentObject private var daily: DailyReading
+
     @State private var showSettings = false
     @State private var showAddChannel = false
-    @State private var isLoadingPlaylist = false
     @Environment(\.horizontalSizeClass) private var sizeClass
-    /// The passage a hero card offered to open.
-    @State private var reading: ScriptureReference.Passage?
-    @EnvironmentObject private var daily: DailyReading
+    /// The passages a step offered to open.
+    @State private var reading: PassageSet?
     @State private var showReading = false
     @State private var playlistError: String?
     /// 「요 3:16」: the Bible opened where it is typed (BibleOpenView).
@@ -77,6 +95,39 @@ struct WordFeedView: View {
     /// BibleOpenView writes the key; it is followed as before.
     @Kept("bible.lastOpened") private var lastOpened = ""
 
+    // MARK: The week
+
+    /// The week as the videos say it, worked out when they change — not
+    /// at every drawing: it reads every title of the 말씀 channels.
+    private struct Week: Equatable {
+        var sunday: WordWeek.Sunday<WordVideo>?
+        var readings: [Date: WordWeek.Reading<WordVideo>] = [:]
+        /// The church's videos, for its service on a day's reading.
+        var church: [WordVideo] = []
+        /// What 매일성경 reads each day, by book (ChurchDaily).
+        var books: [Date: String] = [:]
+    }
+
+    @State private var week = Week()
+    /// One's own church on the day shown (ChurchDaily).
+    @State private var church: ChurchDaily.Answer<WordVideo> = .none
+    /// Weeks from this one, stepped by the arrows on 매일 묵상.
+    @State private var weekOffset = 0
+    /// The day pressed on the strip; nil for the day the week opens on.
+    @State private var selected: Date?
+    /// The note being written.
+    @State private var writing: NoteTarget?
+    @State private var pushed: Pushed?
+    #if DEBUG
+    @State private var harnessRan = false
+    #endif
+
+    /// What the tab leads on to: every week's notes, or a channel's page.
+    enum Pushed: Hashable {
+        case journal
+        case channel(String)
+    }
+
     /// What 성경 펴기 opens on: the books, a book's chapters, or a place.
     struct BibleOpening: Identifiable {
         var spot: BibleSpot? = nil
@@ -84,15 +135,40 @@ struct WordFeedView: View {
         var id: String { spot.map { "\($0.code)\($0.chapter)\($0.verses.map { "\($0)" } ?? "")" } ?? book ?? "books" }
     }
 
+    private var calendar: Calendar { Calendar.current }
+    private var today: Date { calendar.startOfDay(for: Date()) }
+
+    /// The Sunday of the week shown.
+    private var shownSunday: Date {
+        calendar.date(byAdding: .day, value: 7 * weekOffset, to: WordWeek.sunday(of: today)) ?? today
+    }
+
+    /// The day 매일 묵상 shows: the one pressed, else today, else — in
+    /// another week — the last day that has a reading.
+    private var shownDay: Date {
+        let days = WordWeek.days(from: shownSunday)
+        if let selected, days.contains(selected) { return selected }
+        if days.contains(today) { return today }
+        return days.last { week.readings[$0] != nil } ?? days.first ?? today
+    }
+
+    private var qtChannelId: String? { WordChannels.qt(cards: cards, channels: channels) }
+
+    /// What the week is worked out from: worked out again when one changes.
+    private struct WeekAsk: Equatable {
+        let videos: Int
+        let channels: [String]
+        let qt: String?
+        let day: Date
+    }
+
     var body: some View {
         NavigationStack {
             Group {
                 if !bibleTyped.trimmingCharacters(in: .whitespaces).isEmpty {
                     bibleJump
-                } else if channels.isEmpty {
-                    emptyState
                 } else {
-                    feedScroll
+                    way
                 }
             }
             // A place in the Bible straight from the tab: 「요 3:16」, as a
@@ -129,8 +205,7 @@ struct WordFeedView: View {
             }
             .bottomChrome()
             .navigationTitle("말씀")
-            // Inline, because a large title plus the pinned channel bar leaves
-            // a dead band roughly 200pt tall and pushes the chips off screen.
+            // Inline: the week itself is the large line, in the page.
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -138,18 +213,34 @@ struct WordFeedView: View {
                         .accessibilityLabel("설정")
                 }
             }
+            .navigationDestination(item: $pushed) { where_ in
+                switch where_ {
+                case .journal:
+                    MeditationJournalView()
+                case .channel(let id):
+                    if let channel = channels.first(where: { $0.youtubeChannelId == id }) {
+                        WordChannelView(channel: channel)
+                    }
+                }
+            }
             .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(isPresented: $showAddChannel) { AddChannelView(defaultPurpose: .word) }
-            .sheet(item: $reading) { passage in
+            .sheet(item: $writing) { MeditationSheet(target: $0) }
+            .sheet(item: $reading) { set in
                 NavigationStack {
-                    ScrollView { ScripturePanel(passage: passage).padding(.horizontal, 16) }
-                        .navigationTitle(passage.display)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("닫기") { reading = nil }
-                            }
+                    ScrollView {
+                        VStack(spacing: 14) {
+                            ForEach(set.passages) { ScripturePanel(passage: $0) }
                         }
+                        .padding(.horizontal, 16)
+                    }
+                    .navigationTitle(set.passages.first?.display ?? "본문")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("닫기") { reading = nil }
+                        }
+                    }
                 }
             }
             .feedRefreshable { await refresh() }
@@ -160,9 +251,16 @@ struct WordFeedView: View {
                 // Only auto-refresh when there is nothing to show; otherwise
                 // the cached feed is already correct and a fetch is waste.
                 if !channels.isEmpty && HomeVideos.none(in: modelContext) { await refresh() }
+                await readRecordings()
             }
+            .task(id: WeekAsk(videos: videosChanged, channels: channels.map(\.youtubeChannelId),
+                              qt: qtChannelId, day: today)) { readWeek() }
+            .onChange(of: shownDay) { _, _ in findChurch() }
             .onReceive(HomeVideos.saved) {
                 if kept.letGoOfChanged(in: modelContext) { videosChanged &+= 1 }
+                // A row's title or live state changed is the same row: the
+                // week is read again whichever, and kept only if another.
+                readWeek()
             }
             .onChange(of: channels.count) { _, count in
                 // First channel just added — fill the feed straight away
@@ -173,109 +271,642 @@ struct WordFeedView: View {
         }
     }
 
-    // MARK: - Feed
+    // MARK: - The way
 
-    private var feedScroll: some View {
-        ScrollViewReader { proxy in
-            scrollBody(proxy)
-        }
-    }
-
-    private func scrollBody(_ proxy: ScrollViewProxy) -> some View {
+    private var way: some View {
         ScrollView {
-            // Pinned section header rather than a top safe-area inset: the
-            // inset moved vertically as the navigation chrome animated, which
-            // read as the bar flickering away.
-            LazyVStack(alignment: .leading, spacing: 26, pinnedViews: [.sectionHeaders]) {
-                Section {
-                bibleBar
-                bibleOpenBar
-                heroRow
+            // A plain stack: the screen is a handful of steps, and the
+            // shelf's grid is the only lazy thing in it (a lazy list
+            // around a lazy list hung the app once — SongCardRow).
+            VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("한 주의 말씀")
+                        .font(.title2.weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(weekText)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
 
-                if !pinnedPlaylists.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("고정됨", systemImage: "pin.fill")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        ForEach(pinnedPlaylists) { playlist in
-                            Button { Task { await openPlaylist(playlist) } } label: {
-                                PlaylistBar(playlist: playlist)
+                // The same steps on both devices; a wide screen sets the
+                // Sunday beside the days, a phone above them.
+                Group {
+                    if sizeClass == .regular {
+                        HStack(alignment: .top, spacing: 16) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                sundayStep
+                                weekNotesStep
                             }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                PlaylistPinButton(playlist: playlist, purpose: .word) {
-                                    try? modelContext.save()
-                                }
-                                PlaylistMoveButton(playlist: playlist, to: .worship) {
-                                    try? modelContext.save()
-                                }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                            VStack(alignment: .leading, spacing: 10) {
+                                dailyStep
+                                MemoryStep(sources: memorySources)
                             }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 10) {
+                            sundayStep
+                            dailyStep
+                            weekNotesStep
+                            MemoryStep(sources: memorySources)
                         }
                     }
-                    .padding(.horizontal, 16)
                 }
+                .padding(.horizontal, 16)
 
-                ForEach(channels) { channel in
-                    let videos = videos(for: channel)
-                    if !videos.isEmpty {
-                        ChannelSection(
-                            channel: channel,
-                            videos: videos,
-                            playlists: playlists(for: channel),
-                            onSelect: { video in play(video, in: videos) },
-                            onSelectPlaylist: { playlist in
-                                Task { await playPlaylist(playlist) }
-                            },
-                            onPinChanged: { try? modelContext.save() }
-                        )
-                        .id(channel.youtubeChannelId)
-                    }
-                }
-
-                if isLoadingPlaylist {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("불러오는 중…").font(.caption).foregroundStyle(.secondary)
-                    }
+                bibleStep
                     .padding(.horizontal, 16)
-                }
-                if let playlistError {
-                    Text(playlistError).font(.caption).foregroundStyle(.orange)
-                        .padding(.horizontal, 16)
-                }
+
+                shelf
+
                 if let message = feed.errorMessage {
                     Text(message)
                         .font(.caption)
                         .foregroundStyle(.orange)
                         .padding(.horizontal, 16)
                 }
+            }
+            .padding(.top, 8)
 
-                FeedEndMarker(refreshedAt: feed.lastRefreshedAt, text: "여기까지입니다")
-                } header: {
-                    if !channels.isEmpty {
-                        ChannelJumpBar(channels: channels) { channel in
-                            withAnimation(.easeOut(duration: 0.25)) {
-                                proxy.scrollTo(channel.youtubeChannelId, anchor: .top)
+            FeedEndMarker(refreshedAt: feed.lastRefreshedAt, text: "여기까지입니다")
+        }
+    }
+
+    /// 「11월 29일 주일 – 12월 5일 토」: the week this is.
+    private var weekText: String {
+        let sunday = WordWeek.sunday(of: today)
+        let saturday = calendar.date(byAdding: .day, value: 6, to: sunday) ?? sunday
+        let style = Date.FormatStyle.dateTime.month().day().locale(Locale(identifier: "ko_KR"))
+        return "\(sunday.formatted(style)) 주일 – \(saturday.formatted(style)) 토"
+    }
+
+    // MARK: - 주일 말씀
+
+    /// The Sunday's word: what the week is rooted in. It stays at the top
+    /// of the tab all week — heard again, its passage read again, and one
+    /// line of one's own kept under it.
+    ///
+    /// The latest Sunday that has a video. On a Sunday before the day's
+    /// own is up that is last week's, and it is said so.
+    private var sundayStep: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let sunday = week.sunday {
+                let thisWeek = sunday.day == WordWeek.sunday(of: today)
+                HStack(spacing: 8) {
+                    TodayStepTitle(title: thisWeek ? "주일 말씀" : "지난 주일 말씀", symbol: "text.book.closed")
+                    Spacer(minLength: 8)
+                    Text(sunday.day.formatted(.dateTime.month().day().locale(Locale(identifier: "ko_KR"))))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(sunday.headline)
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    let about = [Self.together(sunday.passages), sunday.preacher].compactMap { $0 }
+                        .joined(separator: " · ")
+                    if !about.isEmpty {
+                        Text(about)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+                // All three in a row where they fit; the service under
+                // the other two on a phone.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        sermonButton(sunday)
+                        passageButton(sunday)
+                        serviceButton(sunday)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            sermonButton(sunday)
+                            passageButton(sunday)
+                        }
+                        serviceButton(sunday)
+                    }
+                }
+                WordNoteRow(note: notes.note(.sunday, on: sunday.day), prompt: "이 말씀에서 붙든 것 적기") {
+                    writing = NoteTarget(kind: .sunday, day: sunday.day,
+                                         passage: Self.together(sunday.passages), heading: sunday.headline)
+                }
+            } else {
+                TodayStepTitle(title: "주일 말씀", symbol: "text.book.closed")
+                Text(channels.isEmpty
+                     ? "교회 채널을 추가하면 주일 말씀이 여기에 놓입니다."
+                     : "주일 말씀 영상을 아직 받지 못했습니다. 화면을 당기면 다시 받아 옵니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if channels.isEmpty {
+                    Button { showAddChannel = true } label: { Label("채널 추가", systemImage: "plus") }
+                        .buttonStyle(TodayActionStyle(prominent: true))
+                }
+            }
+        }
+        .todayStep()
+    }
+
+    /// 「룻기 3:7-11, 4:13-22」: passages said together, a book named once.
+    private static func together(_ passages: [ScriptureReference.Passage]) -> String? {
+        guard let first = passages.first else { return nil }
+        var book = first.koreanBook
+        return passages.enumerated().map { index, passage in
+            defer { book = passage.koreanBook }
+            guard index > 0, passage.koreanBook == book, let verses = passage.verses else { return passage.display }
+            return "\(passage.chapter):\(verses)"
+        }.joined(separator: ", ")
+    }
+
+    @ViewBuilder
+    private func sermonButton(_ sunday: WordWeek.Sunday<WordVideo>) -> some View {
+        if let sermon = sunday.sermon {
+            Button {
+                host.play(queue: [sermon.playable], startIndex: 0, purpose: .word)
+            } label: {
+                Label(sermon.lengthText.map { "설교 · \($0)" } ?? "설교", systemImage: "play.fill")
+            }
+            .buttonStyle(TodayActionStyle(prominent: true))
+            .accessibilityLabel("\(sunday.headline) 설교 듣기")
+        }
+    }
+
+    @ViewBuilder
+    private func passageButton(_ sunday: WordWeek.Sunday<WordVideo>) -> some View {
+        if !sunday.passages.isEmpty {
+            Button { reading = PassageSet(passages: sunday.passages) } label: { Label("본문", systemImage: "book") }
+                .buttonStyle(TodayActionStyle())
+                .accessibilityLabel("주일 본문 \(Self.together(sunday.passages) ?? "") 읽기")
+        }
+    }
+
+    /// The whole service, from where it begins (SundayServiceButton).
+    private func serviceButton(_ sunday: WordWeek.Sunday<WordVideo>) -> some View {
+        SundayServiceButton(day: sunday.day, service: sunday.service,
+                            filters: ServiceRecordingStore.livePlaylists(among: allPlaylists).compactMap(\.titleFilter),
+                            prominent: sunday.sermon == nil)
+    }
+
+    // MARK: - 매일 묵상
+
+    /// The week's days, and the one shown: its 매일성경 passage to read,
+    /// its QT to hear, one's own church on it, and what one wrote.
+    ///
+    /// WHY THE WHOLE WEEK IN SIGHT: a day's reading is one of a run —
+    /// 이사야 40, 41, 42 — and the dots say which days were written on.
+    /// Yesterday's is one press away, not a channel's list away.
+    private var dailyStep: some View {
+        let days = WordWeek.days(from: shownSunday)
+        let day = shownDay
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                TodayStepTitle(title: "매일 묵상", symbol: "book")
+                Spacer(minLength: 8)
+                // Back to this week in one press once you have left it.
+                if weekOffset != 0 {
+                    Button("이번 주") {
+                        weekOffset = 0
+                        selected = nil
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tint)
+                    .frame(minHeight: 30)
+                }
+                weekArrow(-1, "chevron.left", "지난 주")
+                weekArrow(1, "chevron.right", "다음 주")
+            }
+
+            WeekStrip(days: days, today: today, selected: day,
+                      hasReading: { week.readings[$0] != nil },
+                      hasNote: { notes.note(.daily, on: $0) != nil },
+                      onSelect: { selected = $0 })
+
+            let date = day.formatted(.dateTime.month().day().locale(Locale(identifier: "ko_KR")))
+            let dayLabel = (day == today ? "오늘 · " : "") + "\(date) \(WordWeek.weekdayName(day))"
+            if let found = week.readings[day] {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(dayLabel)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tint)
+                    Text(found.headline ?? found.passage.display)
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if found.headline != nil {
+                        Text(found.passage.display)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        readingButtons(found)
+                        churchButton
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) { readingButtons(found) }
+                        churchButton
+                    }
+                }
+                if case .awaited(let series) = church {
+                    Text("오늘 \(series) 영상은 아직 올라오지 않았습니다.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                WordNoteRow(note: notes.note(.daily, on: day),
+                            prompt: day == today ? "오늘의 묵상 적기" : "이 날의 묵상 적기") {
+                    writing = NoteTarget(kind: .daily, day: day,
+                                         passage: found.passage.display, heading: found.headline)
+                }
+            } else {
+                Text(dayLabel)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tint)
+                Text(noReadingText(day))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if qtChannelId == nil {
+                    Button { showAddChannel = true } label: { Label("채널 추가", systemImage: "plus") }
+                        .buttonStyle(TodayActionStyle())
+                } else if let note = notes.note(.daily, on: day) {
+                    // Written when its reading was in hand, and still kept.
+                    WordNoteRow(note: note, prompt: "") { writing = NoteTarget(note) }
+                }
+            }
+
+            // What the week reads through: the days are one reading.
+            if let span = WordWeek.span(of: days.compactMap { week.readings[$0]?.passage }) {
+                Text((weekOffset == 0 ? "이번 주 · " : "이 주 · ") + span)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+        }
+        .todayStep()
+    }
+
+    @ViewBuilder
+    private func readingButtons(_ found: WordWeek.Reading<WordVideo>) -> some View {
+        Button { reading = PassageSet(passages: [found.passage]) } label: { Label("본문", systemImage: "book") }
+            .buttonStyle(TodayActionStyle(prominent: true))
+            .accessibilityLabel("매일성경 \(found.passage.display) 읽기")
+        Button {
+            host.play(queue: [found.video.playable], startIndex: 0, purpose: .word)
+        } label: {
+            Label(found.video.lengthText.map { "QT · \($0)" } ?? "QT 영상", systemImage: "play.fill")
+        }
+        .buttonStyle(TodayActionStyle())
+        .accessibilityLabel("매일성경 QT 영상 듣기")
+    }
+
+    /// One's own church on the day's passage: its morning service, on air
+    /// or recorded (ChurchDaily says which video that is).
+    @ViewBuilder
+    private var churchButton: some View {
+        if case .episode(let video, let series, let live) = church {
+            Button {
+                host.play(queue: [video.playable], startIndex: 0, purpose: .word)
+            } label: {
+                Label(live ? "\(series) 실황" : series,
+                      systemImage: live ? "dot.radiowaves.left.and.right" : "building.columns")
+            }
+            .buttonStyle(TodayActionStyle(prominent: live))
+            .accessibilityLabel(live ? "\(series) 실황 보기" : "우리 교회 \(series) 듣기, \(video.title)")
+        }
+    }
+
+    private func noReadingText(_ day: Date) -> String {
+        if qtChannelId == nil { return "매일성경 채널을 추가하면 날마다의 본문이 여기에 놓입니다." }
+        return day > today ? "이 날 본문은 아직 올라오지 않았습니다."
+                           : "이 날 본문을 받지 못했습니다. 화면을 당기면 다시 받아 옵니다."
+    }
+
+    /// A week back or on — only where a reading is in hand there: the
+    /// feed holds a few weeks, and an empty week is nowhere to go.
+    private func weekArrow(_ delta: Int, _ symbol: String, _ label: String) -> some View {
+        let target = calendar.date(byAdding: .day, value: 7 * delta, to: shownSunday) ?? shownSunday
+        let enabled = WordWeek.days(from: target).contains { week.readings[$0] != nil }
+        return Button {
+            weekOffset += delta
+            selected = nil
+        } label: {
+            Image(systemName: symbol)
+                .font(.caption.weight(.semibold))
+                .frame(width: 34, height: 30)
+                .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.tint)
+        .disabled(!enabled)
+        // Still legible when there is nowhere to go (as 오늘's arrows).
+        .opacity(enabled ? 1 : 0.45)
+        .accessibilityLabel(label)
+    }
+
+    // MARK: - 이번 주 묵상
+
+    /// What was written this week, in the order it was lived: Sunday's
+    /// line, then each day's. This is the meditation going on — read
+    /// here, it is seen to.
+    private var weekNotesStep: some View {
+        let written = MeditationNotes.week(from: shownSunday, in: notes.notes)
+        let run = MeditationNotes.run(endingAt: today, in: notes.notes)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                TodayStepTitle(title: weekOffset == 0 ? "이번 주 묵상" : "이 주의 묵상", symbol: "square.and.pencil")
+                Spacer(minLength: 8)
+                if run > 1 {
+                    Text("\(run)일째 이어 적는 중")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if written.isEmpty {
+                Text("주일 말씀과 날마다의 본문에 한 줄씩 적으면, 한 주의 묵상이 여기 차례로 이어집니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(written) { note in
+                        Button { writing = NoteTarget(note) } label: {
+                            MeditationLine(note: note, lineLimit: 3)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(note.heading ?? note.passage ?? "묵상"): \(note.text). 고치기")
+                        if note.id != written.last?.id { Divider() }
+                    }
+                }
+            }
+            if !notes.notes.isEmpty {
+                Button { pushed = .journal } label: {
+                    HStack(spacing: 5) {
+                        Text("묵상 노트 \(notes.notes.count)")
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    }
+                }
+                .buttonStyle(TodayActionStyle())
+                .accessibilityLabel("묵상 노트 모두 보기")
+            }
+        }
+        .todayStep()
+    }
+
+    // MARK: - 암송
+
+    /// The week's own passages, to choose a verse from: the Sunday's and
+    /// the shown day's.
+    private var memorySources: [MemoryAddSheet.Source] {
+        var out = (week.sunday?.passages ?? []).map { MemoryAddSheet.Source(label: "주일 본문", passage: $0) }
+        if let found = week.readings[shownDay] {
+            out.append(.init(label: shownDay == today ? "오늘 본문" : "\(WordWeek.weekdayName(shownDay)) 본문",
+                             passage: found.passage))
+        }
+        return out
+    }
+
+    // MARK: - 성경
+
+    /// The Bible itself: opened at its books, where reading stopped, or
+    /// at the day's psalm. (Typing 「요 3:16」 over the screen opens it
+    /// there.)
+    private var bibleStep: some View {
+        let last = BibleSpot(stored: lastOpened)
+        return VStack(alignment: .leading, spacing: 10) {
+            TodayStepTitle(title: "성경", symbol: "books.vertical")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    openButton
+                    continueButton(last)
+                    psalmButton
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        openButton
+                        psalmButton
+                    }
+                    continueButton(last)
+                }
+            }
+        }
+        .todayStep()
+    }
+
+    private var openButton: some View {
+        Button { bibleOpening = BibleOpening() } label: { Label("성경 펴기", systemImage: "book") }
+            .buttonStyle(TodayActionStyle(prominent: true))
+    }
+
+    @ViewBuilder
+    private func continueButton(_ last: BibleSpot?) -> some View {
+        if let last {
+            Button { bibleOpening = BibleOpening(spot: last) } label: {
+                Label("이어 읽기 · \(last.title)", systemImage: "bookmark")
+            }
+            .buttonStyle(TodayActionStyle())
+        }
+    }
+
+    /// 오늘의 시편, as 오늘 has it: the same chapter, the same reading.
+    private var psalmButton: some View {
+        Button { showReading = true } label: {
+            Label(daily.title(for: daily.translation),
+                  systemImage: daily.isCurrentRead ? "checkmark.circle.fill" : "text.book.closed")
+        }
+        .buttonStyle(TodayActionStyle())
+        .accessibilityLabel("오늘의 시편, \(daily.title(for: daily.translation))\(daily.isCurrentRead ? ", 읽음" : "")")
+    }
+
+    // MARK: - 말씀 채널
+
+    /// The channels themselves, and the playlists put in 말씀: what the
+    /// week above is read from, each a press away. They were the screen.
+    private var shelf: some View {
+        let playlists = pinnedPlaylists
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 4) {
+                TodaySectionLabel(title: "말씀 채널")
+                Spacer(minLength: 8)
+                Button { showAddChannel = true } label: {
+                    Image(systemName: "plus")
+                        .font(.footnote.weight(.semibold))
+                        .frame(width: 34, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("말씀 채널 추가")
+            }
+            .padding(.horizontal, 16)
+
+            if channels.isEmpty {
+                Text("교회와 QT 채널을 여기에 둡니다 — 매일성경, 주일예배, 새벽기도.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+            } else if sizeClass == .regular {
+                // All of them in sight where there is the width.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 14, alignment: .top)],
+                          alignment: .leading, spacing: 14) {
+                    ForEach(channels) { channel in tile(channel) }
+                }
+                .padding(.horizontal, 16)
+            } else {
+                // One row to slide along: the shelf stays one line high
+                // under the week however many it holds.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(channels) { channel in tile(channel).frame(width: 148) }
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+
+            if !playlists.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(playlists) { playlist in
+                        Button { Task { await openPlaylist(playlist) } } label: {
+                            PlaylistBar(playlist: playlist)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            PlaylistPinButton(playlist: playlist, purpose: .word) {
+                                try? modelContext.save()
+                            }
+                            PlaylistMoveButton(playlist: playlist, to: .worship) {
+                                try? modelContext.save()
                             }
                         }
                     }
                 }
+                .padding(.horizontal, 16)
+            }
+            if let playlistError {
+                Text(playlistError).font(.caption).foregroundStyle(.orange)
+                    .padding(.horizontal, 16)
             }
         }
     }
 
-    private var emptyState: some View {
-        ContentUnavailableView {
-            Label("No channels yet", systemImage: "book.closed")
-        } description: {
-            Text("Add your church and QT channels — 매일성경, 주일예배, 새벽기도 — and their newest videos appear here each morning.")
-        } actions: {
-            Button("Add a channel") { showAddChannel = true }
-                .buttonStyle(.borderedProminent)
-            // The Bible opens without any channel.
-            Button("성경 펴기") { bibleOpening = BibleOpening() }
+    private func tile(_ channel: Channel) -> some View {
+        let newest = videos(ofChannel: channel.youtubeChannelId).first
+        return Button { pushed = .channel(channel.youtubeChannelId) } label: {
+            WordChannelTile(title: channel.shortTitle,
+                            subtitle: newest.map(Self.line),
+                            thumbnailURL: newest?.thumbnailURL)
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 「어제 · [모닝워십] …」: the day the newest video is for, and what
+    /// it is — the day in its title where it says one (EpisodeDate).
+    private static func line(_ video: CachedVideo) -> String {
+        guard let day = EpisodeDate.inTitle(video.title) ?? video.publishedAt else { return video.title }
+        return "\(HomeView.relativeDay(day)) · \(video.title)"
+    }
+
+    // MARK: - Reading the week
+
+    /// Works the week out from the 말씀 channels' videos: the Sunday from
+    /// the church's, the days from the 매일성경 channel's.
+    private func readWeek() {
+        let qt = qtChannelId
+        let psalm = WordChannels.psalm
+        let now = Date()
+        let qtVideos = qt.map { videos(ofChannel: $0).map { WordVideo($0, now: now) } } ?? []
+        // Every 말씀 channel but the 매일성경 one, which the others are
+        // read against, and the psalm readings', a thousand titles of
+        // chapters read aloud.
+        let churchVideos = channels
+            .filter { $0.youtubeChannelId != qt && $0.youtubeChannelId != psalm }
+            .flatMap { videos(ofChannel: $0.youtubeChannelId) }
+            .map { WordVideo($0, now: now) }
+        let marks = allPlaylists.filter { $0.purposeRaw == Purpose.word.rawValue }.compactMap(\.titleFilter)
+        let read = Week(
+            sunday: WordWeek.latestSunday(among: churchVideos, title: \.title, duration: \.duration,
+                                          isWaiting: \.isWaiting, sermonMarks: marks, now: now),
+            readings: WordWeek.readings(among: qtVideos, title: \.title, now: now),
+            church: churchVideos,
+            books: ChurchDaily.readings(of: qtVideos, title: \.title, now: now))
+        if read != week { week = read }
+        findChurch()
+        #if DEBUG
+        runHarness()
+        #endif
+    }
+
+    private func findChurch() {
+        let day = shownDay
+        let found = ChurchDaily.find(day: day, isToday: day == today, readings: week.books, among: week.church,
+                                     title: \.title, channel: \.channelId,
+                                     isLive: \.isLive, isWaiting: \.isWaiting)
+        // Set only when it is another answer: this runs at every save.
+        if !Self.same(found, church) { church = found }
+    }
+
+    private static func same(_ a: ChurchDaily.Answer<WordVideo>, _ b: ChurchDaily.Answer<WordVideo>) -> Bool {
+        switch (a, b) {
+        case (.none, .none): return true
+        case let (.awaited(x), .awaited(y)): return x == y
+        case let (.episode(v, s, l), .episode(w, t, m)): return v == w && s == t && l == m
+        default: return false
         }
     }
+
+    #if DEBUG
+    /// -uiTestWord note | daily | journal | channel, -uiTestWordDay N:
+    /// once, when the week is first in hand.
+    private func runHarness() {
+        guard !harnessRan else { return }
+        harnessRan = true
+        if let weeks = DebugHarness.wordWeek { weekOffset = weeks }
+        if let at = DebugHarness.wordDay {
+            let days = WordWeek.days(from: shownSunday)
+            if days.indices.contains(at) { selected = days[at] }
+        }
+        // A moment later: a sheet put up while the tabs are still being
+        // set (the sample team adds one) is taken down with them.
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            openForHarness()
+        }
+    }
+
+    private func openForHarness() {
+        switch DebugHarness.word {
+        case "note":
+            if let sunday = week.sunday {
+                writing = NoteTarget(kind: .sunday, day: sunday.day,
+                                     passage: Self.together(sunday.passages), heading: sunday.headline)
+            }
+        case "daily":
+            let day = shownDay
+            writing = NoteTarget(kind: .daily, day: day, passage: week.readings[day]?.passage.display,
+                                 heading: week.readings[day]?.headline)
+        case "journal":
+            pushed = .journal
+        case "channel":
+            if let first = channels.first { pushed = .channel(first.youtubeChannelId) }
+        case "passage":
+            if let sunday = week.sunday { reading = PassageSet(passages: sunday.passages) }
+        default:
+            break
+        }
+        if let sunday = week.sunday {
+            print("[Word] sunday \(MeditationNotes.dayKey(sunday.day)) 「\(sunday.headline)」 \(sunday.passages.map(\.display)) by \(sunday.preacher ?? "-") sermon=\(sunday.sermon?.id ?? "-") service=\(sunday.service?.id ?? "-")")
+        } else {
+            print("[Word] no sunday among \(week.church.count) church videos")
+        }
+        print("[Word] readings \(week.readings.count) days; church \(church)")
+    }
+    #endif
 
     // MARK: - Derived data
 
@@ -318,177 +949,11 @@ struct WordFeedView: View {
         }
     }
 
-    /// 성경 펴기: the books, or where reading stopped.
-    private var bibleOpenBar: some View {
-        let last = BibleSpot(stored: lastOpened)
-        return HStack(spacing: 8) {
-            Button { bibleOpening = BibleOpening() } label: {
-                Label("성경 펴기", systemImage: "book")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: last == nil ? .infinity : nil, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            if let last {
-                Button { bibleOpening = BibleOpening(spot: last) } label: {
-                    Label("이어 읽기 · \(last.title)", systemImage: "bookmark")
-                        .font(.subheadline)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 16)
-    }
-
-    /// The text itself, before any video.
-    ///
-    /// 말씀 opened straight into uploads, which put watching ahead of
-    /// reading on the tab named for the word. The reading is the errand;
-    /// the videos are how someone else works through it.
-    private var bibleBar: some View {
-        Button { showReading = true } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "text.book.closed.fill")
-                    .font(.title3)
-                    .foregroundStyle(.tint)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(daily.title(for: daily.translation))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.primary)
-                    Text(daily.isCurrentRead ? "읽음" : "오늘의 성경 읽기")
-                        .font(.caption2)
-                        .foregroundStyle(daily.isCurrentRead ? .green : .secondary)
-                }
-
-                Spacer(minLength: 0)
-
-                if daily.isCurrentRead {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                }
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(Color(.secondarySystemBackground),
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-    }
-
-    /// One hero on a phone, two side by side on an iPad.
-    ///
-    /// The two are the day's two obligations and they are not the same
-    /// errand: today's devotional, and last Sunday's preaching. On a phone
-    /// there is only room to lead with one, so the daily one wins.
-    @ViewBuilder
-    private var heroRow: some View {
-        let today = pinnedVideo
-        let sermon = latestSermon
-        if today != nil || sermon != nil {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 14) {
-                    if let today {
-                        heroCard(today)
-                    }
-                    if sizeClass == .regular, let sermon,
-                       sermon.videoId != today?.videoId {
-                        heroCard(sermon)
-                    }
-                    // A card alone should not grow to fill the row. On a
-                    // Monday there is no QT video, so the sermon card
-                    // stretched the whole width of an iPad — one enormous
-                    // thumbnail where two normal ones usually sit.
-                    if sizeClass == .regular { Spacer(minLength: 0) }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-        }
-    }
-
-    /// One hero card, with a way straight into the passage it preaches.
-    ///
-    /// The reference is in the title — "(사사기 16:15-31)" — so the app can
-    /// offer the text without anyone typing anything. Watching the sermon
-    /// and reading the passage are the same errand, and until now the second
-    /// half of it meant opening a different app.
-    @ViewBuilder
-    private func heroCard(_ video: CachedVideo) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button { play(video, in: [video]) } label: {
-                PinnedVideoCard(video: video)
-            }
-            .buttonStyle(.plain)
-
-            if let passage = ScriptureReference.passage(in: video.title) {
-                Button { reading = passage } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "book")
-                        Text(passage.display)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 8, weight: .semibold))
-                    }
-                    .font(.caption.weight(.medium))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    // As wide as the card it belongs to. A small capsule
-                    // under a large thumbnail read as something stuck on;
-                    // matching the width makes it part of the card.
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.accentColor.opacity(0.16))
-                    )
-                    .foregroundStyle(Color.accentColor)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        // Half an iPad at most, so two sit side by side and one does not
-        // sprawl across the whole screen.
-        .frame(maxWidth: sizeClass == .regular ? 380 : .infinity, alignment: .leading)
-    }
-
-    /// Today's from the pinned channel — which on a Saturday is 토요예배,
-    /// because that is what the channel published that day. Following the
-    /// channel's own newest upload gets this right without the app having to
-    /// know the week's shape.
-    private var pinnedVideo: CachedVideo? {
-        guard let pinned = channels.first(where: \.isPinned) else { return nil }
-        return videos(ofChannel: pinned.youtubeChannelId).first
-    }
-
-    /// The most recent Sunday sermon cut, by the church's own title marker
-    /// — among this tab's channels, where the church's is filed
-    /// (DefaultChannels): the newest of each channel's newest.
-    private var latestSermon: CachedVideo? {
-        channels.compactMap { channel in
-            videos(ofChannel: channel.youtubeChannelId).first { $0.title.contains("코너스톤교회-") }
-        }
-        .max { ($0.publishedAt ?? .distantPast) < ($1.publishedAt ?? .distantPast) }
-    }
-
-    /// Playlists added to 말씀 by link, from channels that have no section
-    /// below. One pinned from a channel's own list is shown under that
-    /// channel, and only there.
+    /// Playlists put in 말씀 — by link, or pinned from a channel's own
+    /// list — under the channels on the shelf.
     private var pinnedPlaylists: [CachedPlaylist] {
-        let shownChannels = Set(channels.map(\.youtubeChannelId))
-        return allPlaylists
+        allPlaylists
             .filter { $0.purposeRaw == Purpose.word.rawValue }
-            .filter { playlist in !(playlist.isPinned && shownChannels.contains(playlist.channelId)) }
             .sorted { ($0.isPinned ? 0 : 1, $0.title) < ($1.isPinned ? 0 : 1, $1.title) }
     }
 
@@ -515,62 +980,27 @@ struct WordFeedView: View {
             playlistError = "\(playlist.title): 최근 항목에서 찾지 못했습니다."
             return
         }
+        playlistError = nil
         host.play(queue: queue, startIndex: 0, purpose: .word)
-    }
-
-    /// Latest N for a channel, minus whatever is already a hero card.
-    private func videos(for channel: Channel) -> [CachedVideo] {
-        let heroIds = Set([pinnedVideo?.videoId, latestSermon?.videoId].compactMap { $0 })
-        return Array(videos(ofChannel: channel.youtubeChannelId).lazy
-            .filter { !heroIds.contains($0.videoId) }
-            .prefix(Self.perChannelCap))
     }
 
     // MARK: - Actions
 
-    private func playlists(for channel: Channel) -> [CachedPlaylist] {
-        allPlaylists.filter { $0.channelId == channel.youtubeChannelId }
-    }
-
-    /// Loads a channel playlist and starts playing it.
-    private func playPlaylist(_ playlist: CachedPlaylist) async {
-        guard auth.canReadYouTube else {
-            playlistError = "플레이리스트를 재생하려면 Google 로그인이 필요합니다."
-            return
-        }
-        isLoadingPlaylist = true
-        playlistError = nil
-        defer { isLoadingPlaylist = false }
-
-        let client = AppServices.client(auth: auth, quota: quota)
-        do {
-            let items = try await client.playlistItems(playlistId: playlist.playlistId)
-            let queue = items.compactMap { item -> PlayableVideo? in
-                guard !item.isUnavailable else { return nil }
-                return PlayableVideo(item: item)
-            }
-            guard !queue.isEmpty else {
-                playlistError = "\(playlist.title): 재생할 수 있는 영상이 없습니다."
-                return
-            }
-            host.play(queue: queue, startIndex: 0, purpose: .word, curated: true,
-                      source: playlist.titleFilter == nil ? .init(playlistId: playlist.playlistId, title: playlist.title) : nil)
-        } catch {
-            playlistError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        }
-    }
-
-    private func play(_ video: CachedVideo, in section: [CachedVideo]) {
-        let queue = section.map {
-            PlayableVideo(cached: $0)
-        }
-        let start = queue.firstIndex { $0.id == video.videoId } ?? 0
-        host.play(queue: queue, startIndex: start, purpose: .word)
-    }
-
     private func refresh() async {
         let client = auth.canReadYouTube ? AppServices.client(auth: auth, quota: quota) : nil
         await feed.refresh(purpose: .word, context: modelContext, client: client)
+        await readRecordings()
+    }
+
+    /// The church's streams and the hour each went up: what says where
+    /// the Sunday service begins in its recording (ServiceRecordingStore —
+    /// one unit, an hour apart at the most). The playlists are 찬양's
+    /// own; with none put there, what is kept is left as it is.
+    private func readRecordings() async {
+        let lists = ServiceRecordingStore.livePlaylists(among: allPlaylists).map(\.playlistId)
+        guard auth.canReadYouTube, !lists.isEmpty else { return }
+        await ServiceRecordingStore.shared.refresh(playlists: lists,
+                                                   client: AppServices.client(auth: auth, quota: quota))
     }
 }
 

@@ -347,6 +347,38 @@ extension ScriptureReference {
                 verses: verses
             )
         }
-        return nil
+        return readBracketedShort(title)
+    }
+
+    /// The short forms kept out of titles (typedShortForms), read where a
+    /// title sets one in brackets with chapter and verse — 「(룻 3:7-11)」.
+    /// That is how a church writes Ruth, and no ordinary word before a
+    /// number stands like that: 「주일에 11.15」 has no bracket before 에
+    /// and no colon after 11.
+    ///
+    /// Without it a Sunday on Ruth had no passage at all, and a morning
+    /// service on Ruth could not be told to follow the day's reading.
+    nonisolated(unsafe) private static let bracketedShort: NSRegularExpression? = {
+        let names = typedShortForms.map(\.korean).filter { $0 != "시편" }
+            .sorted { $0.count > $1.count }
+            .map { NSRegularExpression.escapedPattern(for: $0) }
+            .joined(separator: "|")
+        return try? NSRegularExpression(
+            pattern: "[(\\[（]\\s*(\(names))\\s*(\\d{1,3})\\s*:\\s*(\\d{1,3}(?:\\s*[-–—]\\s*\\d{1,3})?)")
+    }()
+
+    private static func readBracketedShort(_ title: String) -> Passage? {
+        let ns = title as NSString
+        guard let regex = bracketedShort,
+              let match = regex.firstMatch(in: title, range: NSRange(location: 0, length: ns.length)),
+              let chapter = Int(ns.substring(with: match.range(at: 2))) else { return nil }
+        let short = ns.substring(with: match.range(at: 1))
+        guard let english = typedShortForms.first(where: { $0.korean == short })?.english,
+              let korean = fullNames.first(where: { $0.english == english })?.korean else { return nil }
+        let verses = ns.substring(with: match.range(at: 3))
+            .replacingOccurrences(of: "–", with: "-")
+            .replacingOccurrences(of: "—", with: "-")
+            .replacingOccurrences(of: " ", with: "")
+        return Passage(koreanBook: korean, englishBook: english, chapter: chapter, verses: verses)
     }
 }

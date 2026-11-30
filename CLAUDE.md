@@ -60,6 +60,23 @@ found by the user rather than by me:
   바로가기 shelf under the way, small, never the screen itself. A new
   thing for this screen is a step with a place in that order, or a
   shortcut on the shelf; it is not another card beside the others.
+- **The 말씀 tab is the week's way with the Word**, as 오늘 is the day's:
+  주일 말씀 (the Sunday's preaching, its passage, the whole service from
+  where it begins — `WordWeek`, `SundayServiceButton`) → 매일 묵상 (the
+  week's days on a strip, each with its 매일성경 passage, its QT, one's
+  own church on it) → 이번 주 묵상 (what one wrote on each, in the order
+  it was lived — `MeditationNotes`) → 암송 (`MemoryVerses`) → 성경. It
+  was each channel's four newest videos, one block under another —
+  「여러 개의 모음집처럼 화면이 복잡하고 잘 안 들어와」; what matters is
+  that Sunday's word goes on being meditated, each day's QT follows it
+  and the meditation grows, and then memorising (user, 2026-11-29). The
+  channels are the shelf under the week (`WordChannelView`), never the
+  screen itself. A new thing for this screen is a step with a place in
+  that order, or a tile on the shelf.
+- **A service's recording begins where the service does, wherever it is
+  opened from** — 찬양's 예배 실황 row, 말씀's 주일 말씀 step, a church's
+  video list: one reading (`ServiceRecordingStore.places`), the place
+  someone marked 「여기부터」 else the service's hour by the clock.
 - **The 악보 has three modes, in this order of work:** 일반 (key and
   transposition, comparing with the print) → 편집 (correcting chords and
   marking up) → 연주 (the page alone, to play from). The key can still be

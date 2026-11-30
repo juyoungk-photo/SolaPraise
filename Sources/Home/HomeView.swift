@@ -111,9 +111,7 @@ struct HomeView: View {
     /// change, and the state set only when the channel is another one.
     @State private var psalmChannelId = HomeView.psalmChannelChosen
 
-    private static var psalmChannelChosen: String {
-        UserDefaults.standard.string(forKey: "psalm.channelId") ?? DefaultChannels.psalmAudioChannelId
-    }
+    private static var psalmChannelChosen: String { WordChannels.psalm }
 
     private static let defaultsChanged = NotificationCenter.default
         .publisher(for: UserDefaults.didChangeNotification)
@@ -780,12 +778,7 @@ struct HomeView: View {
             church = .none
             return
         }
-        var readings: [Date: String] = [:]
-        for video in videos(ofChannel: qt) {
-            guard let book = ScriptureReference.passage(in: video.title)?.bookCode,
-                  let day = EpisodeDate.inTitle(video.title) else { continue }
-            readings[day] = book
-        }
+        let readings = ChurchDaily.readings(of: videos(ofChannel: qt), title: \.title)
         let others = channels
             .filter { $0.purpose == .word && $0.youtubeChannelId != qt && $0.youtubeChannelId != psalmChannelId }
             .flatMap { videos(ofChannel: $0.youtubeChannelId) }
@@ -846,16 +839,7 @@ struct HomeView: View {
     /// The home card first, so a reader who swapped in a different 매일성경
     /// channel gets theirs; the channel list second, so the bar still works
     /// for someone who removed the card but kept the channel.
-    private var qtChannelId: String? {
-        if let id = cards.first(where: {
-            $0.kind == .channel && $0.title.contains("매일성경")
-        })?.targetId {
-            return id
-        }
-        return channels.first {
-            $0.title.contains("매일성경") || $0.title.contains("성서유니온")
-        }?.youtubeChannelId
-    }
+    private var qtChannelId: String? { WordChannels.qt(cards: cards, channels: channels) }
 
     /// 공동체성경읽기's reading of whichever psalm is showing today.
     ///
