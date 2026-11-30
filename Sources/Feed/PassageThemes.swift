@@ -74,6 +74,21 @@ enum PassageThemes {
         let theme: String
         /// The song's own passage it came through: 「시편 23:1」.
         let passage: String
+        /// How much stands behind it: two for each song that is known to
+        /// be of the theme, one for each it is only read of.
+        var weight: Int = 0
+    }
+
+    /// What a lent theme needs behind it to be the only thing known of a
+    /// song (`weight`): two songs that agree, one of them a fact. One
+    /// hymn filed under 「강림」 that cites 창세기 15:1 made a song about a
+    /// shield a 성탄 song.
+    static let agreed = 3
+
+    /// The themes a song with none of its own takes from what its passage
+    /// lends: those two songs agree on.
+    static func taken(_ lent: [Lent]?) -> [String] {
+        (lent ?? []).filter { $0.weight >= agreed }.map(\.theme)
     }
 
     /// 「1-6」「11,14」「1-3,5」 as verse numbers; empty for one not read,
@@ -149,7 +164,7 @@ enum PassageThemes {
                 .prefix(most)
                 .map { theme, total in
                     let at = total.at.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key ?? ""
-                    return Lent(theme: theme, passage: at)
+                    return Lent(theme: theme, passage: at, weight: total.facts * 2 + total.read)
                 }
             if !lent.isEmpty { out[song.id] = lent }
         }
@@ -190,12 +205,12 @@ extension SongThemes {
             "회개": ["회개와 용서", "회개와 사죄", "성결", "성결한 생활", "거룩한 생활", "Forgiveness", "Cleansing",
                     "Cleanse", "Wash", "Pardon", "Sin", "Broken"],
             "위로": ["평안과 위로", "미래와 소망", "소망", "신유", "신유의 권능", "Comfort", "Peace", "Hope", "Rest",
-                    "Healing", "Restoration", "Renewal", "Encouragement", "Calm", "Quietness"],
+                    "Healing", "Restoration", "Renewal", "Encouragement", "Calm", "Quietness", "시련과 극복"],
             "신뢰": ["인도와 보호", "주와 동행", "믿음과 확신", "신뢰와 확신", "Trust", "Faith", "Faithfulness",
                     "Assurance", "Confidence", "Refuge", "Rock", "Promises", "Guidance", "Anchor", "Shield",
                     "Shelter", "Cornerstone", "Belief"],
             "헌신": ["소명과 충성", "소명과 헌신", "헌신과 봉사", "봉사와 충성", "제자의도리", "제자의 길", "주를 본받음",
-                    "Surrender", "Commitment", "Devotion", "Follow", "Submission", "Offering"],
+                    "Surrender", "Commitment", "Devotion", "Follow", "Submission", "Offering", "헌금", "봉헌"],
             "승리": ["분투와 승리", "Victory", "Power", "Strength", "Declaration", "Proclamation", "Battle",
                     "Triumph", "Conquer", "Breakthrough"],
             "기쁨": ["Joy", "Celebration", "Rejoicing", "Dance", "Gladness", "Alleluia", "Shout"],
@@ -210,7 +225,7 @@ extension SongThemes {
             "선교": ["전도와 선교", "세계선교", "전도", "Missions", "Mission", "Evangelism", "Nations", "Great Commission"],
             "교회": ["교회", "성도의 교제", "Church", "Unity", "Community", "Fellowship", "Body Of Christ"],
             "천국": ["천국", "하나님 나라", "Heaven", "Eternity", "Eternal Life", "Kingdom", "New Jerusalem"],
-            "창조": ["창조주", "창조", "Creation", "Creator", "Nature"],
+            "창조": ["창조주", "창조", "창조와 섭리", "섭리", "자연과 환경", "Creation", "Creator", "Nature"],
             "기도": ["기도와 간구", "영창과 기도송", "Prayer", "Intercession"]
         ]
         for (theme, topics) in groups { for topic in topics { table[topic] = theme } }

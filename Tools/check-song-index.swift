@@ -670,6 +670,18 @@ expect(!SongIndex.sameSong("새벽의 노래", nil, "바람의 기도", nil), "d
                "a whole chapter meets only a whole chapter: \(themes("i"))")
         expect(PassageThemes.lend([.init(id: "x", passages: [at(psalm, "1")], facts: ["신뢰"], suggested: [])]).isEmpty,
                "verses no other song is made from lend nothing")
+        // What a song with no theme of its own takes: only what two songs agree on.
+        expect(lent["i"]?.first?.weight == 2 && PassageThemes.taken(lent["i"]).isEmpty && PassageThemes.taken(lent["d"]).isEmpty
+               && PassageThemes.taken(nil).isEmpty,
+               "one song's theme, or two readings, is lent but is not all a song is known by — \(lent["d"] ?? [])")
+        let agreed = PassageThemes.lend([
+            .init(id: "a", passages: [at(psalm, "1")], facts: ["신뢰"], suggested: []),
+            .init(id: "b", passages: [at(psalm, "1-2")], facts: [], suggested: ["신뢰", "승리"]),
+            .init(id: "c", passages: [at(psalm, "1-6")], facts: ["신뢰"], suggested: ["승리"]),
+            .init(id: "d", passages: [at(psalm, "1-3")], facts: [], suggested: []),
+        ])
+        expect(PassageThemes.taken(agreed["d"]) == ["신뢰"],
+               "two songs known to be of a theme: the song with none takes it, and not the one only read — \(agreed["d"] ?? [])")
         expect(SongThemes.theme(forTopic: "탄생")?.name == "성탄" && SongThemes.theme(forTopic: "인도와 보호")?.name == "신뢰",
                "a hymnal topic as a theme")
         expect(SongThemes.theme(forTopic: "Atonement")?.name == "십자가" && SongThemes.theme(forTopic: "Love of God")?.name == "사랑",
@@ -704,6 +716,26 @@ expect(!SongIndex.sameSong("새벽의 노래", nil, "바람의 기도", nil), "d
                && SongThemes.inTitle("우리 한 몸 되어") == ["교회"],
                "a church's name is not the theme 교회; the body is")
         expect(Set(SongThemes.all.map(\.name)).count == SongThemes.all.count, "each theme once")
+        // What only a title says (SongThemes.titleSays).
+        expect(SongThemes.inTitle("예배합니다") == ["경배"] && SongThemes.inTitle("마음의 예배") == ["경배"]
+               && SongThemes.inTitle("나는 예배자입니다") == ["경배"],
+               "예배 in a song's title is 경배, in the forms a title has it")
+        expect(SongThemes.inTitle("나는 믿네") == ["신뢰"] && SongThemes.inTitle("나는 주만 높이리") == ["영광"]
+               && SongThemes.inTitle("두려워 말라") == ["위로"] && SongThemes.inTitle("좋으신 하나님") == ["은혜"]
+               && SongThemes.inTitle("Great Is Your Faithfulness") == ["신뢰"],
+               "a theme said in a form the lyric words miss")
+        expect(SongThemes.inTitle("주여 임하소서") == ["경배", "기도"] && SongThemes.inTitle("오셔서 다스리소서") == ["기도"]
+               && SongThemes.inTitle("은혜 주소서").first == "은혜",
+               "a title asked of God is 기도 — last, so it leads only where nothing else is said: \(SongThemes.inTitle("주여 임하소서"))")
+        expect(SongThemes.inTitle("주를 찬양").isEmpty && SongThemes.inTitle("난 노래해").isEmpty
+               && SongThemes.inTitle("온전하기 위하여").isEmpty && SongThemes.inTitle("시선").isEmpty,
+               "찬양 and 노래 say no theme — every song is one; 온전하기 is not 전하")
+        expect(SongThemes.hits(in: "오늘 주일예배를 드립니다 예배합니다 주여 임하소서 나는 믿네")["경배"] == nil
+               && SongThemes.hits(in: "나는 믿네 주소서").isEmpty,
+               "what only a title says is not read from a description: \(SongThemes.hits(in: "주일예배를 드립니다 주소서"))")
+        expect(SongThemes.theme(forTopic: "창조와 섭리")?.name == "창조" && SongThemes.theme(forTopic: "시련과 극복")?.name == "위로"
+               && SongThemes.theme(forTopic: "봉헌")?.name == "헌신" && SongThemes.theme(forTopic: "성자") == nil,
+               "the hymnal's topics that say a theme; 성자 says none")
         var withLent = SongIndex.build(notes: [], services: [
             SongIndex.Service(date: day("2026-03-01"), songs: [.init(title: "새벽의 노래")]),
         ], videos: [])

@@ -126,6 +126,40 @@ enum SongThemes {
 
     static let byName: [String: Theme] = Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) })
 
+    /// What a title alone says, beside `words`.
+    ///
+    /// WHY: three songs in five had no theme at all (user, 2026-11-29:
+    /// 「이게 현재 취약점이네」), and among them songs every team sings
+    /// whose titles say it plainly in a form the words above miss:
+    /// 「예배합니다」 is not 「예배하」, 「나는 믿네」 not 「믿음」, 「나는 주만
+    /// 높이리」 not 「높임」. Chosen from the catalog's titles that read as
+    /// nothing, each word looked at with the titles it reaches; left out
+    /// were the ones that say little or two things — 「찬양해」 and 「노래해」
+    /// (every song is one), 「생명」, 「그날」, 「오소서」, 「바람」. A title
+    /// ending 「…소서」 is asked of God: 기도, the last theme of the list,
+    /// so it leads only where the title says nothing else.
+    private static let titleSays: [String: [String]] = [
+        "경배": ["예배합", "예배해", "예배자", "예배를", "예배로", "예배는", "의 예배", "예배 드", "예배드", "가까이",
+                "주의 얼굴", "얼굴을 구", "임하소서", "임하시", "worship you", "draw near", "draw me"],
+        "영광": ["높이세", "높이리", "높이며", "높일", "높으신", "왕의 왕", "나의 왕", "우리 왕", "왕께", "호산나",
+                "송축", "hosanna", "exalt", "exalted", "lift your name", "how great"],
+        "신뢰": ["믿", "붙드", "붙들", "함께 하시", "함께하시", "지키시", "believe", "faithfulness"],
+        "위로": ["두려워", "두려움", "새 힘", "염려", "수고하고 무거운", "괜찮"],
+        "기도": ["소서", "구하오", "구합니다"],
+        "부활": ["alive"],
+        "천국": ["주의 나라", "그 나라", "아버지의 나라"],
+        "헌신": ["드리리", "주께 드리", "내 삶"],
+        "은혜": ["선하신", "선하심", "좋으신", "goodness", "is good", "so good"],
+        "구원": ["자유", "freedom", "set me free"],
+        "창조": ["만물"],
+        "선교": ["가서 전하", "전하라", "전하세", "전하는", "증인", "세상을 향", "민족"]
+    ]
+
+    /// Every theme with all a title may say it by, in the order of `all`.
+    private static let inTitles: [(name: String, words: [String])] = all.map {
+        ($0.name, $0.words + (titleSays[$0.name] ?? []))
+    }
+
     /// A song's 태그 with `theme` said — added under the theme's own name,
     /// unless a tag already means it (「보혈」 is 십자가 already).
     static func tags(_ tags: [String], adding theme: String) -> [String] {
@@ -161,10 +195,11 @@ enum SongThemes {
         return found
     }
 
-    /// Themes a title names, in the order of `all`.
+    /// Themes a title names, in the order of `all` — by the words a lyric
+    /// says them with, and by those only a title does (`titleSays`).
     static func inTitle(_ title: String) -> [String] {
-        let found = hits(in: title)
-        return all.map(\.name).filter { found[$0] != nil }
+        let lower = title.lowercased()
+        return inTitles.filter { theme in theme.words.contains { occurrences(of: $0, in: lower) > 0 } }.map(\.name)
     }
 
     /// The lines of a description that read as lyrics: not a link, a

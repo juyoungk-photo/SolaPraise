@@ -34,6 +34,9 @@ extension CatalogSpace {
             return at.reduce(0, +) / Double(at.count)
         }
 
+        // What is known of each catalog song's themes and what is only
+        // read, for lending by passage below.
+        var known: [String: (facts: [String], read: [String])] = [:]
         if let catalog {
             for song in catalog.songs {
                 let entry = built.entry(catalog: song.id)
@@ -66,6 +69,7 @@ extension CatalogSpace {
 
                 if let entry, !entry.themes.isEmpty {
                     point.themes = entry.themes
+                    known[song.id] = (entry.confirmedThemes + entry.hymnThemes, entry.suggestedThemes)
                 } else {
                     let topics = PassageThemes.themes(fromTopics: song.themes ?? [])
                     var themes = topics.facts
@@ -76,6 +80,7 @@ extension CatalogSpace {
                         themes.append(name)
                     }
                     point.themes = themes
+                    known[song.id] = (topics.facts, themes.filter { !topics.facts.contains($0) })
                 }
                 point.chords = song.harmony?.distinct
                 point.key = entry?.key ?? catalog.lentKey(song).flatMap(SongKey.init)
@@ -97,6 +102,20 @@ extension CatalogSpace {
                 if let entry { entryPoint[entry.id] = song.id }
                 songs.append(point)
                 for other in song.medley ?? [] { pairs.append((song.id, other)) }
+            }
+            // A song nothing says a theme of takes what its passage lends
+            // (PassageThemes.lend, as the index's own songs do): 「시편
+            // 23편」 is 신뢰 because the songs of those verses are. Only
+            // where two songs agree (`agreed`) — here the lent theme is
+            // all the song has, and it decides where the song stands.
+            let lenders = songs.filter { !$0.passages.isEmpty }.map { point -> PassageThemes.Song in
+                let said = known[point.id] ?? ([], [])
+                return PassageThemes.Song(id: point.id, passages: point.passages, facts: said.facts, suggested: said.read)
+            }
+            let lent = PassageThemes.lend(lenders)
+            for i in songs.indices where songs[i].themes.isEmpty {
+                let got = PassageThemes.taken(lent[songs[i].id])
+                if !got.isEmpty { songs[i].themes = got }
             }
         }
 
