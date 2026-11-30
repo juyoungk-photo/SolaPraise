@@ -218,25 +218,31 @@ final class PlayerCoordinator: NSObject, ObservableObject {
         // by JavaScript into a view that is gone loaded nothing and reported
         // nothing — a black rectangle with no error to explain it.
         let isFirst = loadedVideoId == nil || webView == nil
+        guard isFirst else {
+            // `loadedVideoId` is left as it is: by it load() tells the
+            // video already in the player from a new one. Set here first,
+            // every song chosen while another played was 「the same
+            // video」 — seeked to its start and played on: the player
+            // opened on the new title over the old song (user,
+            // 2026-11-29).
+            load(videoId: videoId)
+            return
+        }
         loadedVideoId = videoId
         hasRetriedLoad = false
         recoveredAutomatically = false
 
-        if isFirst {
-            // A song that begins part-way: picked up there when the page
-            // says `ready`, as a page built again is (Resume).
-            let start = startOf?(videoId) ?? 0
-            if start > 0 {
-                resume = Resume(at: start, playing: autoplay)
-                #if DEBUG
-                print("[FocusPlayer] page for \(videoId) from \(Int(start))s")
-                #endif
-            }
-            serve(videoId: videoId)
-            watchForSilentFailure(videoId: videoId)
-        } else {
-            load(videoId: videoId)
+        // A song that begins part-way: picked up there when the page
+        // says `ready`, as a page built again is (Resume).
+        let start = startOf?(videoId) ?? 0
+        if start > 0 {
+            resume = Resume(at: start, playing: autoplay)
+            #if DEBUG
+            print("[FocusPlayer] page for \(videoId) from \(Int(start))s")
+            #endif
         }
+        serve(videoId: videoId)
+        watchForSilentFailure(videoId: videoId)
     }
 
     /// Where a song begins when it is come to — the place its link names,
@@ -506,7 +512,7 @@ final class PlayerCoordinator: NSObject, ObservableObject {
         }
         passedSongEnd = false
         #if DEBUG
-        if start > 0 { print("[FocusPlayer] load \(videoId) from \(Int(start))s (page ready: \(documentReady))") }
+        print("[FocusPlayer] load \(videoId) from \(Int(start))s, after \(loadedVideoId ?? "nothing") (page ready: \(documentReady))")
         #endif
         reportLeaving()
         // Whoever asks — the next song, a tap in the queue, PiP carrying on —

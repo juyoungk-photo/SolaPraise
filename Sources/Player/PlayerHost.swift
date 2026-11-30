@@ -296,11 +296,20 @@ final class PlayerHost: ObservableObject {
         let cleaned = curated ? queue : Self.watchable(queue, keeping: chosen)
         isCurated = curated
         self.source = source
+        let before = isVisible ? current : nil
 
         self.queue = cleaned
         for video in cleaned { played[video.id] = video }
         // The song chosen itself: its video may be in the queue twice.
         index = cleaned.firstIndex(of: chosen) ?? cleaned.firstIndex { $0.id == chosen.id } ?? 0
+        // Another song of the video already in the player — a medley's
+        // next line, chosen outside the player: the view is shown the
+        // video it already has and asks for nothing, so the move to the
+        // song's place is asked for here. The same song chosen again
+        // plays on where it is.
+        if let before, let now = current, before.id == now.id, before.partId != now.partId {
+            coordinator.load(videoId: now.id)
+        }
         // Something new was chosen to watch: out of the floating window and
         // onto the screen.
         if coordinator.isPictureInPicture { coordinator.setPictureInPicture(false) }

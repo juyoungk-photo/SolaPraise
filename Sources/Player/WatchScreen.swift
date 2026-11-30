@@ -283,7 +283,11 @@ struct WatchScreen: View {
         )) { _ in
             hasExternalInput = AudioEngine.hasExternalInput
         }
-        .onChange(of: index) { _, _ in
+        // The song, not its place in the queue alone: a new queue chosen
+        // while this screen is up begins at the place the last one was
+        // at — 0 after 0 — and the page kept the last video's 찬양 순서
+        // under the new one.
+        .onChange(of: "\(index)|\(current?.id ?? "")") { _, _ in
             // Otherwise the next song's chords land in the previous song's
             // chart, at timestamps from a different recording.
             finishDetection(showSheet: false)
