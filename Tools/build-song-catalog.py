@@ -1935,7 +1935,9 @@ def load_judged(config):
 
 def load_read_themes(config):
     """What Claude read each song to be about, by song id
-    (judge-song-themes.py); a song judged twice goes by the later."""
+    (judge-song-themes.py). A song judged twice goes by the later — but
+    a later "unknown" does not take away a reading: a page that could
+    not be read says nothing against what was known of the song."""
     spec = config.get("themes_read") or {"file": "catalog/themes-claude.jsonl"}
     path = at(config, spec["file"])
     out = {}
@@ -1946,15 +1948,18 @@ def load_read_themes(config):
             record = json.loads(line)
         except ValueError:
             continue
+        earlier = out.get(record["id"])
+        if earlier and earlier.get("themes") and not (record.get("themes") and record.get("basis") != "unknown"):
+            continue
         out[record["id"]] = record
     return out
 
 
 def apply_read_themes(config, songs, aliases):
     """Each song's `read`: the themes Claude read it to be about, and how
-    it came to say them — `how` "lyrics" (the lyric lines under `video`)
-    or "known" (no lyrics given; it knows the song) — with when, by what
-    and its note of a few words. Beside `themes`, never in it: `themes` is
+    it came to say them — `how` "lyrics" (the lyric lines under `video`,
+    or printed on the chart page `chart`) or "known" (no lyrics given; it
+    knows the song) — with when, by what and its note of a few words. Beside `themes`, never in it: `themes` is
     what a hymnal or a publisher files the song under. Nothing for a song
     it did not know. Returns the counts."""
     by_id = {}
@@ -1976,6 +1981,9 @@ def apply_read_themes(config, songs, aliases):
         source = record.get("from") or ""
         if record["basis"] == "lyrics" and source.startswith("video:"):
             read["video"] = source[len("video:"):]
+        elif record["basis"] == "lyrics" and source.startswith("chart:"):
+            read["chart"] = source[len("chart:"):]
+            counts["lyrics, from a chart"] += 1
         for key, name in (("note", "note"), ("at", "at"), ("model", "by")):
             if record.get(key):
                 read[name] = record[key]

@@ -2,9 +2,10 @@
 #
 #  judge-song-themes.py — what a catalog song is about, of the app's own
 #  themes (SongThemes.swift), as Claude reads it: from the song's lyrics
-#  where a video of it carries them in its description, else as Claude
-#  knows the song, else nothing. Once, on the developer's Mac; never in
-#  the app, which only reads the answers the catalog was built with.
+#  — printed on its chart page (--pages), or under a video of it in the
+#  video's description — else as Claude knows the song, else nothing.
+#  Once, on the developer's Mac; never in the app, which only reads the
+#  answers the catalog was built with.
 #
 #  WHY: three songs in five had no theme (user, 2026-11-29: 「이게 현재
 #  취약점이네」) and rules reach few of them — 「시선」, 「꽃들도」, 「소원」
@@ -17,21 +18,31 @@
 #
 #  How a theme came to be said of a song is kept with it (user: 「주제가
 #  나온 경위에 대해서도 곡의 메타정보가 기억하게」): each answer has its
-#  `basis` — "lyrics" (read from the lines under the video named in
-#  `from`), "known" (no lyrics given; Claude knows this song), "unknown"
-#  (neither: no themes) — with how sure, the model and the day.
+#  `basis` — "lyrics" (read from the lines of what `from` names: a
+#  video's description, or a chart page), "known" (no lyrics given;
+#  Claude knows this song), "unknown" (neither: no themes) — with how
+#  sure, the model and the day.
 #
 #  What goes out: the song's titles, writers and the teams that sing it,
-#  and the lyric lines of one video's description. What is kept: theme
-#  names and a note of a few words. No lyric is written to a file here or
-#  comes back; the descriptions are fetched, sent and dropped.
+#  and the lyric lines of one video's description or one chart page.
+#  What is kept: theme names and a note of a few words. No lyric is
+#  written to a file here or comes back: descriptions are fetched, pages
+#  are read by Vision (Tools/catalog-page-heads.swift --whole, its output
+#  taken as it comes), sent and dropped. Chart pages are those the
+#  catalog's own list has (catalog/pages.tsv): the sealed test pages are
+#  not in it and are never read.
 #
 #  Usage (the anthropic SDK and an `ant auth login` profile or API key;
 #  YOUTUBE_API_KEY from the environment or Secrets.xcconfig):
 #      judge-song-themes.py pilot [--songs 25] [--ids c0001,c0002] [--ids-file F] [--out F]
 #          one request now, printed, with its cost; kept only with --out
 #      judge-song-themes.py submit [--limit N] [--ids-file F] [--with-hymns] [--no-lyrics]
-#          every song not judged yet, as one Message Batch (half price)
+#                                  [--pages] [--redo unknown,known]
+#          every song not judged yet, as one Message Batch (half price).
+#          --pages: only songs that have a chart page, read from the page.
+#          --redo: also songs whose last answer was one of these — a song
+#          Claude did not know, or knew without lyrics, read again now
+#          that there are lyrics to read
 #      judge-song-themes.py collect
 #          the batches that have ended, appended to the answers
 #
@@ -46,7 +57,9 @@ import json
 import os
 import re
 import ssl
+import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -59,6 +72,8 @@ from anthropic.types.messages.batch_create_params import Request
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.environ.get("SOLAPRAISE_TESTDATA") or os.path.expanduser("~/Documents/Project/SolaPraise-testdata")
 CATALOG = os.path.join(REPO, "Resources", "song-catalog.json")
+PAGES = os.path.join(DATA, "catalog", "pages.tsv")
+HEADS = os.path.join(DATA, "catalog", "heads.jsonl")
 ANSWERS = os.path.join(DATA, "catalog", "themes-claude.jsonl")
 BATCHES = os.path.join(DATA, "catalog", "themes-claude-batches.json")
 
@@ -87,11 +102,16 @@ def themes():
 THEMES = themes()
 NAMES = [name for name, _ in THEMES]
 
+# The lines of a chart page that are not words to sing: a chord, a
+# number, a credit.
+CHORD_LINE = re.compile(r"^[\sA-G#b♯♭mMajdimsuagd0-9/()+\-.,|:%]*$")
+PAGE_MARKS = ["©", "copyright", "ccli", "작사", "작곡", "편곡", "words", "music by", "all rights", "http", "www."]
+
 SYSTEM = """You know Korean worship songs (찬양, CCM), Korean hymns (찬송가) and the English worship songs and hymns they are translated from. For each song in the list, say what the song is about, choosing from this fixed list of themes (the name, then what else it covers):
 
 """ + "\n".join(f"- {name}: {', '.join(a for a in aliases if a != name) or name}" for name, aliases in THEMES) + """
 
-Each song comes with its titles, its writers and the teams that sing it. Some come with "lyrics": lines taken from the description under a video of the song. They are usually the song's lyrics, but may be mixed with a greeting, a Bible verse, credits or an announcement, may be another song's, or may be no lyrics at all.
+Each song comes with its titles, its writers and the teams that sing it. Some come with "lyrics": lines taken from the description under a video of the song, or read by OCR off a page of its sheet music. Under a video they are usually the song's lyrics, but may be mixed with a greeting, a Bible verse, credits or an announcement, may be another song's, or may be no lyrics at all. Off a sheet they are the words under the staves as a machine read them: out of order between verses, syllables spaced apart or misread, chord names and page furniture among them — read through that to what the song says.
 
 basis:
 - "lyrics": the lines given are this song's lyrics, and you read its themes from them.
@@ -202,6 +222,87 @@ def descriptions(ids):
     return out
 
 
+def norm(text):
+    return re.sub(r"[^0-9A-Za-z가-힣]", "", text).lower()
+
+
+def chart_pages(songs):
+    """song id → (page name, path): the page of a blog post by its post,
+    of a songbook by the song's title at the page's head — one page only,
+    or none."""
+    if not os.path.exists(PAGES):
+        return {}
+    by_post, of_book = {}, {}
+    for line in open(PAGES, encoding="utf-8"):
+        name, _, path = line.rstrip("\n").partition("\t")
+        found = re.match(r"h-([a-z]+?)(\d+)-", name)
+        if found and not name.startswith(("h-lf-", "h-mw-")):
+            by_post.setdefault((found.group(1), int(found.group(2))), (name, path))
+        elif name.startswith("h-lf-"):
+            of_book.setdefault("scm7", []).append((name, path))
+        elif name.startswith("h-mw-"):
+            of_book.setdefault("mw", []).append((name, path))
+    heads = {}
+    if os.path.exists(HEADS):
+        for line in open(HEADS, encoding="utf-8"):
+            record = json.loads(line)
+            heads[record["name"]] = norm("".join(l["text"] for l in record["lines"]))
+    out = {}
+    for song in songs:
+        for chart in song.get("charts", []):
+            page = by_post.get((chart["src"], chart.get("post")))
+            if page:
+                out[song["id"]] = page
+                break
+        if song["id"] in out:
+            continue
+        key = norm(song["title"])
+        for chart in song.get("charts", []):
+            hits = [p for p in of_book.get(chart["src"], []) if len(key) >= 3 and key in heads.get(p[0], "")]
+            if len(hits) == 1:
+                out[song["id"]] = hits[0]
+                break
+    return out
+
+
+def page_reader():
+    """The page reader, built once a run where the system keeps such things."""
+    binary = os.path.join(tempfile.gettempdir(), "solapraise-catalog-heads")
+    source = os.path.join(REPO, "Tools", "catalog-page-heads.swift")
+    if not os.path.exists(binary) or os.path.getmtime(binary) < os.path.getmtime(source):
+        subprocess.run(["swiftc", "-O", "-o", binary, source], check=True)
+    return binary
+
+
+def page_lines(pages):
+    """page name → the lines to sing on it. Read by Vision as the list is
+    walked; what it reads is held here and nowhere else."""
+    if not pages:
+        return {}
+    with tempfile.NamedTemporaryFile("w", suffix=".tsv", encoding="utf-8") as listing:
+        for name, path in pages:
+            listing.write(f"{name}\t{path}\n")
+        listing.flush()
+        read = subprocess.run([page_reader(), listing.name, "--whole"], capture_output=True, text=True, check=True)
+    out = {}
+    for line in read.stdout.splitlines():
+        record = json.loads(line)
+        kept, letters = [], 0
+        for item in record["lines"]:
+            text = item["text"].strip()
+            lower = text.lower()
+            if len(text) < 2 or CHORD_LINE.match(text) or any(mark in lower for mark in PAGE_MARKS):
+                continue
+            if not re.search(r"[가-힣]{2}|[A-Za-z]{3}", text):
+                continue
+            letters += len(text)
+            if len(kept) >= 90 or letters > 2600:
+                break
+            kept.append(text)
+        out[record["name"]] = kept
+    return out
+
+
 def candidates(song, lengths):
     """The song's videos that may carry its lyrics: its team's own first."""
     ids = [s["video"] for s in song.get("sung", [])] + [a["video"] for a in song.get("albums", [])] \
@@ -217,17 +318,25 @@ def candidates(song, lengths):
     return out[:3]
 
 
-def with_lyrics(songs, lengths, fetch=True):
-    """[(song, lines, video)] — the lines of the first of a song's videos that has enough."""
-    wanted = {s["id"]: candidates(s, lengths) for s in songs} if fetch else {}
+def with_lyrics(songs, lengths, fetch=True, pages=None):
+    """[(song, lines, source)] — the lines of the song's chart page where
+    `pages` has one, else of the first of its videos that has enough;
+    `source` says which: 「chart:<page>」 or 「video:<id>」."""
+    pages = pages or {}
+    printed = page_lines([pages[s["id"]] for s in songs if s["id"] in pages]) if fetch else {}
+    wanted = {s["id"]: candidates(s, lengths) for s in songs
+              if len(printed.get(pages.get(s["id"], ("",))[0], [])) < FEWEST_LINES} if fetch else {}
     texts = descriptions([v for ids in wanted.values() for v in ids]) if any(wanted.values()) else {}
     out = []
     for song in songs:
         lines, source = [], None
+        name = pages.get(song["id"], ("",))[0]
+        if len(printed.get(name, [])) >= FEWEST_LINES:
+            lines, source = printed[name], f"chart:{name}"
         for video in wanted.get(song["id"], []):
             found = lyric_lines(texts.get(video, ""))
             if len(found) >= FEWEST_LINES:
-                lines, source = found, video
+                lines, source = found, f"video:{video}"
                 break
         out.append((song, lines, source))
     return out
@@ -266,7 +375,8 @@ def params(read):
 
 def answers_of(message, songs, sources):
     """The answer lines of one response; songs it left out are left unjudged.
-    `sources`: song id → the video whose lines were sent, or None."""
+    `sources`: song id → what the lines sent were read from (「video:…」,
+    「chart:…」), or None."""
     if message.stop_reason != "end_turn":
         raise RuntimeError(f"stopped: {message.stop_reason}")
     text = next(b.text for b in message.content if b.type == "text")
@@ -278,6 +388,9 @@ def answers_of(message, songs, sources):
         if not song:
             continue
         basis, source = answer["basis"], sources.get(song["id"])
+        # The first batch kept a bare video id.
+        if source and ":" not in source:
+            source = f"video:{source}"
         # Read from lyrics only if lyrics went out; and nothing is known of
         # a song it calls unknown.
         if basis == "lyrics" and not source:
@@ -285,20 +398,23 @@ def answers_of(message, songs, sources):
         picked = [] if basis == "unknown" else [t for t in dict.fromkeys(answer["themes"]) if t in NAMES][:3]
         out.append({"id": song["id"], "title": song["title"], "themes": picked, "basis": basis,
                     "confidence": answer["confidence"], "note": answer["note"][:80],
-                    "from": f"video:{source}" if basis == "lyrics" else None,
+                    "from": source if basis == "lyrics" else None,
                     "model": MODEL, "at": today})
     return out
 
 
-def judged():
-    done = set()
+def judged(redo=()):
+    """The songs with an answer — but for those whose last answer's basis
+    is in `redo`, which are asked again."""
+    last = {}
     if os.path.exists(ANSWERS):
         for line in open(ANSWERS, encoding="utf-8"):
             try:
-                done.add(json.loads(line)["id"])
+                record = json.loads(line)
+                last[record["id"]] = record.get("basis")
             except (ValueError, KeyError):
                 pass
-    return done
+    return {sid for sid, basis in last.items() if basis not in redo}
 
 
 def batches():
@@ -338,6 +454,8 @@ def main():
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--with-hymns", action="store_true")
     parser.add_argument("--no-lyrics", action="store_true")
+    parser.add_argument("--pages", action="store_true")
+    parser.add_argument("--redo", default="")
     parser.add_argument("--out", default="")
     args = parser.parse_args()
     catalog = json.load(open(CATALOG, encoding="utf-8"))
@@ -352,8 +470,9 @@ def main():
             else [s for s in songs if not s.get("hymn")][:args.songs]
         usage = {"in": 0, "out": 0}
         lines = []
+        pages = chart_pages(chosen) if args.pages else {}
         for start in range(0, len(chosen), PER_REQUEST):
-            read = with_lyrics(chosen[start:start + PER_REQUEST], lengths, fetch=not args.no_lyrics)
+            read = with_lyrics(chosen[start:start + PER_REQUEST], lengths, fetch=not args.no_lyrics, pages=pages)
             message = client.messages.create(**params(read))
             usage["in"] += message.usage.input_tokens
             usage["out"] += message.usage.output_tokens
@@ -364,6 +483,7 @@ def main():
         if args.out:
             append(lines, args.out)
         by_basis = {b: sum(1 for l in lines if l["basis"] == b) for b in ("lyrics", "known", "unknown")}
+        by_basis["from a chart"] = sum(1 for l in lines if (l["from"] or "").startswith("chart:"))
         per_song = cost(usage, batch=True) / max(len(chosen), 1)
         print(f"{len(chosen)} songs: {by_basis}; tokens in {usage['in']}, out {usage['out']}; "
               f"${cost(usage, batch=False):.3f} now, ~${per_song * len(songs):.2f} for all {len(songs)} as a batch",
@@ -372,15 +492,17 @@ def main():
 
     if args.command == "submit":
         pending = {sid for b in batches() if not b.get("collected") for sid in b["ids"]}
-        done = judged()
+        done = judged(redo=tuple(b for b in args.redo.split(",") if b))
+        pages = chart_pages(songs) if args.pages else {}
         todo = [s for s in songs if s["id"] not in done and s["id"] not in pending
-                and (s["id"] in asked if asked else (args.with_hymns or not s.get("hymn")))]
+                and (s["id"] in asked if asked else (args.with_hymns or not s.get("hymn")))
+                and (not args.pages or s["id"] in pages)]
         if args.limit:
             todo = todo[:args.limit]
         if not todo:
             print("nothing to judge")
             return
-        read = with_lyrics(todo, lengths, fetch=not args.no_lyrics)
+        read = with_lyrics(todo, lengths, fetch=not args.no_lyrics, pages=pages)
         chunks = [read[i:i + PER_REQUEST] for i in range(0, len(read), PER_REQUEST)]
         requests = [Request(custom_id=f"r{n:04d}", params=MessageCreateParamsNonStreaming(**params(chunk)))
                     for n, chunk in enumerate(chunks)]
@@ -393,7 +515,8 @@ def main():
                       "ids": [s["id"] for s in todo]})
         save_batches(items)
         print(f"batch {batch.id}: {len(todo)} songs in {len(requests)} requests, "
-              f"{sum(1 for _, lines, _ in read if lines)} with lyrics")
+              f"{sum(1 for _, lines, _ in read if lines)} with lyrics "
+              f"({sum(1 for _, _, v in read if (v or '').startswith('chart:'))} from a chart page)")
         return
 
     # collect

@@ -286,6 +286,7 @@ enum CheckSongCatalog {
             + #"{"id":"c1","title":"가나다","charts":[],"themes":["인도와 보호"],"#
             + #""read":{"themes":["신뢰","위로"],"how":"lyrics","video":"vid1","note":"주만 바라봄","at":"2026-11-30","by":"m"}},"#
             + #"{"id":"c2","title":"라마바","charts":[],"read":{"themes":["헌신"],"how":"known","medium":true}},"#
+            + #"{"id":"c4","title":"차카타","charts":[],"read":{"themes":["은혜"],"how":"lyrics","chart":"h-e1-img01"}},"#
             + #"{"id":"c3","title":"사아자","charts":[]}]}"#
         let withRead = try? SongCatalog(data: Data(readFixture.utf8))
         let readOne = withRead?.song("c1")?.read
@@ -295,6 +296,9 @@ enum CheckSongCatalog {
         expect(withRead?.song("c2")?.read?.how == "known" && withRead?.song("c2")?.read?.medium == true
                && withRead?.song("c2")?.read?.video == nil && withRead?.song("c3")?.read == nil,
                "a reading from knowing the song has no video; a song never read has none")
+        expect(withRead?.song("c4")?.read?.chart == "h-e1-img01" && withRead?.song("c4")?.read?.video == nil
+               && readOne?.chart == nil,
+               "lyrics read off a chart page say which page, and are not a video's")
         // Every upload of the channels, attached where the catalog was
         // built (build-song-catalog.py attach_videos): newest first.
         expect(last.videos == ["up9", "vid2"] && catalog.song("c0003")?.videos == ["up3b", "up3a"] && first.videos == nil,

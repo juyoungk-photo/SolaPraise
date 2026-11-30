@@ -204,7 +204,10 @@ struct SongCatalogPanel: View {
             // hymnal or a publisher files it under — with how the reading
             // came about, when, and what the reader took the song to say.
             if let reading = song.reading {
-                let trail = [reading.how.phrase, song.read?.medium == true ? "확신은 중간" : nil, song.read?.at]
+                // Where the lyrics were: on its chart, or under a video.
+                let place = reading.how != .lyrics ? nil
+                    : song.read?.chart != nil ? "악보의 가사" : song.read?.video != nil ? "영상 설명의 가사" : nil
+                let trail = [reading.how.phrase, place, song.read?.medium == true ? "확신은 중간" : nil, song.read?.at]
                     .compactMap { $0 }.joined(separator: " · ")
                 row("읽은 주제", ([reading.themes.joined(separator: " · "), trail] + [song.read?.note].compactMap { $0 })
                     .joined(separator: "\n"))

@@ -215,8 +215,10 @@ struct SongCatalog {
         let how: String
         /// Fairly sure, not sure.
         let medium: Bool?
-        /// The video whose description the lyrics were read from.
+        /// The video whose description the lyrics were read from — or
+        /// the chart page they are printed on.
         let video: String?
+        let chart: String?
         /// What the song says, in a few words of the reader's own.
         let note: String?
         /// The day it was read, and by what.

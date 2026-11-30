@@ -16,6 +16,10 @@
 //  fractions of the page, h in pixels with the page drawn 1600 wide —
 //  every line in the top quarter, top first.
 //
+//  With --whole, every line of the page: its lyrics too, for
+//  Tools/judge-song-themes.py, which reads them from this tool's output as
+//  it comes and keeps none of it — do not send that to a file.
+//
 //  Run:
 //      swiftc -O -o /tmp/catalog-heads Tools/catalog-page-heads.swift
 //      /tmp/catalog-heads pages.tsv > heads.jsonl
@@ -28,6 +32,7 @@ import Vision
 import CoreGraphics
 import ImageIO
 
+let whole = CommandLine.arguments.contains("--whole")
 let listing = try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
 for row in listing.split(separator: "\n") {
     let fields = row.split(separator: "\t").map(String.init)
@@ -47,7 +52,7 @@ for row in listing.split(separator: "\n") {
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
     context.interpolationQuality = .high
     context.draw(raw, in: CGRect(x: 0, y: 0, width: width, height: height))
-    let quarter = height / 4
+    let quarter = whole ? height : height / 4
     guard let page = context.makeImage(), let top = page.cropping(to: CGRect(x: 0, y: 0, width: width, height: quarter)) else { continue }
 
     let request = VNRecognizeTextRequest()
