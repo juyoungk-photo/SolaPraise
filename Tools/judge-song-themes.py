@@ -45,6 +45,13 @@
 #          that there are lyrics to read
 #      judge-song-themes.py collect
 #          the batches that have ended, appended to the answers
+#      judge-song-themes.py search [--ids-file F] [--songs 20] [--searches 2] [--out F]
+#          a trial, not yet a way to run the catalog: one request a song
+#          with the API's web search (user, 2026-11-30: 「클로드가 그 노래의
+#          정보를 가지고 찾아낼 수 있잖아?」), for songs with no video and
+#          no chart page. The answer's basis is then "search", with the
+#          page it went by in `from`. Printed with its cost — a search is
+#          billed by the search besides its tokens; kept only with --out
 #
 #  Files (under $SOLAPRAISE_TESTDATA/catalog):
 #      themes-claude.jsonl          one line per song judged
@@ -52,6 +59,7 @@
 #
 
 import argparse
+import concurrent.futures
 import datetime
 import json
 import os
@@ -82,6 +90,10 @@ EFFORT = "medium"
 PER_REQUEST = 25
 # Per million tokens, Claude Opus 5.5; a batch costs half.
 PRICE_IN, PRICE_OUT = 4.00, 20.00
+
+# Web search (the trial): searches a song at most, and requests at once.
+# Per thousand searches, on top of the tokens of what they return.
+SEARCHES, SEARCHERS, PRICE_SEARCHES = 2, 4, 10.00
 
 # A video whose description may be one song's lyrics: not a whole service,
 # not a clip.
@@ -373,6 +385,65 @@ def params(read):
     }
 
 
+SEARCH_SYSTEM = SYSTEM + """
+
+For this request you have web search, and the list is one song. Find what this song's words say:
+- Search in the song's own language with its title in quotes and 가사 (or lyrics), adding the writer, the team or the songbook given. One search is usually enough; stop as soon as a page settles it.
+- basis "search": a page you found is clearly about this very song — its title together with the writer, team, songbook or opening words given — and shows its lyrics or describes them. Read the themes from that.
+- If the pages are of another song of the same title, or you cannot tell, the song stays "unknown" unless you know it yourself ("known").
+- Do not write out the song's lyrics anywhere in your reply.
+
+End your reply with one JSON object on its own, and nothing after it:
+{"id": "...", "themes": ["..."], "basis": "search" | "known" | "unknown", "confidence": "high" | "medium", "note": "...", "source": "the URL of the page you went by, or an empty string"}"""
+
+
+def search_song(client, song, books, searches=SEARCHES):
+    """One song looked up on the web: (answer line or None, usage)."""
+    told = describe(song, [])
+    if books:
+        told["songbooks"] = books
+    messages = [{"role": "user", "content": "The song, as a JSON object:\n" + json.dumps(told, ensure_ascii=False)}]
+    usage = {"in": 0, "out": 0, "searches": 0}
+    message = None
+    # A long search turn pauses; sent back as it is, it goes on.
+    for _ in range(4):
+        message = client.messages.create(
+            model=MODEL, max_tokens=8000, system=SEARCH_SYSTEM,
+            output_config={"effort": EFFORT},
+            tools=[{"type": "web_search_20260209", "name": "web_search", "max_uses": searches}],
+            messages=messages)
+        usage["in"] += message.usage.input_tokens
+        usage["out"] += message.usage.output_tokens
+        tools_used = getattr(message.usage, "server_tool_use", None)
+        usage["searches"] += getattr(tools_used, "web_search_requests", 0) or 0
+        if message.stop_reason != "pause_turn":
+            break
+        messages = [messages[0], {"role": "assistant", "content": message.content}]
+    if message.stop_reason != "end_turn":
+        return None, usage
+    text = "".join(block.text for block in message.content if block.type == "text")
+    found = None
+    for match in re.finditer(r"\{[^{}]*\}", text):
+        try:
+            candidate = json.loads(match.group(0))
+        except ValueError:
+            continue
+        if isinstance(candidate, dict) and "basis" in candidate:
+            found = candidate
+    if not found or found.get("basis") not in ("search", "known", "unknown"):
+        return None, usage
+    basis = found["basis"]
+    source = str(found.get("source") or "")
+    if basis == "search" and not source.startswith("http"):
+        basis = "known"
+    themes_said = found.get("themes") if isinstance(found.get("themes"), list) else []
+    picked = [] if basis == "unknown" else [t for t in dict.fromkeys(themes_said) if t in NAMES][:3]
+    return {"id": song["id"], "title": song["title"], "themes": picked, "basis": basis if picked else "unknown",
+            "confidence": found.get("confidence") if found.get("confidence") in ("high", "medium") else "medium",
+            "note": str(found.get("note") or "")[:80], "from": source if basis == "search" and picked else None,
+            "model": MODEL, "at": datetime.date.today().isoformat()}, usage
+
+
 def answers_of(message, songs, sources):
     """The answer lines of one response; songs it left out are left unjudged.
     `sources`: song id → what the lines sent were read from (「video:…」,
@@ -447,7 +518,7 @@ def ids_of(args):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["pilot", "submit", "collect"])
+    parser.add_argument("command", choices=["pilot", "submit", "collect", "search"])
     parser.add_argument("--songs", type=int, default=PER_REQUEST)
     parser.add_argument("--ids", default="")
     parser.add_argument("--ids-file", default="")
@@ -456,6 +527,7 @@ def main():
     parser.add_argument("--no-lyrics", action="store_true")
     parser.add_argument("--pages", action="store_true")
     parser.add_argument("--redo", default="")
+    parser.add_argument("--searches", type=int, default=SEARCHES)
     parser.add_argument("--out", default="")
     args = parser.parse_args()
     catalog = json.load(open(CATALOG, encoding="utf-8"))
@@ -463,6 +535,38 @@ def main():
     lengths = {row[0]: row[4] for row in catalog.get("videos", {}).get("videos", []) if len(row) > 4}
     client = anthropic.Anthropic()
     asked = ids_of(args)
+
+    if args.command == "search":
+        order = {sid: n for n, sid in enumerate(asked)}
+        chosen = sorted((s for s in songs if s["id"] in order), key=lambda s: order[s["id"]]) if asked \
+            else [s for s in songs if not s.get("hymn")][:args.songs]
+        names = {source["id"]: source.get("name", source["id"]) for source in catalog.get("sources", [])}
+
+        def books_of(song):
+            return [f"{names.get(b['book'], b['book'])} {b['no']}번" if b.get("no") else names.get(b["book"], b["book"])
+                    for b in song.get("books", [])][:3]
+
+        usage = {"in": 0, "out": 0, "searches": 0}
+        lines, failed = [], 0
+        with concurrent.futures.ThreadPoolExecutor(SEARCHERS) as pool:
+            for line, used in pool.map(lambda s: search_song(client, s, books_of(s), args.searches), chosen):
+                for key in usage:
+                    usage[key] += used[key]
+                if line:
+                    lines.append(line)
+                else:
+                    failed += 1
+        for line in lines:
+            print(f"{line['id']}\t{line['title']}\t{line['basis']}/{line['confidence']}\t"
+                  f"{'·'.join(line['themes']) or '—'}\t{line['note']}\t{line['from'] or ''}")
+        if args.out:
+            append(lines, args.out)
+        dollars = cost(usage, batch=False) + usage["searches"] * PRICE_SEARCHES / 1000
+        by_basis = {b: sum(1 for l in lines if l["basis"] == b) for b in ("search", "known", "unknown")}
+        print(f"{len(chosen)} songs: {by_basis}, {failed} without an answer; {usage['searches']} searches; "
+              f"tokens in {usage['in']}, out {usage['out']}; ${dollars:.2f}, ${dollars / max(len(chosen), 1):.3f} a song",
+              file=sys.stderr)
+        return
 
     if args.command == "pilot":
         order = {sid: n for n, sid in enumerate(asked)}
