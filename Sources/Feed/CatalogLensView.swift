@@ -180,10 +180,10 @@ struct CatalogLensView: View {
         // Laid open to leaf through first; the flow, where it leads, last
         // (user, 2026-11-23: 「카탈로그는 정말 유저가 펼쳐놓고 넘길 수
         // 있어야 하는 기능」 — the flow is the last stop, not the first).
-        // 팀 앨범 before the songbooks (user, 2026-11-29): 전체, 찬송가,
-        // 팀 앨범, then the books in `bookOrder`.
+        // 워십팀 before the songbooks (user, 2026-11-29): 전체, 찬송가,
+        // 워십팀, then the books in `bookOrder`.
         let items: [(id: String, title: String)] = [("all", "전체")]
-            + (catalog == nil ? [] : [("hymns", "찬송가"), ("teams", "팀 앨범")] + books.map { ($0.id, $0.name) })
+            + (catalog == nil ? [] : [("hymns", "찬송가"), ("teams", "워십팀")] + books.map { ($0.id, $0.name) })
             + [("flow", "흐름")]
         // The lens is no beta any more; the flow in it still is (user,
         // 2026-11-29) — kept only if it proves useful, and said beside
@@ -1095,9 +1095,17 @@ struct CatalogBookView: View {
     }
 }
 
-// MARK: - A worship team's albums
+// MARK: - A worship team's songs and albums
 
-/// The catalog's worship teams, and the one picked laid out as its albums:
+/// The catalog's worship teams, and the one picked as its songs — what its
+/// channel has a video of and what its albums hold, the newest first — or,
+/// narrowed to 「앨범」, as its albums. It was the albums alone, and named
+/// 「팀 앨범」: a team with a hundred songs on its channel and six singles
+/// read as a team of six songs, the one sung that week not among them
+/// (user, 2026-11-29: 「팀별로 채널 영상의 곡도 보이게 … 앨범을 그 안에서
+/// 필터가 되도록」). The number beside a team is its songs.
+///
+/// The albums:
 /// a card an album — its picture, name, year, kind and how many songs —
 /// the newest first, so a team of forty albums is seen at once and not
 /// read through as forty lists of songs (user, 2026-11-29: 「앨범이 많은
@@ -1116,6 +1124,13 @@ struct CatalogTeamsView: View {
     let onPlay: ([(title: String, video: String)]) -> Void
 
     @Kept("catalog.team") private var team = ""
+    /// 「songs」, every song of the team's, or 「albums」, its albums.
+    @Kept("catalog.teamShow") private var show = "songs"
+    /// How many of a team's songs are laid out; 「더 보기」 adds a page.
+    @State private var songsShown = CatalogTeamsView.songsAPage
+    /// A team's songs are rows that are not lazy (PageColumns), so they
+    /// come a page at a time: the largest team has five hundred.
+    private static let songsAPage = 60
     /// The album whose songs are open, and the kind shown — of this team.
     @State private var open: String?
     @State private var kind: TeamAlbums.Kind?
@@ -1131,16 +1146,16 @@ struct CatalogTeamsView: View {
         let picked = all.first { $0.id == team } ?? all.first
         VStack(alignment: .leading, spacing: 10) {
             Color.clear.frame(height: 0)
-                .onAppear { if model == nil { model = TeamAlbums(catalog: catalog) } }
+                .onAppear { if model == nil { model = TeamAlbums(catalog: catalog, videos: VideoIndex.bundled) } }
             let content = ForEach(all) { item in
                 let on = picked?.id == item.id
                 Button {
                     team = item.id
-                    open = nil; kind = nil
+                    open = nil; kind = nil; songsShown = Self.songsAPage
                 } label: {
                     HStack(spacing: 4) {
                         Text(item.name).font(.dense(.caption).weight(.medium)).lineLimit(1)
-                        Text("\(item.albums.count)").font(.dense(.caption2).monospacedDigit())
+                        Text("\(item.songs)").font(.dense(.caption2).monospacedDigit())
                             .foregroundStyle(on ? Color.white.opacity(0.8) : Color.secondary)
                     }
                     .foregroundStyle(on ? Color.white : Color.primary)
@@ -1148,7 +1163,7 @@ struct CatalogTeamsView: View {
                     .background(Capsule().fill(on ? Color.accentColor : Color(.tertiarySystemFill)))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(item.name), 앨범 \(item.albums.count)")
+                .accessibilityLabel("\(item.name), \(item.songs)곡")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
             if sizeClass == .regular {
@@ -1166,10 +1181,62 @@ struct CatalogTeamsView: View {
                 }
             }
             if model != nil && all.isEmpty {
-                Text("이 빌드의 카탈로그에는 팀 앨범이 없습니다.")
+                Text("이 빌드의 카탈로그에는 워십팀의 곡이 없습니다.")
                     .font(.dense(.footnote)).foregroundStyle(.secondary).padding(.horizontal, 16)
             }
-            if let picked { albums(of: picked) }
+            if let picked { page(of: picked) }
+        }
+    }
+
+    /// A team: its name, 「곡 | 앨범」 where it has albums, and the one shown.
+    @ViewBuilder
+    private func page(of team: TeamAlbums.Team) -> some View {
+        // A team with no albums has only its songs, whatever was last shown.
+        let albumsShown = show == "albums" && !team.albums.isEmpty
+        HStack(alignment: .firstTextBaseline) {
+            Text(team.name).font(.dense(.title3).weight(.bold)).lineLimit(1)
+            Text(team.albums.isEmpty ? "\(team.songs)곡" : "\(team.songs)곡 · 앨범 \(team.albums.count)")
+                .font(.dense(.caption)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 16)
+        if !team.albums.isEmpty {
+            HStack(spacing: 6) {
+                kindChip("곡", count: team.songs, on: !albumsShown) { show = "songs"; open = nil }
+                kindChip("앨범", count: team.albums.count, on: albumsShown) { show = "albums"; open = nil }
+            }
+            .padding(.horizontal, 16)
+        }
+        if albumsShown { albums(of: team) } else { songs(of: team) }
+    }
+
+    /// Every song of the team's, newest first, each by its year; a page of
+    /// them, and 「더 보기」 for the next.
+    @ViewBuilder
+    private func songs(of team: TeamAlbums.Team) -> some View {
+        let shown = Array(team.all.prefix(songsShown))
+        let playable = team.playable
+        HStack {
+            Button { onPlay(Array(playable.prefix(200))) } label: {
+                Label("이어 듣기", systemImage: "play.fill").font(.dense(.subheadline).weight(.semibold))
+            }
+            .buttonStyle(.bordered)
+            .disabled(playable.isEmpty)
+            .accessibilityLabel("\(team.name) 곡 이어 듣기")
+            Text("최근에 부른 곡부터").font(.dense(.caption)).foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        PageColumns(items: shown, columns: sizeClass == .regular ? 2 : 1) { _, track in
+            CatalogSongRow(catalog: catalog, built: built, song: track.song, lead: track.lead,
+                           hasVideo: track.video != nil, onOpen: onOpen, onCatalog: onCatalog)
+        }
+        if team.all.count > shown.count {
+            Button { songsShown += Self.songsAPage } label: {
+                Text("\(team.all.count - shown.count)곡 더 보기").font(.dense(.subheadline).weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .padding(.horizontal, 16)
         }
     }
 
@@ -1178,11 +1245,6 @@ struct CatalogTeamsView: View {
         let kinds = TeamAlbums.Kind.allCases.filter { kind in team.albums.contains { $0.kind == kind } }
         let narrowed = team.albums.count > Self.albumsBeforeKinds && kinds.count > 1
         let shown = narrowed && kind != nil ? team.albums.filter { $0.kind == kind } : team.albums
-        HStack(alignment: .firstTextBaseline) {
-            Text(team.name).font(.dense(.title3).weight(.bold)).lineLimit(1)
-            Text("앨범 \(team.albums.count) · \(team.songs)곡").font(.dense(.caption)).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 16)
         if narrowed {
             ChipFlow(spacing: 6, lineSpacing: 6) {
                 kindChip("전체", count: team.albums.count, on: kind == nil) { kind = nil; open = nil }

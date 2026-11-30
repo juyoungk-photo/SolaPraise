@@ -2,7 +2,7 @@
 //  check-team-albums.swift
 //  SolaPraise
 //
-//  Checks the 팀 앨범 lens's teams and albums (TeamAlbums): a team known
+//  Checks the 워십팀 lens's teams, songs and albums (TeamAlbums): a team known
 //  only by its discography is there; a channel and the discography that
 //  is the same team are one team; a playlist and a release of nearly the
 //  same songs are one album, a few songs in common are not; singles are
@@ -18,7 +18,7 @@
 //      swiftc -O -o /tmp/teamalbums \
 //          Sources/Feed/SongSearchSuggestions.swift Sources/Bible/ScriptureReference.swift \
 //          Sources/Feed/SongCatalog.swift Sources/Feed/SongScripture.swift \
-//          Sources/Feed/TeamAlbums.swift Tools/check-team-albums.swift
+//          Sources/Feed/VideoIndex.swift Sources/Feed/TeamAlbums.swift Tools/check-team-albums.swift
 //      /tmp/teamalbums
 //
 
@@ -38,7 +38,7 @@ enum CheckTeamAlbums {
     /// One song: where a channel's playlists have it, and which releases.
     static func song(_ n: Int, lists: [(ch: String, list: String, title: String, track: Int, year: Int)] = [],
                      releases: [(src: String, album: String, no: Int, kind: String, year: Int)] = [],
-                     sung: [String] = []) -> String {
+                     sung: [String] = [], videos: [String] = []) -> String {
         let albums = lists.map {
             #"{"ch":"\#($0.ch)","list":"\#($0.list)","title":"\#($0.title)","track":\#($0.track),"video":"\#($0.list)-v\#(n)","year":\#($0.year)}"#
         }
@@ -46,8 +46,9 @@ enum CheckTeamAlbums {
             #"{"src":"\#($0.src)","album":"\#($0.album)","no":\#($0.no),"kind":"\#($0.kind)","year":\#($0.year)}"#
         }
         let teams = sung.map { #"{"ch":"\#($0)","video":"\#($0)-own\#(n)","year":2020}"# }
+        let uploads = videos.map { "\"\($0)\"" }.joined(separator: ",")
         return #"{"id":"c\#(n)","title":"노래 \#(n)","charts":[],"albums":[\#(albums.joined(separator: ","))],"#
-            + #""releases":[\#(out.joined(separator: ","))],"sung":[\#(teams.joined(separator: ","))]}"#
+            + #""releases":[\#(out.joined(separator: ","))],"sung":[\#(teams.joined(separator: ","))],"videos":[\#(uploads)]}"#
     }
 
     static func main() throws {
@@ -119,6 +120,53 @@ enum CheckTeamAlbums {
         expect(years == years.sorted(by: >), "albums newest first — \(years)")
         expect(ga.songs == 24, "a team counts its different songs — \(ga.songs)")
         expect(Set(ga.albums.map(\.id)).count == ga.albums.count, "every album has its own id")
+
+        // A team's songs are more than its albums: what its channel has a
+        // video of (user, 2026-11-29 — a team shown as one card of six
+        // singles, its channel singing a hundred catalog songs).
+        //   라 팀 (d3): one single; its channel 「RA TEAM 라온 팀」 sings that
+        //     song and two more — the channel is its by name.
+        //   마 워십 (d4): five songs on an album; a channel named otherwise
+        //     sings all five and one more — its by the songs they share.
+        //   바 채널: no team's — a team of its own, songs and no albums.
+        var more: [String] = []
+        more.append(song(40, releases: [("d3", "라 싱글 - Single", 1, "single", 2022)], videos: ["ra40new", "ra40old", "ba40"]))
+        more.append(song(41, videos: ["ra41"]))
+        more.append(song(42, videos: ["ra42"]))
+        for n in 43...47 { more.append(song(n, releases: [("d4", "마 1집", n - 42, "album", 2015)], videos: ["ma\(n)"])) }
+        more.append(song(48, videos: ["ma48", "ba48"]))
+        more.append(song(49, releases: [("d4", "마 1집", 9, "album", 2015)]))
+        let moreJSON = #"{"version":1,"made":"2026-01-01","sources":["#
+            + #"{"id":"d3","kind":"discography","name":"라온 팀"},{"id":"d4","kind":"discography","name":"마 워십"}],"#
+            + #""songs":[\#(more.joined(separator: ","))]}"#
+        var rows: [String] = [#"["ra40new","노래 40 (라이브)",0,"2025-03-01",300]"#, #"["ra40old","노래 40",0,"2023-03-01",300]"#,
+                              #"["ra41","노래 41",0,"2024-06-01",300]"#, #"["ra42","노래 42",0,"2021-06-01",300]"#,
+                              #"["ba40","노래 40 커버",2,"2026-01-01",300]"#, #"["ba48","노래 48 커버",2,"2020-01-01",300]"#,
+                              #"["ma48","노래 48",1,"2019-05-05",300]"#]
+        for n in 43...47 { rows.append(#"["ma\#(n)","노래 \#(n)",1,"2016-01-\#(n - 30)",300]"#) }
+        let videosJSON = #"{"version":1,"made":"2026-01-01","channels":[["UCra","RA TEAM 라온 팀"],["UCma","다른 이름"],["UCba","바 채널"]],"#
+            + #""videos":[\#(rows.joined(separator: ","))],"songs":[]}"#
+        let index = try VideoIndex(data: Data(videosJSON.utf8))
+        let wider = TeamAlbums(catalog: try SongCatalog(data: Data(moreJSON.utf8)), videos: index)
+        let ra = wider.teams.first { $0.id == "d3" }, ma = wider.teams.first { $0.id == "d4" }, ba = wider.teams.first { $0.id == "UCba" }
+        expect(wider.teams.count == 3 && ra != nil && ma != nil && ba != nil,
+               "a channel is its team's and not a second team; a channel that is no team's is one — \(wider.teams.map(\.id))")
+        expect(ra?.all.map(\.song.id) == ["c40", "c41", "c42"] && ra?.songs == 3 && ra?.albums.count == 1,
+               "a team's songs: what its channel sings, newest first, beside its albums — \(ra?.all.map(\.song.id) ?? [])")
+        expect(ra?.all.map(\.lead) == ["2025", "2024", "2021"] && ra?.all.first?.video == "ra40new",
+               "…each by the year of the team's newest video of it, and that video — \(ra?.all.map(\.lead) ?? [])")
+        expect(ra?.albums.first?.tracks.first?.video == "ra40new", "an album's track plays the team's own video, not another channel's cover")
+        expect(ma?.all.map(\.song.id) == ["c48", "c47", "c46", "c45", "c44", "c43", "c49"] && ma?.songs == 7,
+               "a channel named otherwise is the team's by the songs they share; a song only an album has comes by the album's year — \(ma?.all.map(\.song.id) ?? [])")
+        expect(ma?.all.last?.lead == "2015" && ma?.all.last?.video == nil, "…led by that year, listed without a video")
+        expect(ba?.albums.isEmpty == true && ba?.all.map(\.song.id) == ["c40", "c48"] && ba?.name == "바 채널",
+               "a channel with no albums is a team of songs — \(ba?.all.map(\.song.id) ?? [])")
+        expect(ra?.playable.map(\.video) == ["ra40new", "ra41", "ra42"], "a team's songs play, each its own video")
+        expect(ga.all.count == 24 && ga.songs == 24 && ga.all.first?.lead == "2023",
+               "with no videos read a team's songs are its albums', newest first — \(ga.all.count), \(ga.all.first?.lead ?? "")")
+        expect(TeamAlbums.sameName("아가파오 워십", "아가파오워십") && TeamAlbums.sameName("WECCLESIA 위클레시아", "위클레시아")
+               && !TeamAlbums.sameName("가", "가 팀") && !TeamAlbums.sameName("더라이트 The Light", "더라이트워십"),
+               "a channel's name is a team's when one holds the other, and never by a word of two letters")
 
         print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")
         exit(failures == 0 ? 0 : 1)

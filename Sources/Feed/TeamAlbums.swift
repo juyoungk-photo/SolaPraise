@@ -2,8 +2,8 @@
 //  TeamAlbums.swift
 //  SolaPraise
 //
-//  The worship teams of the catalog and each one's albums — what the
-//  카탈로그 lens's 「팀 앨범」 lays out as cards.
+//  The worship teams of the catalog, each one's songs and its albums —
+//  what the 카탈로그 lens's 「워십팀」 (「팀 앨범」 it was) lays out.
 //
 //  WHY: the lens showed ten teams where the catalog knows some forty
 //  (user, 2026-11-29: 「모든 채널이 보이지는 않는데?」). It read only one
@@ -29,6 +29,19 @@
 //
 //  Singles are gathered into one card a team: forty-seven cards of one
 //  song each would bury the albums.
+//
+//  And a team's songs are more than its albums (user, 2026-11-29: 「팀룩
+//  워십에 1이라고 나오는데 … 그 채널에 찬양곡이 분명히 엄청 많을 것
+//  같은데?」 — one card of six singles, where its channel has videos of a
+//  hundred catalog songs, the one sung that week among them). So a team
+//  has `all`: every song its channel has a video of (the catalog's videos,
+//  VideoIndex) and every song on its albums, newest first. The lens shows
+//  those; the albums are a way of narrowing them.
+//
+//  A channel of the videos is a team's when their names say so (「제이어스
+//  J-US」, 「제이어스」), else when most of what it shares is with that team
+//  — as a playlist channel and a discography are paired. A channel that
+//  is no team's is a team of its own, with songs and no albums.
 //
 //  Foundation only: Tools/check-team-albums.swift.
 //
@@ -92,8 +105,16 @@ struct TeamAlbums {
         let name: String
         /// Newest first; the singles' card last.
         var albums: [Album]
-        /// Different songs on them.
+        /// Every song of the team's — what its channel has a video of and
+        /// what its albums hold — newest first, each led by the year of
+        /// the team's newest video of it, or of its album.
+        var all: [Track]
+        /// Different songs: `all`'s.
         var songs: Int
+
+        var playable: [(title: String, video: String)] {
+            all.compactMap { track in track.video.map { (track.song.title, $0) } }
+        }
     }
 
     /// The team with most songs first.
@@ -106,7 +127,24 @@ struct TeamAlbums {
     /// are this much of the larger of the two.
     static let sameAlbum = 0.6
 
-    init(catalog: SongCatalog) {
+    /// A team's name and a channel's as one compares them: letters and
+    /// digits, small. 「아가파오 워십」 is 「아가파오워십」.
+    static func nameKey(_ name: String) -> String {
+        String(String.UnicodeScalarView(name.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }))
+    }
+
+    /// Whether a channel's name is a team's: the same, or one holding
+    /// the other — 「WECCLESIA 위클레시아」 and 「위클레시아」 — when the
+    /// shorter is a name and not a word of one.
+    static func sameName(_ a: String, _ b: String) -> Bool {
+        let x = nameKey(a), y = nameKey(b)
+        guard min(x.count, y.count) >= 3 else { return false }
+        return x == y || x.contains(y) || y.contains(x)
+    }
+
+    /// `videos`: the catalog's videos, for the songs a team's channel
+    /// sings that are on no album of its.
+    init(catalog: SongCatalog, videos index: VideoIndex? = nil) {
         // What a playlist or a release holds, before it is an album.
         typealias RawTrack = (no: Int?, song: SongCatalog.Song, video: String?)
         struct Raw {
@@ -167,20 +205,106 @@ struct TeamAlbums {
         }
         let paired = Set(channelOf.values)
 
+        // What each channel of the catalog's videos sings: per song, its
+        // newest video of it. A song's videos come newest first.
+        typealias Sung = (song: SongCatalog.Song, video: String, day: Date?)
+        var sungBy: [String: [Sung]] = [:]                // YouTube channel → its songs
+        var channelName: [String: String] = [:]
+        if let index {
+            for song in catalog.songs {
+                var seen: Set<String> = []
+                for id in song.videos ?? [] {
+                    guard let video = index.video(id), seen.insert(video.channelId).inserted else { continue }
+                    sungBy[video.channelId, default: []].append((song, id, video.published))
+                    channelName[video.channelId] = video.channel
+                }
+            }
+        }
+        // Whose each of those channels is: a team's by name, else by the
+        // songs they share. A team is a discography, or a playlist channel
+        // that is no discography's.
+        var teamNames: [(team: String, names: [String])] = []
+        var teamSongs: [String: Set<String>] = [:]
+        for discography in releases.keys.sorted() {
+            guard let source = catalog.sources[discography] else { continue }
+            let channel = channelOf[discography].flatMap { catalog.sources[$0]?.name }
+            teamNames.append((discography, [source.name, source.short, channel].compactMap { $0 }))
+            teamSongs[discography] = (ofDiscography[discography] ?? []).union(channelOf[discography].flatMap { ofChannel[$0] } ?? [])
+        }
+        for channel in playlists.keys.sorted() where !paired.contains(channel) {
+            guard let source = catalog.sources[channel] else { continue }
+            teamNames.append((channel, [source.name, source.short].compactMap { $0 }))
+            teamSongs[channel] = ofChannel[channel] ?? []
+        }
+        var videosOf: [String: String] = [:]              // team → YouTube channel
+        var taken: Set<String> = []
+        for (channel, name) in channelName.sorted(by: { $0.key < $1.key }) {
+            let named = teamNames.filter { team in videosOf[team.team] == nil && team.names.contains { Self.sameName($0, name) } }
+            if named.count == 1 { videosOf[named[0].team] = channel; taken.insert(channel) }
+        }
+        var shared: [(channel: String, team: String, n: Int)] = []
+        for (channel, sung) in sungBy where !taken.contains(channel) {
+            let mine = Set(sung.map(\.song.id))
+            var with: [(id: String, n: Int)] = []
+            for (team, theirs) in teamSongs where videosOf[team] == nil {
+                with.append((id: team, n: mine.intersection(theirs).count))
+            }
+            with.sort { a, b in a.n != b.n ? a.n > b.n : a.id < b.id }
+            guard let best = with.first, best.n >= Self.fewestShared, with.count < 2 || best.n >= 2 * with[1].n else { continue }
+            shared.append((channel, best.id, best.n))
+        }
+        for pair in shared.sorted(by: { $0.n != $1.n ? $0.n > $1.n : $0.channel < $1.channel })
+        where videosOf[pair.team] == nil && !taken.contains(pair.channel) {
+            videosOf[pair.team] = pair.channel; taken.insert(pair.channel)
+        }
+
+        /// Every song of a team's, newest first: its channel's, then what
+        /// only its albums have.
+        let gregorian = Calendar(identifier: .gregorian)
+        func everySong(sung: [Sung], albums: [Album]) -> [Track] {
+            var rows: [(day: Double, track: Track)] = []
+            var seen: Set<String> = []
+            for item in sung where seen.insert(item.song.id).inserted {
+                let year = item.day.map { gregorian.component(.year, from: $0) }
+                rows.append((item.day?.timeIntervalSince1970 ?? 0,
+                             Track(lead: year.map(String.init) ?? "–", song: item.song, video: item.video)))
+            }
+            for album in albums {
+                // An album's year, as a day of it: the first, so a video of
+                // that year comes before it.
+                let day = album.year.flatMap { DateComponents(calendar: gregorian, year: $0).date }
+                for track in album.tracks where seen.insert(track.song.id).inserted {
+                    // The singles' card leads each track with its own year.
+                    let year = album.kind == .single ? Int(track.lead) : album.year
+                    let at = album.kind == .single
+                        ? year.flatMap { DateComponents(calendar: gregorian, year: $0).date } : day
+                    rows.append((at?.timeIntervalSince1970 ?? 0,
+                                 Track(lead: year.map(String.init) ?? "–", song: track.song, video: track.video)))
+                }
+            }
+            return rows.sorted { $0.day != $1.day ? $0.day > $1.day : $0.track.song.title < $1.track.song.title }.map(\.track)
+        }
+
         /// A raw album as the lens shows it: tracks in order, each with a
         /// video — the source's, the team's own, any.
-        func album(_ id: String, _ raw: Raw, channel: String?, videos: [String: String] = [:]) -> Album {
+        func album(_ id: String, _ raw: Raw, channel: String?, videos: [String: String] = [:],
+                   ownVideos: [String: String] = [:]) -> Album {
             var seen: Set<String> = []
             let tracks = inOrder(raw.tracks).compactMap { track -> Track? in
                 guard seen.insert(track.song.id).inserted else { return nil }
                 let own = (track.song.sung ?? []).first { $0.ch == channel }?.video
                 return Track(lead: track.no.map(String.init) ?? "–", song: track.song,
-                             video: track.video ?? videos[track.song.id] ?? own ?? catalog.video(track.song))
+                             video: track.video ?? videos[track.song.id] ?? ownVideos[track.song.id] ?? own
+                                ?? catalog.video(track.song))
             }
             return Album(id: id, title: raw.title, year: raw.year, kind: raw.kind, tracks: tracks)
         }
 
         func team(id: String, name: String, channel: String?, discography: String?) -> Team {
+            let sung = videosOf[id].flatMap { sungBy[$0] } ?? []
+            // The team's own video of a song, for an album's track that
+            // comes with none.
+            let own = Dictionary(sung.map { ($0.song.id, $0.video) }, uniquingKeysWith: { a, _ in a })
             var lists = channel.flatMap { playlists[$0] } ?? [:]
             var albums: [Album] = []
             var singles: [(year: Int?, raw: Raw)] = []
@@ -205,15 +329,15 @@ struct TeamAlbums {
                         raw.tracks.append((no: nil, song: track.song, video: track.video))
                     }
                     raw.year = raw.year ?? list.year
-                    albums.append(album(match.list, raw, channel: channel, videos: videos))
+                    albums.append(album(match.list, raw, channel: channel, videos: videos, ownVideos: own))
                 } else if raw.kind == .single {
                     singles.append((raw.year, raw))
                 } else {
-                    albums.append(album("\(discography)/\(key)", raw, channel: channel))
+                    albums.append(album("\(discography)/\(key)", raw, channel: channel, ownVideos: own))
                 }
             }
             for key in channel.flatMap({ listOrder[$0] }) ?? [] {
-                if let raw = lists[key] { albums.append(album(key, raw, channel: channel)) }
+                if let raw = lists[key] { albums.append(album(key, raw, channel: channel, ownVideos: own)) }
             }
             albums.sort { a, b in (a.year ?? 0) != (b.year ?? 0) ? (a.year ?? 0) > (b.year ?? 0) : a.title < b.title }
             if !singles.isEmpty {
@@ -221,16 +345,15 @@ struct TeamAlbums {
                 var seen: Set<String> = []
                 var tracks: [Track] = []
                 for single in singles.sorted(by: { ($0.year ?? 0) > ($1.year ?? 0) }) {
-                    for track in album("", single.raw, channel: channel).tracks where seen.insert(track.song.id).inserted {
+                    for track in album("", single.raw, channel: channel, ownVideos: own).tracks where seen.insert(track.song.id).inserted {
                         tracks.append(Track(lead: single.year.map(String.init) ?? "–", song: track.song, video: track.video))
                     }
                 }
                 albums.append(Album(id: "\(id)/singles", title: "싱글", year: singles.compactMap(\.year).max(),
                                     kind: .single, tracks: tracks))
             }
-            var all: Set<String> = []
-            for album in albums { all.formUnion(album.tracks.map(\.song.id)) }
-            return Team(id: id, name: name, albums: albums, songs: all.count)
+            let all = everySong(sung: sung, albums: albums)
+            return Team(id: id, name: name, albums: albums, all: all, songs: all.count)
         }
 
         var teams: [Team] = []
@@ -243,7 +366,12 @@ struct TeamAlbums {
             guard let source = catalog.sources[channel] else { continue }
             teams.append(team(id: channel, name: source.short ?? source.name, channel: channel, discography: nil))
         }
-        self.teams = teams.filter { !$0.albums.isEmpty }
+        // A channel of the videos that is no team's: its songs, no albums.
+        for (channel, sung) in sungBy.sorted(by: { $0.key < $1.key }) where !taken.contains(channel) {
+            let all = everySong(sung: sung, albums: [])
+            teams.append(Team(id: channel, name: channelName[channel] ?? channel, albums: [], all: all, songs: all.count))
+        }
+        self.teams = teams.filter { !$0.all.isEmpty }
             .sorted { $0.songs != $1.songs ? $0.songs > $1.songs : $0.id < $1.id }
     }
 }
