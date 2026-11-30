@@ -6,6 +6,9 @@
 //  axis only from what is known of them, 익숙함 goes by rank, and the flow
 //  from a point follows the knobs — with every knob off it is just the
 //  nearest songs, with 주제 up a song of the same theme beats a nearer one.
+//  A flow with somewhere to go walks there; a flow that turns from one
+//  theme to another turns on a song that carries both; and 많이 부름
+//  makes a song nobody sings less likely, never impossible.
 //  Titles are made up.
 //
 //  WHY THIS EXISTS: a flow that ignores its knobs looks like any list of
@@ -52,7 +55,7 @@ enum CheckCatalogSpace {
         expect(space.values[old][.mood]! < space.values[dawn][.mood]!, "회개 is 임재·고백, 기쁨 선포")
         expect(space.values[old][.familiar]! < space.values[dawn][.familiar]!, "in six places is more familiar than in one")
         expect(space.values[unknown][.era] == nil && space.values[unknown][.mood] == nil,
-               "a song with nothing to go by has no 시대 or 분위기")
+               "a song with nothing to go by has no 시대 or 고백·선포")
         expect(space.values[unknown][.familiar] != nil, "every song has a 익숙함")
         expect(space.values[grace][.harmony] == nil, "no chart, no 화성")
         expect(space.placed(x: .era, y: .harmony).sorted() == [old, dawn].sorted(), "placed only with both values")
@@ -130,6 +133,79 @@ enum CheckCatalogSpace {
         let other = flatSpace.flow(x: .era, y: .familiar, at: start, weights: [:], length: 2,
                                    avoiding: [flatSpace.index(of: "가")!])
         expect(!other.contains { flatSpace.songs[$0.song].id == "가" }, "「다른 흐름」 passes over the songs shown")
+
+        // 많이 부름: how much a song is sung, and what the knob does with it.
+        func sung(_ id: String, place: Double, by teams: Int = 0, team: Int = 0, themes: [String] = []) -> CatalogSpace.Song {
+            var s = song(id, themes: themes, chords: 6); s.place = place; s.sungBy = teams; s.teamSung = team; return s
+        }
+        let used = CatalogSpace(songs: [sung("아무도", place: 0.50), sung("여러 팀", place: 0.52, by: 6),
+                                        sung("우리 팀", place: 0.54, team: 3), sung("한 팀", place: 0.56, by: 1)])
+        let u = used.usage
+        expect(u[0] == 0 && u[1] > u[3] && u[3] > 0, "a song no team sings is 0, six teams more than one — \(u.map { String(format: "%.2f", $0) })")
+        expect(u[2] == u[1], "the team's own singing counts double: three times is six teams'")
+        expect(u.allSatisfy { $0 <= 1 }, "…and never more than 1")
+        let spot = used.position(0, x: .place, y: .harmony)!
+        func ids(_ space: CatalogSpace, _ steps: [CatalogSpace.Step]) -> [String] { steps.map { space.songs[$0.song].id } }
+        let plain = used.flow(x: .place, y: .harmony, at: spot, weights: [:], length: 2)
+        expect(ids(used, plain).first == "아무도", "knob off: the nearest, sung or not — \(ids(used, plain))")
+        let weighed = used.flow(x: .place, y: .harmony, at: spot, weights: [:], use: 1, length: 4)
+        expect(ids(used, weighed).first != "아무도", "많이 부름 up: a sung song a little off comes before an unsung one at the point — \(ids(used, weighed))")
+        expect(ids(used, weighed).contains("아무도"), "…which is less likely, not shut out")
+
+        // A flow with somewhere to go: each song near its own place on the way.
+        let line = CatalogSpace(songs: (0..<40).map { sung("길 \($0)", place: Double($0) / 39) })
+        let y = line.position(0, x: .place, y: .harmony)!.y
+        let walk = line.flow(x: .place, y: .harmony, at: (0.05, y), to: (0.95, y), weights: [:], length: 6, reach: 0.08, fewest: 3)
+        let way = walk.map { line.position($0.song, x: .place, y: .harmony)!.x }
+        expect(walk.count == 6 && zip(way, way.dropFirst()).allSatisfy { $0 < $1 }, "a way from left to right is walked in order — \(way.map { String(format: "%.2f", $0) })")
+        expect(way.first! < 0.2 && way.last! > 0.8, "…from the start to the end")
+        let stay = line.flow(x: .place, y: .harmony, at: (0.05, y), weights: [:], length: 6, reach: 0.08, fewest: 3)
+        expect(stay.allSatisfy { line.position($0.song, x: .place, y: .harmony)!.x < 0.3 }, "with nowhere to go it stays by the point")
+        let still = line.flow(x: .place, y: .harmony, at: (0.05, y), to: (0.05, y), weights: [:], length: 6, reach: 0.08, fewest: 3)
+        expect(still == stay, "an end at the start is no way at all")
+
+        // A turn of theme: three of the first, three of the second, and
+        // the song before the turn carries both.
+        let turning = CatalogSpace(songs:
+            (0..<8).map { sung("경배 \($0)", place: 0.5, themes: ["경배"]) }
+            + (0..<8).map { sung("성령 \($0)", place: 0.5, themes: ["성령"]) }
+            + [sung("다리", place: 0.5, themes: ["경배", "성령"])]
+            + (0..<8).map { sung("회개 \($0)", place: 0.5, themes: ["회개"]) })
+        let middle = turning.position(0, x: .place, y: .harmony)!
+        let turned = turning.flow(x: .place, y: .harmony, at: middle, weights: [.theme: 0.6],
+                                  turn: .init(from: "경배", to: "성령"))
+        let themes = turned.map { turning.songs[$0.song].themes }
+        expect(turned.count == 6 && themes.prefix(3).allSatisfy { $0.contains("경배") } && themes.suffix(3).allSatisfy { $0.contains("성령") },
+               "경배 → 성령: three of 경배, then three of 성령 — \(ids(turning, turned))")
+        expect(turning.songs[turned[CatalogSpace.turning(6) - 1].song].id == "다리", "the song before the turn carries both themes")
+        expect(Set(turned.map(\.song)).count == 6, "no song twice")
+        let whole = turning.flow(x: .place, y: .harmony, at: middle, weights: [:], turn: .init(from: "회개"))
+        expect(whole.allSatisfy { turning.songs[$0.song].themes.contains("회개") }, "one theme asked: the whole flow is of it")
+        let later = turning.flow(x: .place, y: .harmony, at: middle, weights: [:], turn: .init(to: "회개"))
+        expect(later.suffix(3).allSatisfy { turning.songs[$0.song].themes.contains("회개") }, "only the second theme asked: the second half is of it")
+        let held = turning.flow(x: .place, y: .harmony, at: middle, weights: [:], turn: .init(from: "경배", to: "성령"),
+                                anchor: turning.index(of: "회개 3"))
+        expect(ids(turning, held).first == "회개 3" && turning.songs[held[2].song].id == "다리", "an anchor still starts a flow that turns")
+
+        // A song filed under many themes is of its first few: one with
+        // the theme asked for last of six gives way to one that leads with it.
+        let many = CatalogSpace(songs: [sung("열 가지", place: 0.5, by: 8, themes: ["성탄", "부활", "영광", "기쁨", "회개", "성령"]),
+                                        sung("성령의 곡", place: 0.5, themes: ["성령"]),
+                                        sung("다른 곡", place: 0.5, by: 8, themes: ["감사"])])
+        let asked = many.flow(x: .place, y: .harmony, at: many.position(0, x: .place, y: .harmony)!, weights: [:], use: 1,
+                              turn: .init(from: "성령"), length: 2)
+        expect(ids(many, asked) == ["성령의 곡", "열 가지"],
+               "asked for 성령: the song that leads with it first, the one with it last of six after — \(ids(many, asked))")
+
+        // A theme asked for is in reach wherever its songs stand.
+        let apart = CatalogSpace(songs: (0..<70).map { sung("가까이 \($0)", place: 0.1, themes: ["감사"]) }
+            + (0..<4).map { sung("멀리 \($0)", place: 0.9, themes: ["부활"]) })
+        let near = apart.position(0, x: .place, y: .harmony)!
+        let reached = apart.flow(x: .place, y: .harmony, at: near, weights: [:], turn: .init(from: "감사", to: "부활"))
+        expect(reached.suffix(3).allSatisfy { apart.songs[$0.song].themes.contains("부활") },
+               "a theme's songs across the pad are still chosen — \(ids(apart, reached))")
+        expect(apart.flow(x: .place, y: .harmony, at: near, weights: [:]).allSatisfy { apart.songs[$0.song].themes.contains("감사") },
+               "…and without the turn the flow keeps to the point")
 
         print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")
         exit(failures == 0 ? 0 : 1)

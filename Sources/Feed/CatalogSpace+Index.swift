@@ -11,7 +11,9 @@
 import Foundation
 
 extension CatalogSpace {
-    init(catalog: SongCatalog?, built: SongIndex.Built, canPlay: (SongIndex.Entry) -> Bool, now: Date = Date()) {
+    /// `videos`: the catalog's videos, to count the teams that sing a song.
+    init(catalog: SongCatalog?, built: SongIndex.Built, videos: VideoIndex? = nil,
+         canPlay: (SongIndex.Entry) -> Bool, now: Date = Date()) {
         var songs: [Song] = []
         var entryPoint: [String: String] = [:]
 
@@ -56,6 +58,11 @@ extension CatalogSpace {
                 where_.formUnion(song.charts.filter { catalog.sources[$0.src]?.isBook != true }.map { "\($0.src)/\($0.post ?? 0)" })
                 point.sources = where_.count
                 point.teamSung = entry?.timesSung(before: now) ?? 0
+                // Who else sings it: the channels with a video of it —
+                // every upload read into the catalog, else the teams it
+                // kept one video of.
+                let channels = Set((song.videos ?? []).compactMap { videos?.video($0)?.channelId })
+                point.sungBy = max(channels.count, Set((song.sung ?? []).map(\.ch)).count)
 
                 if let entry, !entry.themes.isEmpty {
                     point.themes = entry.themes
@@ -96,6 +103,7 @@ extension CatalogSpace {
             var point = Song(id: id, title: entry.title, entryID: entry.id)
             point.teamSung = entry.timesSung(before: now)
             point.sources = entry.videos.isEmpty ? 0 : 1
+            point.sungBy = entry.videos.isEmpty ? 0 : 1
             point.themes = entry.themes
             point.key = entry.key
             point.place = place(entry)

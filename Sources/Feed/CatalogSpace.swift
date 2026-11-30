@@ -15,6 +15,16 @@
 //  the knobs — 주제, 말씀, 키, 함께 부름, 같은 사람 — say what joins one
 //  song to the next. All to keep finding songs and to lead a 예배.
 //
+//  A flow may also have somewhere to go (user, 2026-11-29): the six
+//  nearest one point are six songs alike, and a real set often is not —
+//  two themes, 경배 and then the Spirit's presence, the old beside the
+//  new. So a flow can walk from the dot to a second one, and turn from
+//  one theme to another at its middle, led there by a song that carries
+//  both. And a song is weighed by how much it is sung: most of a songbook
+//  of two thousand is in no team's videos, and a song the congregation
+//  knows is good to sing again. None of it leads a 예배 — that is the
+//  Spirit's — it lays songs out for the one who is led.
+//
 //  Each axis is read from what the app already knows, never guessed for a
 //  song with nothing to go by: a song without a value on an axis is not
 //  placed on it. Foundation only: Tools/check-catalog-space.swift.
@@ -45,12 +55,18 @@ struct CatalogSpace {
         var title: String {
             switch self {
             case .era: return "시대"
-            case .mood: return "분위기"
+            // 「분위기」 it was; the user (2026-11-29): 「이런 말은 좀 이상해」 —
+            // a song has no mood to be in. The axis is named by its two ends.
+            case .mood: return "고백·선포"
             case .familiar: return "익숙함"
             case .harmony: return "화성"
             case .place: return "자리"
             }
         }
+
+        /// The axis as a menu offers it: its name and its two ends — the
+        /// ends alone where the name is the ends.
+        var choice: String { self == .mood ? "\(low) ↔ \(high)" : "\(title) · \(low) ↔ \(high)" }
 
         /// What 0 and 1 are.
         var low: String {
@@ -137,6 +153,8 @@ struct CatalogSpace {
         var sources: Int = 0
         /// Times the team sang it.
         var teamSung: Int = 0
+        /// Worship teams that have a video of it: who else sings it.
+        var sungBy: Int = 0
         var themes: [String] = []
         /// Different chords on its chart.
         var chords: Int? = nil
@@ -157,6 +175,10 @@ struct CatalogSpace {
     let values: [[Axis: Double]]
     /// Song → song → times sung next to each other, or joined as a medley.
     let together: [Int: [Int: Int]]
+    /// How much each song is sung, 0…1: by other teams and, counting
+    /// double, by this one. 0 is a song nobody is known to sing — most of
+    /// a songbook; eight singings is as sung as it gets.
+    let usage: [Double]
     private let byID: [String: Int]
 
     init(songs: [Song], together pairs: [(String, String)] = []) {
@@ -216,6 +238,7 @@ struct CatalogSpace {
             }
         }
         self.values = values
+        usage = songs.map { min(1, log2(1 + Double($0.sungBy + 2 * $0.teamSung)) / log2(9)) }
 
         var together: [Int: [Int: Int]] = [:]
         for (a, b) in pairs {
@@ -292,6 +315,27 @@ struct CatalogSpace {
         let move: KeyMove?
     }
 
+    /// A flow's change of theme: its first half of one, its second of
+    /// another. With only `from`, the whole flow is of that theme; with
+    /// only `to`, the second half is.
+    struct Turn: Equatable {
+        var from: String?
+        var to: String?
+        var isEmpty: Bool { from == nil && to == nil }
+    }
+
+    /// Where a flow of `length` turns: the first song of its second half.
+    static func turning(_ length: Int) -> Int { length / 2 }
+
+    /// A song is of its first few themes. A publisher files some songs
+    /// under ten, the tenth as good as none: asked for 성령, the flow gave
+    /// songs of 성탄 and 부활 that had 성령 last of ten.
+    static let leadingThemes = 3
+    /// The usage a song is weighed against: below it a song loses by the
+    /// 많이 부름 knob, above it gains — so a song nobody sings is not shut
+    /// out, only less likely.
+    static let usualUsage = 0.4
+
     /// Songs to sing one after another from a point between two axes: the
     /// nearest song first — or `anchor` — then each time the one the knobs
     /// join best to the song before, staying near the point. With every
@@ -300,47 +344,140 @@ struct CatalogSpace {
     /// from are those within `reach` of the point — at least `fewest` —
     /// so a strong join may come from across the pad's next region,
     /// not only from the crowd nearest the point.
-    func flow(x: Axis, y: Axis, at point: (x: Double, y: Double), weights: [Link: Double],
+    ///
+    /// With `to`, the flow walks: each song is sought near its own place
+    /// on the way from the point to `to`. With a `turn`, the song before
+    /// the turn is chosen first — one of the first theme that carries the
+    /// second too, where there is one — and the rest grow out from it;
+    /// songs of a theme asked for are in reach wherever they stand. `use`
+    /// weighs each song by how much it is sung (`usage`).
+    func flow(x: Axis, y: Axis, at point: (x: Double, y: Double), to end: (x: Double, y: Double)? = nil,
+              weights: [Link: Double], use: Double = 0, turn: Turn = Turn(),
               length: Int = 6, anchor: Int? = nil, avoiding: Set<Int> = [],
               reach: Double = 0.22, fewest: Int = 60, most: Int = 500) -> [Step] {
-        var all: [(i: Int, d: Double)] = []
-        for i in placed(x: x, y: y) where !avoiding.contains(i) || i == anchor {
-            guard let p = position(i, x: x, y: y) else { continue }
-            let d: Double = hypot(p.x - point.x, p.y - point.y)
-            all.append((i, d))
+        guard length > 0 else { return [] }
+        let placed = self.placed(x: x, y: y).filter { !avoiding.contains($0) || $0 == anchor }
+        guard !placed.isEmpty else { return [] }
+        let half = Self.turning(length)
+        func wanted(_ k: Int) -> String? { k < half ? turn.from : (turn.to ?? turn.from) }
+
+        // The songs to choose from at each step, each with how near it is
+        // to that step's place on the way. One point, one theme: one pool.
+        struct Pool { var order: [Int] = []; var closeness: [Int: Double] = [:]; var nearest: [(i: Int, d: Double)] = [] }
+        var pools: [String: Pool] = [:]
+        func pool(_ k: Int) -> Pool {
+            let t = end == nil || length < 2 ? 0 : Double(k) / Double(length - 1)
+            let p = end.map { (x: point.x + ($0.x - point.x) * t, y: point.y + ($0.y - point.y) * t) } ?? point
+            let key = "\(end == nil ? 0 : k)|\(wanted(k) ?? "")"
+            if let made = pools[key] { return made }
+            var all: [(i: Int, d: Double)] = []
+            for i in placed {
+                guard let q = position(i, x: x, y: y) else { continue }
+                all.append((i, hypot(q.x - p.x, q.y - p.y)))
+            }
+            all.sort { a, b in a.d != b.d ? a.d < b.d : a.i < b.i }
+            let within = all.prefix { $0.d <= reach }.count
+            let count = min(max(within, fewest), most)
+            var near = Array(all.prefix(count))
+            let far = max(near.last?.d ?? reach, reach, 0.0001)
+            if let theme = wanted(k) {
+                // A theme is not a place on the pad: its songs are in
+                // reach from anywhere, the nearer the better.
+                near += all.dropFirst(count)
+                    .filter { songs[$0.i].themes.prefix(Self.leadingThemes).contains(theme) }.prefix(fewest)
+            }
+            var made = Pool(order: near.map(\.i), nearest: near)
+            for n in near { made.closeness[n.i] = max(1 - n.d / (far * 1.25), -0.5) }
+            pools[key] = made
+            return made
         }
-        all.sort { a, b in a.d != b.d ? a.d < b.d : a.i < b.i }
-        let within = all.prefix { $0.d <= reach }.count
-        let near = all.prefix(min(max(within, fewest), most))
-        guard !near.isEmpty else { return [] }
-        let far = max(near.last!.d, reach, 0.0001)
-        var closeness: [Int: Double] = [:]
-        for n in near { closeness[n.i] = 1 - n.d / (far * 1.25) }
+        /// What a song is worth at a step by itself.
+        func own(_ i: Int, _ k: Int, in pool: Pool) -> Double {
+            var score = 0.5 * (pool.closeness[i] ?? 0) + use * (usage[i] - Self.usualUsage)
+            if songs[i].playable { score += 0.05 }
+            return score
+        }
+        /// The songs a step chooses from: of the theme asked for, while
+        /// there is one not yet taken — a theme asked for is kept, not
+        /// traded for a better key or a better-known song (on the real
+        /// catalog a bonus alone lost to the other knobs, and a turn to
+        /// 성령 had one song of it); else every song in reach.
+        func candidates(_ k: Int, in pool: Pool, used: Set<Int>) -> [Int] {
+            let free = pool.order.filter { !used.contains($0) }
+            guard let theme = wanted(k) else { return free }
+            let leading = free.filter { songs[$0].themes.prefix(Self.leadingThemes).contains(theme) }
+            if !leading.isEmpty { return leading }
+            let themed = free.filter { songs[$0].themes.contains(theme) }
+            return themed.isEmpty ? free : themed
+        }
+        func joined(_ before: Int, _ after: Int) -> (score: Double, reasons: [Reason]) {
+            let reasons = self.reasons(before, after).filter { (weights[$0.link] ?? 0) > 0 }
+            return (reasons.reduce(0) { $0 + (weights[$1.link] ?? 0) * $1.strength }, reasons)
+        }
+
+        var chosen = [Int?](repeating: nil, count: length)
+        var used: Set<Int> = []
+        func take(_ i: Int, _ k: Int) { chosen[k] = i; used.insert(i) }
 
         // The start: the anchor, else the nearest — a song there is
         // something to play of before one there is not, when as near.
-        let first = anchor ?? near.min { a, b in
-            let x = a.d - (songs[a.i].playable ? 0.02 : 0), y = b.d - (songs[b.i].playable ? 0.02 : 0)
-            return x != y ? x < y : a.i < b.i
-        }!.i
-        var steps = [Step(song: first, reasons: [], move: nil)]
-        var used: Set<Int> = [first]
-        while steps.count < length {
-            let last = steps.last!.song
-            var best: (i: Int, score: Double, reasons: [Reason])?
-            for n in near where !used.contains(n.i) {
-                let reasons = self.reasons(last, n.i).filter { (weights[$0.link] ?? 0) > 0 }
-                var score = 0.5 * (closeness[n.i] ?? 0)
-                for reason in reasons { score += (weights[reason.link] ?? 0) * reason.strength }
-                if songs[n.i].playable { score += 0.05 }
-                if best == nil || score > best!.score || (score == best!.score && n.i < best!.i) {
-                    best = (n.i, score, reasons)
+        // Asked for a theme or weighed by use, the best at the start.
+        let turns = turn.from != nil && turn.to != nil && turn.from != turn.to && half > 0 && half < length
+        if let anchor {
+            take(anchor, 0)
+        } else if !turns {
+            let first = pool(0)
+            if use == 0 && wanted(0) == nil {
+                let start = first.nearest.min { a, b in
+                    let x = a.d - (songs[a.i].playable ? 0.02 : 0), y = b.d - (songs[b.i].playable ? 0.02 : 0)
+                    return x != y ? x < y : a.i < b.i
                 }
+                if let start { take(start.i, 0) }
+            } else if let start = candidates(0, in: first, used: used).max(by: { a, b in
+                let x = own(a, 0, in: first), y = own(b, 0, in: first)
+                return x != y ? x < y : a > b
+            }) {
+                take(start, 0)
             }
-            guard let best else { break }
-            steps.append(Step(song: best.i, reasons: best.reasons,
-                              move: KeyMove(from: songs[last].key, to: songs[best.i].key)))
-            used.insert(best.i)
+        }
+        // The order the rest are chosen in: on from the start — or, with
+        // a turn, the song before the turn first, then on to the end,
+        // then back to the start.
+        var order = Array(0..<length)
+        if turns, let to = turn.to {
+            let k = half - 1
+            if chosen[k] == nil {
+                let hinge = pool(k)
+                let best = candidates(k, in: hinge, used: used).max { a, b in
+                    let x = own(a, k, in: hinge) + (songs[a].themes.contains(to) ? 1 : 0)
+                    let y = own(b, k, in: hinge) + (songs[b].themes.contains(to) ? 1 : 0)
+                    return x != y ? x < y : a > b
+                }
+                if let best { take(best, k) }
+            }
+            order = Array(half..<length) + Array((0..<max(k, 0)).reversed())
+        }
+        for k in order where chosen[k] == nil {
+            let here = pool(k)
+            var best: (i: Int, score: Double)?
+            for i in candidates(k, in: here, used: used) {
+                var score = own(i, k, in: here)
+                if k > 0, let before = chosen[k - 1] { score += joined(before, i).score }
+                if k + 1 < length, let after = chosen[k + 1] { score += joined(i, after).score }
+                if best == nil || score > best!.score || (score == best!.score && i < best!.i) { best = (i, score) }
+            }
+            guard let best else { continue }
+            take(best.i, k)
+        }
+
+        var steps: [Step] = []
+        for i in chosen.compactMap({ $0 }) {
+            if let last = steps.last?.song {
+                steps.append(Step(song: i, reasons: joined(last, i).reasons,
+                                  move: KeyMove(from: songs[last].key, to: songs[i].key)))
+            } else {
+                steps.append(Step(song: i, reasons: [], move: nil))
+            }
         }
         return steps
     }

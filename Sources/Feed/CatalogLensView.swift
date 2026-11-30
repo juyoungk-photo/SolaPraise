@@ -7,14 +7,16 @@
 //  a 예배 from it.
 //
 //  Two ways in, one chip row:
-//  • 「흐름」 — a pad between two axes picked from 시대, 분위기, 익숙함,
+//  • 「흐름」 — a pad between two axes picked from 시대, 고백·선포, 익숙함,
 //    화성, 자리 (CatalogSpace). A dot on the pad is where to look; the
 //    knobs below — 주제, 말씀, 키, 함께 부름, 같은 사람 — say what joins
 //    one song to the next, and the flow from the dot is drawn on the pad
 //    and listed with the reason for each join. Move the dot or a knob and
 //    the flow changes, as a drum pad's dot changes the beat. A song in the
 //    flow can be the start of another (「여기서 이어 찾기」); 「다른 흐름」
-//    passes over the songs shown.
+//    passes over the songs shown. A flow can also change on its way
+//    (「흐름의 변화」): a second dot to walk to, and a theme for each half
+//    — and 「많이 부름」 says how much a song's being sung counts.
 //  • The simple uses: 찬송가 (the hymnal, as its own lens shows it), each
 //    songbook by number, and a worship team's albums. A songbook's and a
 //    team's names come from the catalog, never from this code.
@@ -54,6 +56,15 @@ struct CatalogLensView: View {
     @Kept("catalog.dotX") private var dotX = 0.7
     @Kept("catalog.dotY") private var dotY = 0.6
     @Kept("catalog.weights") private var weightsText = "theme:0.6,scripture:0.4,key:0.6,together:0.8,people:0.3"
+    /// 많이 부름: how much a song's being sung counts (CatalogSpace.usage).
+    @Kept("catalog.use") private var use = 0.5
+    /// Where the flow goes, when it goes somewhere: a second dot.
+    @Kept("catalog.journey") private var journey = false
+    @Kept("catalog.endX") private var endX = 0.35
+    @Kept("catalog.endY") private var endY = 0.3
+    /// The flow's themes, first half and second; 「」 is none asked.
+    @Kept("catalog.turnFrom") private var turnFrom = ""
+    @Kept("catalog.turnTo") private var turnTo = ""
 
     @State private var space: CatalogSpace?
     @State private var spaceToken = ""
@@ -61,6 +72,10 @@ struct CatalogLensView: View {
     @State private var anchor: String?
     @State private var avoiding: Set<Int> = []
     @State private var dragging: CGPoint?
+    @State private var draggingEnd: CGPoint?
+    @State private var useShown = 0.5
+    /// The themes there are songs of, to ask a flow for.
+    @State private var themeNames: [String] = []
     @State private var weightsShown: [CatalogSpace.Link: Double] = [:]
     @State private var showsScope = false
 
@@ -198,8 +213,13 @@ struct CatalogLensView: View {
     private func rebuildIfNeeded() {
         guard space == nil || spaceToken != token else { return }
         spaceToken = token
-        space = CatalogSpace(catalog: catalog, built: built, canPlay: canPlay)
+        let made = CatalogSpace(catalog: catalog, built: built, videos: VideoIndex.bundled, canPlay: canPlay)
+        space = made
+        var leading: Set<String> = []
+        for song in made.songs { leading.formUnion(song.themes.prefix(CatalogSpace.leadingThemes)) }
+        themeNames = SongThemes.all.map(\.name).filter(leading.contains)
         weightsShown = weights
+        useShown = use
         recompute()
     }
 
@@ -222,8 +242,13 @@ struct CatalogLensView: View {
     private func recompute() {
         guard let space else { flow = []; return }
         let start = anchor.flatMap(space.index(of:))
-        flow = space.flow(x: axisX, y: axisY, at: (dotX, dotY), weights: weights,
-                          anchor: start, avoiding: avoiding)
+        flow = space.flow(x: axisX, y: axisY, at: (dotX, dotY), to: journey ? (endX, endY) : nil,
+                          weights: weights, use: use, turn: turn, anchor: start, avoiding: avoiding)
+    }
+
+    private var turn: CatalogSpace.Turn {
+        CatalogSpace.Turn(from: themeNames.contains(turnFrom) ? turnFrom : nil,
+                          to: themeNames.contains(turnTo) ? turnTo : nil)
     }
 
     // MARK: - 흐름
@@ -236,6 +261,7 @@ struct CatalogLensView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         axisMenus
                         pad(space, side: 360)
+                        shape
                         knobs
                     }
                     .frame(width: 360)
@@ -247,6 +273,7 @@ struct CatalogLensView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     axisMenus
                     pad(space, side: nil)
+                    shape
                     knobs
                     flowList(space)
                 }
@@ -282,9 +309,9 @@ struct CatalogLensView: View {
                     pick(option)
                 } label: {
                     if option == axis {
-                        Label("\(option.title) · \(option.low) ↔ \(option.high)", systemImage: "checkmark")
+                        Label(option.choice, systemImage: "checkmark")
                     } else {
-                        Text("\(option.title) · \(option.low) ↔ \(option.high)")
+                        Text(option.choice)
                     }
                 }
             }
@@ -321,6 +348,16 @@ struct CatalogLensView: View {
                         .fill(Color(.secondarySystemBackground))
                     CatalogDots(dots: dots).equatable()
                         .padding(10)
+                    if journey {
+                        // The way asked for, under the way found.
+                        let from = dragging ?? CGPoint(x: dotX, y: dotY), to = draggingEnd ?? CGPoint(x: endX, y: endY)
+                        Path { line in
+                            line.move(to: CGPoint(x: 10 + from.x * (size.width - 20), y: 10 + (1 - from.y) * (size.height - 20)))
+                            line.addLine(to: CGPoint(x: 10 + to.x * (size.width - 20), y: 10 + (1 - to.y) * (size.height - 20)))
+                        }
+                        .stroke(Color.accentColor.opacity(0.45), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [2, 6]))
+                        .allowsHitTesting(false)
+                    }
                     CatalogPath(points: path)
                         .padding(10)
                     // The vertical axis's ends, inside at the left; the
@@ -342,12 +379,35 @@ struct CatalogLensView: View {
                         .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("catalogPad"))
                             .onChanged { value in dragging = unit(value.location, in: size) }
                             .onEnded { value in place(unit(value.location, in: size)) })
+                        .accessibilityLabel(journey ? "시작점" : "점")
+                    if journey {
+                        // Where the flow goes: a ring with its centre
+                        // filled, told from the start at a glance and
+                        // dragged the same way.
+                        let end = draggingEnd ?? CGPoint(x: endX, y: endY)
+                        Circle()
+                            .strokeBorder(Color.accentColor, lineWidth: 3)
+                            .background(Circle().fill(Color(.systemBackground).opacity(0.6)))
+                            .overlay(Circle().fill(Color.accentColor).frame(width: 10, height: 10))
+                            .frame(width: 26, height: 26)
+                            .frame(width: 48, height: 48)
+                            .contentShape(Circle())
+                            .position(x: 10 + end.x * (size.width - 20), y: 10 + (1 - end.y) * (size.height - 20))
+                            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("catalogPad"))
+                                .onChanged { value in draggingEnd = unit(value.location, in: size) }
+                                .onEnded { value in placeEnd(unit(value.location, in: size)) })
+                            .accessibilityLabel("도착점")
+                    }
                 }
                 .coordinateSpace(name: "catalogPad")
                 .font(.dense(.caption2).weight(.medium))
                 .foregroundStyle(.secondary)
                 .contentShape(Rectangle())
-                .onTapGesture(coordinateSpace: .local) { location in place(unit(location, in: size)) }
+                .onTapGesture(coordinateSpace: .local) { location in
+                    // With two dots, a tap moves the one it is nearer.
+                    let p = unit(location, in: size)
+                    if journey, hypot(p.x - endX, p.y - endY) < hypot(p.x - dotX, p.y - dotY) { placeEnd(p) } else { place(p) }
+                }
                 .accessibilityElement()
                 .accessibilityLabel("\(axisX.title)·\(axisY.title) 지도")
                 .accessibilityValue("\(axisX.title) \(Int(dotX * 100))%, \(axisY.title) \(Int(dotY * 100))%")
@@ -369,7 +429,7 @@ struct CatalogLensView: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 12)
             .frame(maxWidth: side)
-            Text("눌러서 점을 옮기거나 점을 끌어 보세요 · \(placed.count)곡 · \(axisX.title): \(axisX.source) · \(axisY.title): \(axisY.source)")
+            Text("\(journey ? "눌러서 가까운 점을 옮기거나 두 점을 끌어 보세요" : "눌러서 점을 옮기거나 점을 끌어 보세요") · \(placed.count)곡 · \(axisX.title): \(axisX.source) · \(axisY.title): \(axisY.source)")
                 .font(.dense(.caption2))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -383,9 +443,75 @@ struct CatalogLensView: View {
         recompute()
     }
 
+    private func placeEnd(_ p: CGPoint) {
+        draggingEnd = nil
+        endX = p.x; endY = p.y
+        avoiding = []
+        recompute()
+    }
+
     private func unit(_ location: CGPoint, in size: CGSize) -> CGPoint {
         CGPoint(x: min(max((location.x - 10) / max(size.width - 20, 1), 0), 1),
                 y: min(max(1 - (location.y - 10) / max(size.height - 20, 1), 0), 1))
+    }
+
+    // MARK: Where the flow goes
+
+    /// A flow that changes on its way (user, 2026-11-29): a second dot to
+    /// walk to — 고전 to 모던, 선포 to 임재 — and a theme for each half,
+    /// 경배 and then 성령. With neither it is the six nearest the dot, as
+    /// it was. Wraps, so the three fit an iPhone's width or take two lines.
+    private var shape: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("흐름의 변화")
+                .font(.dense(.caption).weight(.semibold))
+                .foregroundStyle(.secondary)
+            ChipFlow(spacing: 6, lineSpacing: 6) {
+                Button {
+                    journey.toggle()
+                    avoiding = []
+                    recompute()
+                } label: {
+                    Label("도착점", systemImage: journey ? "smallcircle.filled.circle.fill" : "smallcircle.filled.circle")
+                        .font(.dense(.subheadline).weight(journey ? .semibold : .regular))
+                        .foregroundStyle(journey ? Color.white : Color.primary)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Capsule().fill(journey ? Color.accentColor : Color(.secondarySystemBackground)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(journey ? .isSelected : [])
+                .accessibilityHint("흐름이 점에서 도착점으로 옮겨 갑니다")
+                themeMenu("앞 주제", picked: turnFrom) { turnFrom = $0 }
+                Image(systemName: "arrow.right")
+                    .font(.dense(.caption).weight(.bold)).foregroundStyle(.tertiary)
+                    .frame(height: 30)
+                themeMenu("뒤 주제", picked: turnTo) { turnTo = $0 }
+            }
+        }
+    }
+
+    private func themeMenu(_ label: String, picked: String, pick: @escaping (String) -> Void) -> some View {
+        let on = themeNames.contains(picked)
+        return Menu {
+            Button { pick(""); avoiding = []; recompute() } label: {
+                if on { Text("정하지 않음") } else { Label("정하지 않음", systemImage: "checkmark") }
+            }
+            ForEach(themeNames, id: \.self) { name in
+                Button { pick(name); avoiding = []; recompute() } label: {
+                    if name == picked { Label(name, systemImage: "checkmark") } else { Text(name) }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(on ? picked : label).fontWeight(on ? .semibold : .regular)
+                Image(systemName: "chevron.up.chevron.down").font(.dense(.caption2))
+            }
+            .font(.dense(.subheadline))
+            .foregroundStyle(on ? Color.accentColor : Color.primary)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color(.secondarySystemBackground), in: Capsule())
+        }
+        .accessibilityLabel("\(label): \(on ? picked : "정하지 않음")")
     }
 
     // MARK: The knobs
@@ -415,6 +541,30 @@ struct CatalogLensView: View {
                 }
                 .frame(height: 30)
             }
+            // Not a reason two songs join but which songs come up at all:
+            // most of a songbook is sung by no one, and a song the
+            // congregation knows is good to sing again (user, 2026-11-29).
+            Text("고르는 곡")
+                .font(.dense(.caption).weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.top, 6)
+            HStack(spacing: 8) {
+                Label("많이 부름", systemImage: "person.3.sequence")
+                    .font(.dense(.caption))
+                    .frame(width: 92, alignment: .leading)
+                Slider(value: $useShown, in: 0...1) { editing in
+                    guard !editing else { return }
+                    use = useShown
+                    avoiding = []
+                    recompute()
+                }
+                .accessibilityLabel("많이 부름")
+                Text(level(useShown))
+                    .font(.dense(.caption2))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, alignment: .trailing)
+            }
+            .frame(height: 30)
         }
     }
 
@@ -465,13 +615,15 @@ struct CatalogLensView: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(flow.enumerated()), id: \.element.song) { at, step in
-                    if at > 0 { join(step) }
+                    if at > 0 { join(step, turns: at == CatalogSpace.turning(flow.count) && flow.count == 6) }
                     row(space, step: step, number: at + 1)
                 }
             }
-            Text(anchor == nil
-                 ? "지도의 점 가까이에서, 켠 이유로 이어지는 곡을 골랐습니다. 점을 옮기거나 이유를 바꾸면 흐름이 바뀝니다."
-                 : "고른 곡에서 시작한 흐름입니다. 점을 옮기면 다시 점에서 시작합니다.")
+            Text((anchor == nil
+                  ? (journey ? "점에서 도착점으로 옮겨 가며, 켠 이유로 이어지는 곡을 골랐습니다. 점을 옮기거나 이유를 바꾸면 흐름이 바뀝니다."
+                             : "지도의 점 가까이에서, 켠 이유로 이어지는 곡을 골랐습니다. 점을 옮기거나 이유를 바꾸면 흐름이 바뀝니다.")
+                  : "고른 곡에서 시작한 흐름입니다. 점을 옮기면 다시 점에서 시작합니다.")
+                 + (use >= 0.05 ? " 많이 부름: 여러 팀과 우리 팀이 자주 부른 곡이 먼저 나옵니다 — 부르지 않은 곡도 빠지지는 않습니다." : ""))
                 .font(.dense(.caption))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -479,16 +631,27 @@ struct CatalogLensView: View {
     }
 
     /// Between two songs: why the second follows, and how the key moves.
-    private func join(_ step: CatalogSpace.Step) -> some View {
+    private func join(_ step: CatalogSpace.Step, turns: Bool) -> some View {
         let parts = step.reasons.filter { $0.link != .key }.map { reason in
             reason.link == .people && reason.text == CatalogSpace.sameAlbum
                 ? reason.text : "\(reason.link.title) · \(reason.text)"
         }
+        // Where the flow turns from its first theme to its second.
+        let turning: String? = {
+            let asked = turn
+            guard turns, let from = asked.from, let to = asked.to, from != to else { return nil }
+            return "\(from) → \(to)"
+        }()
         return HStack(spacing: 6) {
             Image(systemName: "arrow.down")
                 .font(.dense(.caption2).weight(.bold))
                 .foregroundStyle(.tertiary)
                 .frame(width: 26)
+            if let turning {
+                Text(turning).fontWeight(.bold).foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+            }
             if let move = step.move {
                 Text(move.label)
                     .foregroundStyle(move.ease == 0 ? Color.orange : Color.secondary)
@@ -520,7 +683,8 @@ struct CatalogLensView: View {
                             .font(.dense(.body))
                             .foregroundStyle(video(song) == nil ? Color.secondary : Color.primary)
                             .lineLimit(1)
-                        let line = [song.key?.name, song.label, song.teamSung > 0 ? "팀 \(song.teamSung)번" : nil]
+                        let line = [song.key?.name, song.sungBy > 1 ? "\(song.sungBy)팀이 부름" : nil, song.label,
+                                    song.teamSung > 0 ? "팀 \(song.teamSung)번" : nil]
                             .compactMap { $0 }.joined(separator: " · ")
                         if !line.isEmpty {
                             Text(line).font(.dense(.caption)).foregroundStyle(.secondary).lineLimit(1)
