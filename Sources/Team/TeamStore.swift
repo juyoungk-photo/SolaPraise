@@ -770,15 +770,29 @@ final class TeamStore: ObservableObject {
         if item.orderLabel != nil, let role {
             if case .offering = role {} else { unlabel = true }
         }
-        if title != item.title, let video = item.videoId { SongTitleChoices.set(title, for: video) }
         // The link as it is to read from now on, when its span is another.
         var link: URL?
+        var part = (start: item.startSeconds, end: item.endSeconds)
         if let span, let video = item.videoId {
             let start = span.start.flatMap { $0 > 0 ? $0 : nil }
             let end = span.end.flatMap { $0 > (start ?? 0) ? $0 : nil }
             if start != item.startSeconds || end != item.endSeconds {
                 link = YouTubeID.watchURL(video, start: start, end: end)
+                // The name this device chose for this line goes with it
+                // to its new span — not a name the video has for another
+                // reason (a medley's 「A + B」 beside a line that is A).
+                if let kept = SongTitleChoices.read().exactTitle(for: video, from: part.start, to: part.end),
+                   PlanSongTitle.sameSong(kept, item.title) {
+                    SongTitleChoices.move(video, from: part, to: (start, end))
+                }
+                part = (start, end)
             }
+        }
+        // The title as a person put it is the name of this part of the
+        // video — this line's song — not of the video: another line of
+        // the same video is another song (SongTitleChoices).
+        if title != item.title, let video = item.videoId {
+            SongTitleChoices.set(title, for: video, from: part.start, to: part.end)
         }
         #if DEBUG
         if isSample {

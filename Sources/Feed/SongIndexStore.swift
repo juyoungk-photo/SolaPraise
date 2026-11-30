@@ -97,6 +97,10 @@ final class SongIndexStore: ObservableObject {
         builtFrom = fingerprint
 
         var facts: [String: VideoFacts] = [:]
+        // Read once, not once for every video: a video's name here is
+        // the name of the whole of it (SongTitleChoices) — one given to a
+        // song further in is that song's, on its line of a 순서.
+        let chosen = SongTitleChoices.read()
         var inputs: [SongIndex.Video] = cached.map { video in
             facts[video.videoId] = VideoFacts(title: video.title, channel: video.channelTitle,
                                               thumbnail: video.thumbnailURLString.flatMap(URL.init(string:)),
@@ -104,7 +108,7 @@ final class SongIndexStore: ObservableObject {
             return SongIndex.Video(videoId: video.videoId, title: video.title, channel: video.channelTitle,
                                    channelId: video.channelId, description: video.descriptionText,
                                    published: video.publishedAt,
-                                   chosenTitle: SongTitleChoices.title(for: video.videoId),
+                                   chosenTitle: chosen.title(for: video.videoId),
                                    isSong: WorshipLength.song.matches(seconds: video.durationSeconds, title: video.title),
                                    isClip: FeedFilter.isSongClip(seconds: video.durationSeconds, title: video.title))
         }
@@ -116,7 +120,7 @@ final class SongIndexStore: ObservableObject {
             facts[id] = result.facts
             var video = result.video
             video.published = .distantPast
-            video.chosenTitle = SongTitleChoices.title(for: id)
+            video.chosenTitle = chosen.title(for: id)
             inputs.append(video)
         }
         // The catalog's videos last: drawn and played like any other, and a

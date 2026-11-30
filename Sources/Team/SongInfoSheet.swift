@@ -208,18 +208,28 @@ struct SongInfoSheet: View {
             .onAppear(perform: fill)
             #if DEBUG
             // -uiTestSpan 1:00-1:10: the 재생 구간 typed and saved.
+            // -uiTestSongTitle 제목: the title typed and saved — with a
+            // span or alone.
             .task {
-                guard let span = DebugHarness.songSpan else { return }
+                let (span, typed) = (DebugHarness.songSpan, DebugHarness.songTitle)
+                guard span != nil || typed != nil else { return }
                 // Only on a sheet that is still up: a sleep ignores being
                 // cancelled, and this once saved from a sheet already gone.
                 try? await Task.sleep(for: .seconds(2))
                 guard !Task.isCancelled else { return }
-                startText = span.start
-                endText = span.end
+                if let span {
+                    startText = span.start
+                    endText = span.end
+                }
+                if let typed { title = typed }
                 try? await Task.sleep(for: .seconds(4))
                 guard !Task.isCancelled else { return }
                 print("[Harness] 재생 구간 \(typedSpan.map { "\($0.start ?? 0)…\($0.end.map(String.init) ?? "끝")" } ?? "읽지 못함"), changed \(changed)")
                 if changed, typedSpan != nil { save() }
+                try? await Task.sleep(for: .seconds(3))
+                // What this device now calls each part of the video.
+                let kept = SongTitleChoices.read().stored.sorted { $0.key < $1.key }
+                print("[Harness] 고른 제목 \(kept.map { "\($0.key)=\($0.value)" }.joined(separator: " | "))")
             }
             #endif
             .onChange(of: choice) { _, now in

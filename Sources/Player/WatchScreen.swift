@@ -652,10 +652,13 @@ struct WatchScreen: View {
     }
 
     /// The song this video is, when a person has said: chosen in 곡 제목
-    /// 확인 on this device, else the team's 순서 title for it. Searches,
-    /// 악보, 음원 and 콘티에 추가 go by it; nil leaves them to the reading.
+    /// 확인 on this device, else the team's 순서 title for it — for the
+    /// part of the video being played, where a name was given to a part.
+    /// Searches, 악보, 음원 and 콘티에 추가 go by it; nil leaves them to
+    /// the reading.
     private func namedSong(_ video: PlayableVideo) -> String? {
-        SongTitleChoices.title(for: video.id) ?? team.songTitle(forVideo: video.id, from: video.start)
+        SongTitleChoices.title(for: video.id, from: video.start, to: video.end)
+            ?? team.songTitle(forVideo: video.id, from: video.start)
     }
 
     /// The song this video goes into 담아 둔 곡 as: the index's song for
@@ -674,13 +677,15 @@ struct WatchScreen: View {
     }
 
     /// The song a marked part of a video is, where the video holds
-    /// several: as the team's 순서 names that part on a line of its own
-    /// (the leader's wording), else as the channel's 찬양 순서 does.
-    /// Before any name the whole video goes by. Nil for a video played
-    /// whole.
+    /// several: as this device named that very part (곡 정보, 곡 제목
+    /// 확인), else as the team's 순서 names it on a line of its own (the
+    /// leader's wording), else as the channel's 찬양 순서 does. Before
+    /// any name the whole video goes by. Nil for a video played whole.
     private func partSong(_ video: PlayableVideo) -> String? {
         guard video.start != nil || video.end != nil else { return nil }
-        return team.partTitle(forVideo: video.id, from: video.start) ?? setSong(video)?.title
+        return SongTitleChoices.partTitle(for: video.id, from: video.start, to: video.end)
+            ?? team.partTitle(forVideo: video.id, from: video.start)
+            ?? setSong(video)?.title
     }
 
     /// The line of the channel's own 찬양 순서 that the marked part of

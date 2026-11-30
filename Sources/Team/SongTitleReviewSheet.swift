@@ -227,13 +227,13 @@ struct SongTitleReviewSheet: View {
         }
     }
 
-    /// Kept by video, for the player's searches and the rest
-    /// (SongTitleChoices); a title put back as read forgets it. Once, when
-    /// the songs are sent on.
+    /// Kept by the part of its video each song is, for the player's
+    /// searches and the rest (SongTitleChoices); a title put back as read
+    /// forgets it. Once, when the songs are sent on.
     private func remember(_ songs: [TeamSong]) {
         for song in songs {
             guard let id = song.videoId else { continue }
-            SongTitleChoices.set(song.chosenTitle, for: id)
+            SongTitleChoices.set(song.chosenTitle, for: id, from: song.startSeconds, to: song.endSeconds)
         }
     }
 

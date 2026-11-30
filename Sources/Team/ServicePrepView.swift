@@ -437,7 +437,10 @@ struct ServicePrepView: View {
             .sheet(item: $reviewing) { review in
                 SongTitleReviewSheet(playlistTitle: review.playlistTitle, songs: review.songs, loading: review.loading,
                                      remembered: { song in
-                                         song.videoId.flatMap { SongTitleChoices.title(for: $0) ?? review.sheetTitles[$0] }
+                                         song.videoId.flatMap {
+                                             SongTitleChoices.title(for: $0, from: song.startSeconds, to: song.endSeconds)
+                                                 ?? review.sheetTitles[$0]
+                                         }
                                      },
                                      existing: review.existing,
                                      onSend: { songs in

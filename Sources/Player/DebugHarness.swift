@@ -360,6 +360,14 @@ enum DebugHarness {
         return (String(parts.first ?? ""), parts.count > 1 ? String(parts[1]) : "")
     }
 
+    /// With -uiTestSongInfo: its title typed as given and 저장 pressed —
+    /// what the device then calls that part of the video is printed
+    /// (SongTitleChoices): -uiTestSongTitle "은혜로"
+    static var songTitle: String? {
+        guard let i = args.firstIndex(of: "-uiTestSongTitle"), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
     /// 담아 둔 곡 played as 찬양's 「담아 둔 곡 이어 듣기」 plays it, once
     /// the tab is up: -uiTestPlayDraft
     static var playsDraft: Bool { args.contains("-uiTestPlayDraft") }

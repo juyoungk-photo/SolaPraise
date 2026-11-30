@@ -412,8 +412,9 @@ struct WorshipFeedView: View {
                               weight: min(entry.videos.count * 3, 45)))
         }
         var seen = Set<String>()
+        let chosen = SongTitleChoices.read()
         for video in WorshipVideos.all(channels: worshipChannelIds, limit: 500, in: modelContext) {
-            let title = SongTitleChoices.title(for: video.videoId)
+            let title = chosen.title(for: video.videoId)
                 ?? PlanSongTitle.split(video.title, channel: video.channelTitle).title
             guard title.count <= 40, seen.insert(title).inserted else { continue }
             pool.append(.init(text: title, source: .video))
