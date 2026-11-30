@@ -72,6 +72,7 @@ extension SongIndex.Built {
         together = Self.renamed(together, name)
         followed = Self.renamed(followed, name)
         teamSets = teamSets.map { Self.once($0.map(name)) }
+        teamDays = teamDays.map { .init(day: $0.day, ids: Self.once($0.ids.map(name))) }
         // A medley of a song's two titles is that song, and no set.
         sets = sets.compactMap { set in
             var songs: [(id: String, key: SongKey?)] = []

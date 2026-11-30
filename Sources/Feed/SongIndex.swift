@@ -230,6 +230,17 @@ enum SongIndex {
         /// The team's own services, each its songs' ids in the order sung,
         /// oldest first — what the 흐름 지도 places songs by (SongFlowMap).
         var teamSets: [[String]] = []
+        /// Every service of the team's that had a song, oldest first: its
+        /// day and its songs' ids as they were sung — a service of one
+        /// song too, which `teamSets` leaves out. What 「부른 찬양 이어
+        /// 듣기」 is ordered by (everSung).
+        var teamDays: [TeamDay] = []
+
+        /// One service of the team's: its day, its songs in order.
+        struct TeamDay: Equatable {
+            let day: Date
+            var ids: [String]
+        }
 
         /// id → place in `entries`, set once the entries are all made:
         /// a song is looked up hundreds of times a page.
@@ -568,6 +579,7 @@ enum SongIndex {
         var together: [String: [String: Int]] = [:]
         var followed: [String: [String: Int]] = [:]
         var teamSets: [[String]] = []
+        var teamDays: [Built.TeamDay] = []
         for service in services.sorted(by: { $0.date < $1.date }) {
             var ids: [String] = []
             let songs = service.songs.flatMap { sung -> [Sung] in
@@ -591,6 +603,9 @@ enum SongIndex {
                 if i + 1 < ids.count, ids[i + 1] != a { followed[a, default: [:]][ids[i + 1], default: 0] += 1 }
             }
             if ids.count > 1 { teamSets.append(ids) }
+            if !ids.isEmpty {
+                teamDays.append(.init(day: Calendar.current.startOfDay(for: service.date), ids: ids))
+            }
         }
 
         // The videos, newest first, and what their lyrics say.
@@ -733,6 +748,7 @@ enum SongIndex {
         var built = Built(entries: entries, together: together, followed: followed)
         built.standIns = standIns
         built.teamSets = teamSets
+        built.teamDays = teamDays
         built.positions = Dictionary(entries.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         // One set posted twice — a live stream and its edit, a set list
         // copied to the next week's video — is one set.
@@ -1103,11 +1119,26 @@ extension SongIndex.Built {
         }
     }
 
-    /// Every song the team sang before now, the latest sung first.
+    /// Every song the team has sung, the latest service's first — and in a
+    /// service, in the order they were sung there: the opening song before
+    /// the 헌신 찬양, as it was on the day (user, 2026-11-29: 「그 안에서는
+    /// 순서를 지키자. 헌신찬양이 먼저 나오면 이상해」). It was by title
+    /// within a day, which is no order anyone sang in. A song sung at
+    /// several services stands at the latest one.
     func everSung(now: Date = Date()) -> [SongIndex.Entry] {
-        entries.compactMap { entry in entry.lastSung(before: now).map { (entry, $0) } }
-            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.title < $1.0.title }
-            .map(\.0)
+        var seen = Set<String>()
+        var out: [SongIndex.Entry] = []
+        for service in teamDays.reversed() where service.day <= now {
+            for id in service.ids where seen.insert(id).inserted {
+                if let entry = entry(id) { out.append(entry) }
+            }
+        }
+        // A song with a day and no service to place it by — none is
+        // expected — is not lost: after the rest, latest first.
+        let rest = entries.compactMap { entry in
+            seen.contains(entry.id) ? nil : entry.lastSung(before: now).map { (entry, $0) }
+        }
+        return out + rest.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.title < $1.0.title }.map(\.0)
     }
 
     func shelves(_ lens: Lens, now: Date = Date()) -> [Shelf] {

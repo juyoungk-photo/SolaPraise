@@ -86,6 +86,10 @@ struct WorshipFeedView: View {
     @State private var showAddPlaylist = false
     /// 예배별 찬양 past its first few (serviceSetList).
     @State private var showsAllSets = false
+    /// 예배 실황 past its first few (recordingList).
+    @State private var showsAllRecordings = false
+    /// The church's streams, each with the hour it went up (예배 실황).
+    @ObservedObject private var recordingStore = ServiceRecordingStore.shared
     @State private var showSettle = false
 
     @Query(sort: [SortDescriptor(\CachedPlaylist.title)])
@@ -197,6 +201,9 @@ struct WorshipFeedView: View {
                     }
                 }
                 .task { await refreshIfNeeded() }
+                // 예배 실황: read when 「CCC 예배」 is the lens, an hour
+                // apart at the most (ServiceRecordingStore).
+                .task(id: recordingsKey) { await readRecordings() }
                 .task(id: indexKey) {
                     // The first ask at once; one that comes while an index
                     // is being built waits for the asks to stop — it would
@@ -308,12 +315,12 @@ struct WorshipFeedView: View {
                     .opacity(searchText.isEmpty ? 1 : 0)
                     .allowsHitTesting(searchText.isEmpty)
                     .accessibilityHidden(!searchText.isEmpty)
-                if !searchText.isEmpty { searchScroll.feedRefreshable { await refresh() } }
+                if !searchText.isEmpty { searchScroll.feedRefreshable { await pulled() } }
             }
         } else if searchText.isEmpty {
             browseScroll
         } else {
-            searchScroll.feedRefreshable { await refresh() }
+            searchScroll.feedRefreshable { await pulled() }
         }
     }
 
@@ -521,34 +528,102 @@ struct WorshipFeedView: View {
         }
     }
 
-    /// 「CCC 예배」's head: the worship playlists the team keeps — its 콘티
-    /// playlist first (pinnedPlaylists) — and under them every song the
-    /// team sang, latest first, as one queue: each song's first version,
-    /// the feed's or a team's.
-    ///
-    /// The playlists over the bar, not under it (user, 2026-11-28): the
-    /// 콘티 playlist is what this lens is opened for, and it was the last
-    /// row of the head — under a bar that is there on any device, and
-    /// under each week's own playlist.
+    /// 이번 주 찬양, and in 「CCC 예배」 the bar that plays everything the
+    /// team has sung, straight under it (user, 2026-11-29: 「부른 찬양
+    /// 이어듣기를 이번 주 찬양 밑으로」): what is coming, then what has
+    /// been — the two things to listen to, before anything to choose from.
+    /// The bar was the last row of the lens's head, under the playlists
+    /// and five services.
     @ViewBuilder
-    private var sungHead: some View {
-        let ever = songIndex.built.everSung()
-        let queue = ever.compactMap { entry in
-            songIndex.versions(entry).first.map { songIndex.playable($0.id, title: entry.title) }
-        }
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(pinnedPlaylists) { playlist in playlistRow(playlist) }
-            serviceSetList
-            if !queue.isEmpty {
-                Button {
-                    host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
-                } label: {
-                    LatestPlayBar(count: queue.count, title: "부른 찬양 이어 듣기", order: "최근 부른 순으로 계속")
+    private var weekHead: some View {
+        let queue = lens == .memory ? sungQueue : []
+        if nextSet != nil || !queue.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                thisWeek
+                if !queue.isEmpty {
+                    Button {
+                        host.play(queue: queue, startIndex: 0, purpose: .worship, curated: true)
+                    } label: {
+                        LatestPlayBar(count: queue.count, title: "부른 찬양 이어 듣기",
+                                      order: "최근 예배부터, 부른 순서대로")
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 16)
                 }
-                .buttonStyle(.plain)
             }
         }
+    }
+
+    /// Every song the team sang as one queue: the latest service's first,
+    /// each service's in the order sung (SongIndex.Built.everSung) — each
+    /// song's first version, the feed's or a team's.
+    private var sungQueue: [PlayableVideo] {
+        songIndex.built.everSung().compactMap { entry in
+            songIndex.versions(entry).first.map { songIndex.playable($0.id, title: entry.title) }
+        }
+    }
+
+    /// 「CCC 예배」's head: each service's 찬양 and each service's 실황 —
+    /// side by side where there is the width, one under the other on a
+    /// phone — and under them the worship playlists the team keeps.
+    ///
+    /// The playlists were over everything (user, 2026-11-28). They are
+    /// under now (user, 2026-11-29): the 콘티 playlist is 이번 주 찬양
+    /// again, the kept one is 부른 찬양 이어 듣기 again, and the church's
+    /// Live playlist is the 실황 list without the hour each service
+    /// begins. Still here — they are what plays on YouTube itself, and
+    /// the Live playlist reaches back further than the 실황 list does.
+    @ViewBuilder
+    private var sungHead: some View {
+        let sets = serviceSets
+        let live = recordingRows
+        VStack(alignment: .leading, spacing: 14) {
+            // LAYOUT ONLY: both lists are on both devices.
+            if sizeClass == .regular, !sets.isEmpty, !live.isEmpty {
+                HStack(alignment: .top, spacing: 28) {
+                    serviceSetList(sets).frame(maxWidth: .infinity, alignment: .topLeading)
+                    recordingList(live).frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+            } else {
+                serviceSetList(sets)
+                recordingList(live)
+            }
+            playlistList
+        }
         .padding(.horizontal, 16)
+    }
+
+    private func headLabel(_ title: String, _ symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.dense(.footnote).weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.top, 8)
+    }
+
+    /// The worship playlists, the team's 콘티 playlist first
+    /// (pinnedPlaylists): two to a row where there is the width.
+    @ViewBuilder
+    private var playlistList: some View {
+        let lists = pinnedPlaylists
+        if !lists.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                headLabel("재생목록", "list.bullet")
+                if sizeClass == .regular {
+                    ForEach(Array(stride(from: 0, to: lists.count, by: 2)), id: \.self) { at in
+                        HStack(alignment: .top, spacing: 28) {
+                            playlistRow(lists[at]).frame(maxWidth: .infinity)
+                            if at + 1 < lists.count {
+                                playlistRow(lists[at + 1]).frame(maxWidth: .infinity)
+                            } else {
+                                Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+                            }
+                        }
+                    }
+                } else {
+                    ForEach(lists) { playlist in playlistRow(playlist) }
+                }
+            }
+        }
     }
 
     /// Each service's 찬양 as a set to play — the coming ones soonest
@@ -578,14 +653,10 @@ struct WorshipFeedView: View {
     /// 찬양); what was sung three Sundays ago was not in the tab one opens
     /// to listen (user, 2026-11-28).
     @ViewBuilder
-    private var serviceSetList: some View {
-        let sets = serviceSets
+    private func serviceSetList(_ sets: [(service: TeamService, songs: [PlanItem])]) -> some View {
         if !sets.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Label("예배별 찬양", systemImage: "calendar")
-                    .font(.dense(.footnote).weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 8)
+                headLabel("예배별 찬양", "calendar")
                 ForEach(showsAllSets ? sets : Array(sets.prefix(Self.setsShown)), id: \.service) { set in
                     Button { playSet(set.songs, from: 0) } label: {
                         HStack(spacing: 10) {
@@ -632,6 +703,195 @@ struct WorshipFeedView: View {
         }
     }
 
+    // MARK: - 예배 실황
+
+    /// One service's recording, as its row shows it.
+    private struct RecordingRow: Identifiable {
+        let recording: ServiceRecording
+        /// The service it is the recording of; nil where no service is
+        /// known (signed out) and the streams are listed as they are.
+        let service: TeamService?
+        /// Where it plays from, in seconds; 0 for the start.
+        let start: Int
+        /// `start` is a place someone marked (「여기부터」), not the clock's.
+        let marked: Bool
+        var id: String { recording.id }
+    }
+
+    /// The church's Live playlists put in 찬양: whose streams the 실황 are.
+    private var livePlaylists: [CachedPlaylist] {
+        allPlaylists.filter {
+            $0.purposeRaw == Purpose.worship.rawValue && ServiceRecordings.isLivePlaylist($0.playlistId)
+        }
+    }
+
+    private var recordingsKey: String {
+        lens == .memory ? livePlaylists.map(\.playlistId).sorted().joined(separator: ",") : ""
+    }
+
+    private func readRecordings(force: Bool = false) async {
+        guard lens == .memory, auth.canReadYouTube else { return }
+        await recordingStore.refresh(playlists: livePlaylists.map(\.playlistId),
+                                     client: AppServices.client(auth: auth, quota: quota), force: force)
+    }
+
+    /// Each service the team has held and its recording, the latest first
+    /// (ServiceRecordings.matches): from the place someone marked, else
+    /// from the service's hour by the clock.
+    ///
+    /// With no service known — signed out, the sheet not read — the
+    /// streams the playlist is pinned for, by its own title filter, from
+    /// their start: there is no hour to count from.
+    private var recordingRows: [RecordingRow] {
+        let all = recordingStore.recordings
+        guard !all.isEmpty else { return [] }
+        let marks = recordingStore.marks
+        func row(_ recording: ServiceRecording, _ service: TeamService?, _ start: Int) -> RecordingRow {
+            let mark = recording.isLive ? nil : marks[recording.id]
+            return RecordingRow(recording: recording, service: service, start: mark ?? start, marked: mark != nil)
+        }
+        let services = team.services.filter { !$0.isRehearsal }
+        guard !services.isEmpty else {
+            let filters = livePlaylists.compactMap(\.titleFilter).filter { !$0.isEmpty }
+            return all.filter { recording in
+                (recording.isLive || (recording.duration ?? 0) >= ServiceRecordings.shortest)
+                    && (filters.isEmpty || filters.contains { recording.title.contains($0) })
+            }.map { row($0, nil, 0) }
+        }
+        // Only the services the list reaches back to: each one's 순서 is
+        // read for what comes before its first song.
+        let reach = (all.last?.startedAt ?? Date()).addingTimeInterval(-ServiceRecordings.earliest)
+        let now = Date()
+        let byId = Dictionary(services.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let held = services.compactMap { service -> ServiceRecordings.Held? in
+            let start = service.start()
+            guard start <= now, start >= reach else { return nil }
+            let before = team.plan(for: service).prefix { $0.kind != .song }
+            return .init(id: service.id, start: start, lead: before.compactMap(\.minutes).reduce(0, +))
+        }
+        return ServiceRecordings.matches(held, recordings: all, now: now).map {
+            row($0.recording, byId[$0.id], $0.start)
+        }
+    }
+
+    /// How many recordings show before 「더 보기」: a row is taller than a
+    /// set's, and on a phone the songs sung are under this list.
+    private var recordingsShown: Int { sizeClass == .regular ? 4 : 3 }
+
+    /// 예배 실황: each service as it was held — the church's stream of it,
+    /// by its picture — from where the service begins, not from the
+    /// broadcast test before it (user, 2026-11-29).
+    ///
+    /// Beside 예배별 찬양, not in its rows: that list is the songs as they
+    /// were chosen, each in the recording the team learnt it from; this
+    /// one is how the team played them.
+    @ViewBuilder
+    private func recordingList(_ rows: [RecordingRow]) -> some View {
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                headLabel("예배 실황", "video")
+                ForEach(showsAllRecordings ? rows : Array(rows.prefix(recordingsShown))) { row in
+                    Button { play(row, from: row.start) } label: { recordingBar(row) }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            if row.start > 0 {
+                                Button { play(row, from: 0) } label: {
+                                    Label("방송 처음부터", systemImage: "backward.end")
+                                }
+                            }
+                            if row.marked {
+                                Button(role: .destructive) {
+                                    recordingStore.mark(nil, video: row.id)
+                                } label: {
+                                    Label("찬양 시작 표시 지우기", systemImage: "flag.slash")
+                                }
+                            }
+                        }
+                        .accessibilityLabel(recordingSpoken(row))
+                }
+                if rows.count > recordingsShown {
+                    Button(showsAllRecordings ? "접기" : "실황 \(rows.count - recordingsShown)개 더 보기") {
+                        showsAllRecordings.toggle()
+                    }
+                    .font(.dense(.caption).weight(.medium))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 4)
+                }
+                // Said once, and only while some row is by the clock: how
+                // to make it the first song's place.
+                if rows.contains(where: { !$0.marked && $0.start > 0 }) {
+                    Text("「예배 시각」은 방송이 켜진 시각으로 계산한 자리입니다. 찬양이 시작되는 곳에서 플레이어의 「여기부터」를 누르면 다음부터 그 자리에서 시작합니다.")
+                        .font(.dense(.caption2))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                }
+            }
+        }
+    }
+
+    private func recordingBar(_ row: RecordingRow) -> some View {
+        HStack(spacing: 10) {
+            Thumbnail(url: row.recording.thumbnailURL, width: 96, height: 54)
+            VStack(alignment: .leading, spacing: 2) {
+                if let service = row.service {
+                    Text(RosterMessage.day(service.date) + " " + service.title)
+                        .font(.dense(.subheadline))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                }
+                Text(row.recording.title.replacingOccurrences(of: "\n", with: " "))
+                    .font(.dense(row.service == nil ? .footnote : .caption2))
+                    .foregroundStyle(row.service == nil ? Color.primary : Color.secondary)
+                    .lineLimit(row.service == nil ? 2 : 1)
+                HStack(spacing: 4) {
+                    if row.recording.isLive {
+                        Text("● 실황 중").foregroundStyle(.red)
+                    } else {
+                        if row.start > 0 {
+                            Image(systemName: row.marked ? "flag.fill" : "clock")
+                            Text("\(row.marked ? "찬양" : "예배 시각") \(YouTubeID.clockText(row.start))부터")
+                        }
+                        if let duration = row.recording.duration, duration > 0 {
+                            if row.start > 0 { Text("·") }
+                            Text(YouTubeID.clockText(duration)).monospacedDigit()
+                        }
+                    }
+                }
+                .font(.dense(.caption2).weight(row.marked ? .semibold : .regular))
+                .foregroundStyle(row.marked ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "play.circle.fill")
+                .font(.dense(.body))
+                .foregroundStyle(.tint)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(Color(.secondarySystemBackground),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
+    private func recordingSpoken(_ row: RecordingRow) -> String {
+        let name = row.service.map { RosterMessage.day($0.date) + " " + $0.title } ?? row.recording.title
+        guard row.start > 0, !row.recording.isLive else { return "\(name) 실황 보기" }
+        return "\(name) 실황, \(row.marked ? "찬양" : "예배 시각") \(YouTubeID.clockText(row.start))부터 보기"
+    }
+
+    /// The recording alone, from `start`: the service goes on into its
+    /// sermon, so nothing is queued after it. A place marked in the
+    /// player from here is kept (WatchScreen.markStart → the store).
+    private func play(_ row: RecordingRow, from start: Int) {
+        let video = PlayableVideo(id: row.id, title: row.recording.title.replacingOccurrences(of: "\n", with: " "),
+                                  durationSeconds: row.recording.duration,
+                                  publishedAt: row.recording.startedAt,
+                                  start: start > 0 && !row.recording.isLive ? start : nil)
+        host.play(queue: [video], startIndex: 0, purpose: .worship, curated: true)
+    }
+
     private func playSet(_ songs: [PlanItem], from index: Int) {
         host.play(queue: songs.compactMap(\.playable),
                   startIndex: index, purpose: .worship, curated: true)
@@ -657,12 +917,11 @@ struct WorshipFeedView: View {
                 // Mac in the search results (searchScroll, 2026-11-27).
                 VStack(alignment: .leading, spacing: 26) {
                     Group {
-                    thisWeek
+                    weekHead
 
                     // Pinned sets only. The worship playlists — what the
-                    // team sang, kept on YouTube — are in 「CCC 예배」, over
-                    // its own 「부른 찬양 이어 듣기」 (user, 2026-11-23; over
-                    // it since 11-28 — sungHead).
+                    // team sang, kept on YouTube — are in 「CCC 예배」 (user,
+                    // 2026-11-23), under its services since 11-29 (sungHead).
                     if !pinnedVideos.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Label("고정됨", systemImage: "pin.fill")
@@ -806,7 +1065,7 @@ struct WorshipFeedView: View {
         // is: reaching the row too, it left the row's own sideways scroll
         // with its background and none of its chips (iOS 26.4) — there to
         // tap, not to see.
-        .feedRefreshable { await refresh() }
+        .feedRefreshable { await pulled() }
         .safeAreaInset(edge: .top, spacing: 0) {
             // Every lens on one row — see FilterBar.
             if !(channels.isEmpty && topics.isEmpty) {
@@ -1416,6 +1675,14 @@ struct WorshipFeedView: View {
         let client = auth.canReadYouTube ? AppServices.client(auth: auth, quota: quota) : nil
         await feed.refresh(purpose: .worship, context: modelContext, client: client)
         await feed.refreshTopics(context: modelContext, client: client)
+    }
+
+    /// A pull to refresh: the feed, and the 예배 실황 whatever their age —
+    /// the one way to see a service an hour after it. (The feed's own
+    /// refresh on opening does not ask for them again.)
+    private func pulled() async {
+        await refresh()
+        await readRecordings(force: true)
     }
 }
 

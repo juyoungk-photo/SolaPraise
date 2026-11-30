@@ -158,6 +158,14 @@ enum CheckSongIndex {
         expect(memory.contains { $0.title == "곧 부를 곡" }, "coming songs shelf")
         expect(memory.first { $0.title == "한동안 안 부른 곡" }?.entries.contains { $0.id == quiet!.id } == true,
                "a song last sung in March is resting by November")
+        // 부른 찬양 이어 듣기: the latest service first, and in a service
+        // the order sung — not by title, which put 강가의 아침 first. A
+        // song sung twice stands at the later service; one still to come
+        // (the December medley) is not placed by it.
+        expect(built.everSung(now: now).map(\.title) == ["새벽의 노래", "푸른 언덕", "강가의 아침", "고요한 들판"],
+               "ever sung, in the order of each service: \(built.everSung(now: now).map(\.title))")
+        expect(built.everSung(now: day("2026-09-01")).map(\.title) == ["새벽의 노래", "푸른 언덕", "고요한 들판"],
+               "and before October, March's order alone: \(built.everSung(now: day("2026-09-01")).map(\.title))")
         // Song Map: a theme split by key, every song in a column.
         let choices = built.mapChoices(.theme)
         expect(choices.contains { $0.name == "감사" }, "감사 is a choice: \(choices.map(\.name))")

@@ -1059,6 +1059,10 @@ struct WatchScreen: View {
         // an end the new start has passed goes with it (PlayerHost.markStart).
         let end = current.end.flatMap { $0 > (seconds ?? 0) ? $0 : nil }
         draft.setSpan(start: seconds, end: end, for: draftTitle(current), video: current.id)
+        // A service's recording: the place is where its 찬양 begins, kept
+        // for the 예배 실황 row that opens it (ServiceRecordingStore —
+        // which keeps nothing for a video that is no recording).
+        ServiceRecordingStore.shared.mark(seconds, video: current.id)
         if let seconds {
             Toast.shared.show("이 곡은 \(YouTubeID.clockText(seconds))부터 — 담아 두기·콘티에 함께 들어갑니다",
                               symbol: "flag.fill")

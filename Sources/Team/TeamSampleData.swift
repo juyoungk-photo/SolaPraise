@@ -41,7 +41,7 @@ enum TeamSampleData {
             services.append(TeamService(
                 date: sunday(after: week),
                 title: "주일 2부예배",
-                time: "오전 11:30",
+                time: "12:30 PM",
                 location: "본당",
                 notes: nil,
                 assignments: [:]
@@ -52,7 +52,7 @@ enum TeamSampleData {
             services.append(TeamService(
                 date: day,
                 title: "주일 2부예배",
-                time: "오전 11:30",
+                time: "12:30 PM",
                 location: "본당",
                 notes: week == 0 ? "새가족 환영 주일입니다." : nil,
                 assignments: week == 1 ? ["반주": "김은혜", "드럼": "성훈", "보컬": "지혜, 민수"] : [:]
