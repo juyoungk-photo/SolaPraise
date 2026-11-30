@@ -192,6 +192,8 @@ struct SongCatalogPanel: View {
             // the albums known say: the earliest of them, not surely the
             // first (old albums carry their re-release dates).
             if let origin = catalog.originLine(song) { row("가장 이른 음반", origin) }
+            // A translation's: the recording its publisher lists first.
+            if let known = song.knownBy, song.origin?.artist == nil { row("알려진 녹음", known) }
             let hymn = catalog.inHymnal(song) ? [] : (song.hymn.map { $0 > 0 ? ["찬송가 \($0)장"] : ["찬송가"] } ?? [])
             let books = catalog.bookLabels(song) + hymn
             if !books.isEmpty { row("찬양집", books.joined(separator: " · ")) }

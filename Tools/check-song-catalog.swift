@@ -95,7 +95,7 @@ enum CheckSongCatalog {
        "credit":{"words":"가나다","music":"《옛 노래책》(1800) 수록 선율"},
        "books":[{"book":"h","no":8},{"book":"o","no":9}],"charts":[]},
       {"id":"c0014","title":"빛의 노래","english":["Song Of Light"],"ccli":1234567,"themes":["Easter","Praise"],
-       "refs":[{"src":"p","id":42}],"charts":[]},
+       "by":["Ann Roe","Jane Doe"],"knownBy":"Jane Doe","refs":[{"src":"p","id":42}],"charts":[]},
       {"id":"c0015","title":"다른 빛 노래","english":["Light Song (Live)"],"ccli":1234567,"charts":[]}
      ],
      "aliases":{"c0099":"c0013"}}
@@ -183,6 +183,14 @@ enum CheckSongCatalog {
 
         // A publisher's translation: one CCLI number, one original.
         expect(id("Song Of Light") == "c0014", "its English original")
+        // What it is, to someone who has only its Korean title: the
+        // original and the singer it is known by — not its first writer.
+        expect(catalog.originalLabel(catalog.song("c0014")!) == "Song Of Light · Jane Doe"
+               && catalog.knownFor(catalog.song("c0014")!) == "Jane Doe",
+               "a translation says its original and whose: \(catalog.originalLabel(catalog.song("c0014")!) ?? "nil")")
+        expect(catalog.originalLabel(catalog.song("c0015")!) == "Light Song (Live)"
+               && catalog.originalLabel(catalog.song("c0006")!) == nil && catalog.knownFor(catalog.song("c0001")!) == "홍길동",
+               "the original alone where nobody is named; nothing for a song with neither; a writer where no singer is known")
         let light = catalog.related(to: catalog.song("c0014")!)
         expect(light.map(\.song.id) == ["c0015"] && light.first?.link == .original
                && light.first?.reason == "Light Song (Live)", "two translations of one CCLI number: \(light.map(\.song.id))")

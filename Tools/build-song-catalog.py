@@ -1365,6 +1365,62 @@ def reference_mention(src, title, **fields):
     return mention
 
 
+def translation_names(titles):
+    """A translated song's names from its publisher's titles, the plain
+    chart's first: 「가나 (다라) (Abc (Def))」 → 「가나」, [「Abc (Def)」],
+    [「다라」] — the Korean title, the English in brackets, second Korean
+    titles."""
+    korean, english, alts = None, [], []
+    for title in titles:
+        title = re.sub(r"\s*\(\s*simplified\s*\)\s*", " ", title, flags=re.I).strip()
+        # 「가나다 노래_편곡관리」: the publisher's own filing note, left
+        # on the title of one song (2026-11-29). Not a word of it.
+        title = re.sub(r"_[^\s_()]+$", "", title)
+        # 「가나 (다라) Abc (Def))」: the bracket before the English title
+        # left out, the one after it kept. Put back, or the English reads
+        # as more of the Korean title — 「가나 Abc )」.
+        if title.count(")") == title.count("(") + 1:
+            tail = re.search(r"\s(?=[A-Za-z][^가-힣]*$)", title)
+            if tail:
+                title = title[:tail.start()] + " (" + title[tail.end():]
+        outside, inside = top_level_parts(title)
+        if hangul(outside) and korean is None:
+            korean = outside
+        elif hangul(outside) and norm(outside) != norm(korean) and outside not in alts:
+            alts.append(outside)
+        for piece in inside:
+            if hangul(piece):
+                if norm(piece) != norm(korean or "") and piece not in alts:
+                    alts.append(piece)
+            elif latin(piece) >= 3 and norm(piece) not in [norm(e) for e in english]:
+                english.append(piece)
+    return korean, english, alts
+
+
+# Names on a publisher's credit that are its own arrangements of a song —
+# choir settings, vocal guides, cover bands — and nobody a song is known by.
+HOUSE_CREDIT = re.compile(r"(?i)choral|praisevocals|praisecharts|worship initiative|g3 worship|worship circle|"
+                          r"stowtown|simple hymns|traditional|house of worship|kids|lifeway|nineties|^arr\b|^orch\b|^/")
+
+
+def known_by(originals, writers):
+    """Whose recording a translated song is known by, from the recordings
+    its publisher lists with it: the writer's own where the writer sings
+    it, else the first listed. 「Jane Doe / Some Conference」 is Jane Doe.
+    It is a recording, not surely the first — the publisher lists what
+    sells; and the writers do not say it either: they come in the
+    publisher's order, and a song four people wrote goes by one singer's
+    name (2026-11-29). A credit that is no name says nothing: the page
+    read past its end, or the publisher's own arrangement."""
+    names = []
+    for o in originals:
+        credit = o.get("by") or ""
+        name = tidy(re.split(r"\s+/\s+", credit)[0])
+        if name and len(credit) <= 60 and "\n" not in credit and not HOUSE_CREDIT.search(name) and name not in names:
+            names.append(name)
+    return next((n for n in names if norm(n) in {norm(w) for w in writers}), names[0] if names else None)
+
+
 def load_translations(config, review):
     spec = config.get("translations")
     path = at(config, spec["file"]) if spec else None
@@ -1383,20 +1439,7 @@ def load_translations(config, review):
     mentions = []
     for _, group in by_song.items():
         group.sort(key=lambda r: ("simplified" in r["title"].lower(), r["id"]))
-        korean, english, alts = None, [], []
-        for r in group:
-            title = re.sub(r"\s*\(\s*simplified\s*\)\s*", " ", r["title"], flags=re.I)
-            outside, inside = top_level_parts(title)
-            if hangul(outside) and korean is None:
-                korean = outside
-            elif hangul(outside) and norm(outside) != norm(korean) and outside not in alts:
-                alts.append(outside)
-            for piece in inside:
-                if hangul(piece):
-                    if norm(piece) != norm(korean or "") and piece not in alts:
-                        alts.append(piece)
-                elif latin(piece) >= 3 and norm(piece) not in [norm(e) for e in english]:
-                    english.append(piece)
+        korean, english, alts = translation_names([r["title"] for r in group])
         if not korean:
             review.append(f"translation without a Korean title: {group[0]['title']}")
             continue
@@ -1409,6 +1452,7 @@ def load_translations(config, review):
         themes = [t for t in first.get("themes", []) if theme_counts[t] >= 3]
         mentions.append(reference_mention(
             spec.get("id", "pc"), korean, alts=alts, english=english, by=list(first.get("authors", [])),
+            known_by=known_by(first.get("originals", []), first.get("authors", [])),
             orig=[key_name(key)] if key else [], ccli=first.get("ccli"), themes=themes,
             refs=[{"src": spec.get("id", "pc"), "id": r["id"]} for r in group]))
     return mentions
@@ -1901,6 +1945,14 @@ def english_agrees(a, b):
         (min(len(a), len(b)) >= 10 and edit_distance(a, b, 2) <= 2)
 
 
+def voted_title(titles):
+    """The title most sources give a song. Called as often in Korean as in
+    English — a classic and its one translation — it goes by the Korean,
+    which is what it is sung as here; the count of spaces, which breaks
+    the other ties, gave it to the English for having more words."""
+    return max(titles, key=lambda t: (titles[t], hangul(t) > 0, t.count(" "), -len(t), t))
+
+
 def attach_references(references, mentions, clusters, review, merges):
     """Each reference joins the song its title names when nothing it knows
     disagrees — another English original, another hymn number — or stands
@@ -1980,9 +2032,20 @@ def attach_references(references, mentions, clusters, review, merges):
             # and a newer song's translation. Standing alone under it would
             # make the title name two songs, and the app would join neither;
             # so a translation keeps its original's name beside it.
-            if candidates and not ref["hymn"] and ref["english"]:
-                ref["alts"] = [ref["title"]] + ref["alts"]
-                ref["title"] = f"{ref['title']} ({ref['english'][0]})"
+            # Only where the title itself is the other song's. A second
+            # title that is — 「새 노래 (가나다 노래)」, a new song quoting a
+            # hymn — is left off instead: it is the hymn's name, and the
+            # song's own title names it alone (2026-11-29: the original
+            # was put beside a title nothing else had).
+            # (The original's name, brackets of its own and all, and not
+            # the publisher's second Korean title: 「가나다 노래 (새 후렴)」
+            # reads as the hymn with a note, and was joined to it.)
+            if by_title.get(norm(ref["title"])):
+                if not ref["hymn"] and ref["english"]:
+                    ref["alts"] = [ref["title"]] + ref["alts"]
+                    ref["title"] = f"{ref['title']} ({ref['english'][0]})"
+            elif not ref["hymn"]:
+                ref["alts"] = [a for a in ref["alts"] if not by_title.get(norm(a))]
             clusters[index] = [index]
 
 
@@ -2749,7 +2812,7 @@ def cmd_build(config, out_path):
                 titles[m["title"]] += 8  # the hymnal's own title
             elif m.get("video"):
                 titles[m["title"]] += 1
-        title = max(titles, key=lambda t: (titles[t], t.count(" "), -len(t), t))
+        title = voted_title(titles)
         variants = []
         for m in group:
             for t in [m["title"]] + m["alts"]:
@@ -2883,6 +2946,10 @@ def cmd_build(config, out_path):
             # release carries its own.
             song["releases"] = [{k: v for k, v in r.items() if k != "artist"} for r in releases]
         if origin: song["origin"] = origin
+        # Whose recording a translation is known by — not a hymn's, which
+        # the publisher's new setting of it does not make one singer's.
+        known = next((m["known_by"] for m in group if m.get("known_by")), None)
+        if known and hymn is None: song["knownBy"] = known
         song["_ids"] = ids
         songs.append(song)
 
@@ -3236,6 +3303,41 @@ def cmd_check_joins():
     ms = [song_mention("저녁 강가에"), song_mention("저녁 강가에", src="d2"), song_mention("저녁 강가에서")]
     clusters, ask = songs_run(ms, {tuple(sorted(("저녁강가에", "저녁강가에서"))): "same"})
     expect(len(clusters) == 3, "a judgement does not speak for a title two songs have")
+
+    # A publisher's translated songs: what their titles are read as, and
+    # what a song is called when another has its title (2026-11-29: a
+    # flow of songs named 「…_편곡관리」 and 「… (Abc (Def))」). Made up.
+    expect(translation_names(["새벽 별 노래_편곡관리"]) == ("새벽 별 노래", [], []),
+           "the publisher's filing note is no part of a title")
+    expect(translation_names(["저녁 강 (물가의 노래) (Simplified)"]) == ("저녁 강", [], ["물가의 노래"]),
+           "a second Korean title in brackets; the simplified chart is the same song")
+    expect(translation_names(["저녁 강 (물가의 노래) River Song (At Evening))"])
+           == ("저녁 강", ["River Song (At Evening)"], ["물가의 노래"]),
+           "a bracket left out before the English title is put back")
+    listed = [{"title": "River Song", "by": "Some Singer / Some Conference"}, {"title": "River Song", "by": "Jane Doe"},
+              {"title": "River Song (Choral Anthem SATB)", "by": "Word Music Choral / Orch. John Roe"}]
+    expect(known_by(listed, ["John Roe"]) == "Some Singer" and known_by(listed, ["Jane Doe", "John Roe"]) == "Jane Doe",
+           "known by the first recording listed, or the writer's own where the writer sings it")
+    expect(known_by(listed[2:] + [{"title": "River Song", "by": "Chords\n   and the rest of a page"}], []) is None
+           and known_by([], []) is None, "a choir setting or a page read past its end names nobody")
+    expect(voted_title({"River Song At Evening": 3, "저녁 강": 3}) == "저녁 강"
+           and voted_title({"River Song": 6, "저녁 강": 3}) == "River Song",
+           "called as often in Korean as in English: the Korean; called in English more often: the English")
+    def reference(title, alts=(), english=()):
+        return reference_mention("pc", title, alts=list(alts), english=list(english), by=["Jane Doe"])
+    def attached(ref):
+        ms = [song_mention("새벽 별 노래하네", english=["Morning Star"], by=["홍길동"], scripture=[], orig=[]),
+              song_mention("물가의 노래", by=["홍길동"], scripture=[], orig=[])]
+        clusters = {0: [0], 1: [1]}
+        attach_references([ref], ms, clusters, [], [])
+        return ref, clusters
+    ref, clusters = attached(reference("저녁 강", alts=["새벽 별 노래하네"], english=["River Song (At Evening)"]))
+    expect(len(clusters) == 3 and ref["title"] == "저녁 강" and ref["alts"] == [],
+           "a title nothing else has stands as it is; a second title that is another song's is left off")
+    ref, clusters = attached(reference("새벽 별 노래하네", alts=["새 후렴"], english=["River Song (At Evening)"]))
+    expect(len(clusters) == 3 and ref["title"] == "새벽 별 노래하네 (River Song (At Evening))"
+           and ref["alts"] == ["새벽 별 노래하네", "새 후렴"],
+           "another song's title: the original's name goes beside it, and the title stays a name of it")
     print("\nall passed" if not failures else f"\n{failures} FAILED")
     sys.exit(1 if failures else 0)
 

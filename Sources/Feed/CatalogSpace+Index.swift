@@ -88,9 +88,12 @@ extension CatalogSpace {
                 point.albums = (song.albums ?? []).map { "\($0.ch)/\($0.list)" }
                 point.place = place(entry)
                 point.playable = entry.map(canPlay) ?? false || catalog.video(song) != nil
+                // A song no team here sings and no book has — a
+                // publisher's translation, a classic: its original.
                 point.label = catalog.hymnalNumber(song).map { "찬송가 \($0)장" }
                     ?? catalog.teams(song).first
                     ?? catalog.bookLabels(song).first
+                    ?? catalog.originalLabel(song)
                 if let entry { entryPoint[entry.id] = song.id }
                 songs.append(point)
                 for other in song.medley ?? [] { pairs.append((song.id, other)) }

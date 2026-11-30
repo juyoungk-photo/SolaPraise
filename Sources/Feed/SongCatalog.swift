@@ -210,6 +210,10 @@ struct SongCatalog {
         let english: [String]?
         /// Composers and lyricists.
         let by: [String]?
+        /// Whose recording a translated song is known by, as its
+        /// publisher lists it: 「Awesome Is…」 is four writers' and one
+        /// singer's. A recording, not surely the first.
+        let knownBy: String?
         let translated: [String]?
         /// Teams whose arrangement a chart follows.
         let artists: [String]?
@@ -635,6 +639,22 @@ struct SongCatalog {
                 let team = sources[r.src]?.name
                 return [team, r.album].compactMap { $0 }.joined(separator: " — ") + (r.year.map { " (\($0))" } ?? "")
             }
+    }
+
+    /// 「Morning Star Song · Jane Doe」: the original a translated song
+    /// is, and whose it is known as — what tells a title met for the
+    /// first time from the others like it (user, 2026-11-29: a flow of
+    /// songs nobody here had sung, each a title and nothing else).
+    func originalLabel(_ song: Song) -> String? {
+        let english = song.english?.first { Self.key($0) != Self.key(song.title) }
+        let line = [english, knownFor(song)].compactMap { $0 }.joined(separator: " · ")
+        return line.isEmpty ? nil : line
+    }
+
+    /// One name to know a song by: the singer it is known by, the artist
+    /// of its first album, else its first writer.
+    func knownFor(_ song: Song) -> String? {
+        song.knownBy ?? song.origin?.artist ?? song.by?.first
     }
 
     func teams(_ song: Song) -> [String] {
