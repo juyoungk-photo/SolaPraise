@@ -104,7 +104,7 @@ struct SongSettleSheet: View {
         shown = (hasHistory ? all.filter { $0.isTeamSong || $0.isNoted } : all)
             .filter { entry in
                 guard filter == .open, !kept.contains(entry.id), edits[entry.id] == nil else { return true }
-                return entry.tempo == nil || !entry.suggestedThemes.isEmpty
+                return entry.tempo == nil || !entry.proposedThemes.isEmpty
             }
             .sorted { a, b in
                 let x = a.timesSung(before: now), y = b.timesSung(before: now)
@@ -135,7 +135,7 @@ private struct SettleRow: View {
     let onChange: (SongNote) -> Void
 
     private var confirmed: [String] { song.tags.compactMap { SongThemes.theme(forTag: $0)?.name } }
-    private var suggested: [String] { entry.suggestedThemes.filter { !confirmed.contains($0) } }
+    private var suggested: [String] { entry.proposedThemes.filter { !confirmed.contains($0) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

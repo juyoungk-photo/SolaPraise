@@ -200,6 +200,15 @@ struct SongCatalogPanel: View {
             if let ccli = song.ccli { row("CCLI", String(ccli)) }
             let themes = Self.themes(song)
             if !themes.isEmpty { row("주제", themes.prefix(6).joined(separator: " · ")) }
+            // What it was read to be about, said apart from what the
+            // hymnal or a publisher files it under — with how the reading
+            // came about, when, and what the reader took the song to say.
+            if let reading = song.reading {
+                let trail = [reading.how.phrase, song.read?.medium == true ? "확신은 중간" : nil, song.read?.at]
+                    .compactMap { $0 }.joined(separator: " · ")
+                row("읽은 주제", ([reading.themes.joined(separator: " · "), trail] + [song.read?.note].compactMap { $0 })
+                    .joined(separator: "\n"))
+            }
             let passages = catalog.passageLines(song)
             if !passages.isEmpty { row("말씀", passages.prefix(3).joined(separator: "\n")) }
             let teams = catalog.teams(song)

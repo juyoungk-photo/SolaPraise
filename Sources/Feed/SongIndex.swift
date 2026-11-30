@@ -164,6 +164,11 @@ enum SongIndex {
         /// hymn the catalog knows (SongIndexStore.lend). The hymnal's word,
         /// not the leader's: shown plainly, said to be the hymnal's.
         var hymnThemes: [String] = []
+        /// Themes read of it on the developer's Mac, from its lyrics or as
+        /// the reader knows the song (SongThemes.Reading) — not the
+        /// leader's word nor the hymnal's, and shown with how they came.
+        var readThemes: [String] = []
+        var readHow: SongThemes.Reading?
         var slots: Set<Slot> = []
         /// The days of the services it was in, oldest first.
         var sung: [Date] = []
@@ -180,11 +185,30 @@ enum SongIndex {
         /// knows it under any of its titles.
         var catalogID: String?
 
-        var themes: [String] { confirmedThemes + hymnThemes + suggestedThemes + passageThemes.map(\.theme) }
+        var themes: [String] {
+            confirmedThemes + hymnThemes + readThemes + suggestedThemes + passageThemes.map(\.theme)
+        }
         /// Themes said by someone — the leader or the hymnal — not read.
         var statedThemes: [String] { confirmedThemes + hymnThemes }
-        /// Every theme not confirmed: read from it, or lent by its passage.
-        var unconfirmedThemes: [String] { suggestedThemes + passageThemes.map(\.theme) }
+        /// Every theme not confirmed: read of it, guessed from its words,
+        /// or lent by its passage.
+        var unconfirmedThemes: [String] { readThemes + suggestedThemes + passageThemes.map(\.theme) }
+        /// What is put to the leader to confirm: the reading first.
+        var proposedThemes: [String] { readThemes + suggestedThemes }
+
+        /// A reading of the song takes the place of what was guessed from
+        /// the words of its title and of the lines under its videos: the
+        /// guess was the weak one, and the reading has been through the
+        /// lyrics (user, 2026-11-30: 「약하게 추론한 것들은 모두 이 과정을
+        /// 거치자」). What the leader confirmed and the hymnal says stay,
+        /// and are not said twice.
+        mutating func take(reading themes: [String], how: SongThemes.Reading) {
+            let said = themes.filter { !confirmedThemes.contains($0) && !hymnThemes.contains($0) }
+            readThemes = []
+            for theme in said where !readThemes.contains(theme) { readThemes.append(theme) }
+            readHow = how
+            suggestedThemes.removeAll()
+        }
         /// The key to choose it by: the team's, else the song's own, else
         /// the most trusted one anything else has said.
         var key: SongKey? { keyFact?.key }

@@ -126,6 +126,25 @@ enum SongThemes {
 
     static let byName: [String: Theme] = Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) })
 
+    /// How a theme read of a song on the developer's Mac came to be said
+    /// (Tools/judge-song-themes.py): kept with the song, and said beside
+    /// the theme, so a reading is never taken for the leader's word or the
+    /// hymnal's (user, 2026-11-30: 「주제가 나온 경위에 대해서도 곡의
+    /// 메타정보가 기억하게」).
+    enum Reading: String, Equatable {
+        /// Read from the song's lyrics, as a video of it carries them.
+        case lyrics
+        /// No lyrics to read: the model knows the song.
+        case known
+
+        /// Beside a theme, on a chip.
+        var mark: String { self == .lyrics ? "가사" : "AI" }
+        /// As a sentence.
+        var phrase: String {
+            self == .lyrics ? "AI가 이 곡의 가사를 읽고 붙인 주제" : "가사 없이, AI가 아는 곡이어서 붙인 주제"
+        }
+    }
+
     /// What a title alone says, beside `words`.
     ///
     /// WHY: three songs in five had no theme at all (user, 2026-11-29:

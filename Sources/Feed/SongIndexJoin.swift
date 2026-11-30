@@ -131,10 +131,15 @@ extension SongIndex.Entry {
         for (source, key) in other.otherKeys where otherKeys[source] == nil { otherKeys[source] = key }
         for theme in other.confirmedThemes where !confirmedThemes.contains(theme) { confirmedThemes.append(theme) }
         for theme in other.hymnThemes where !hymnThemes.contains(theme) { hymnThemes.append(theme) }
+        for theme in other.readThemes where !readThemes.contains(theme) { readThemes.append(theme) }
+        if readHow == nil { readHow = other.readHow }
         for theme in other.suggestedThemes where !suggestedThemes.contains(theme) && !confirmedThemes.contains(theme) {
             suggestedThemes.append(theme)
         }
-        suggestedThemes.removeAll { confirmedThemes.contains($0) || hymnThemes.contains($0) }
+        readThemes.removeAll { confirmedThemes.contains($0) || hymnThemes.contains($0) }
+        suggestedThemes.removeAll {
+            confirmedThemes.contains($0) || hymnThemes.contains($0) || readThemes.contains($0)
+        }
         for tag in other.otherTags where !otherTags.contains(tag) { otherTags.append(tag) }
     }
 }

@@ -10,6 +10,18 @@
 
 import Foundation
 
+extension SongCatalog.Song {
+    /// What the song was read to be about on the developer's Mac
+    /// (`read`), of the app's own themes, and how the reading came about;
+    /// nil for a song never read, or read as nothing the app knows.
+    var reading: (themes: [String], how: SongThemes.Reading)? {
+        guard let read, let how = SongThemes.Reading(rawValue: read.how) else { return nil }
+        var themes: [String] = []
+        for name in read.themes where SongThemes.byName[name] != nil && !themes.contains(name) { themes.append(name) }
+        return themes.isEmpty ? nil : (themes, how)
+    }
+}
+
 extension CatalogSpace {
     /// `videos`: the catalog's videos, to count the teams that sing a song.
     init(catalog: SongCatalog?, built: SongIndex.Built, videos: VideoIndex? = nil,
@@ -69,18 +81,24 @@ extension CatalogSpace {
 
                 if let entry, !entry.themes.isEmpty {
                     point.themes = entry.themes
-                    known[song.id] = (entry.confirmedThemes + entry.hymnThemes, entry.suggestedThemes)
+                    known[song.id] = (entry.confirmedThemes + entry.hymnThemes + entry.readThemes, entry.suggestedThemes)
                 } else {
+                    // What is said of it — the hymnal's or a publisher's
+                    // topic, the team's tag — then what it was read to be
+                    // about; the words of its title only where it was
+                    // never read (they are the weak guess a reading
+                    // replaces).
                     let topics = PassageThemes.themes(fromTopics: song.themes ?? [])
                     var themes = topics.facts
                     for tag in song.tags ?? [] {
                         if let name = SongThemes.theme(forTag: tag)?.name, !themes.contains(name) { themes.append(name) }
                     }
-                    for name in SongThemes.inTitle(song.title) + topics.read where !themes.contains(name) {
-                        themes.append(name)
-                    }
+                    let stated = themes
+                    let guessed = song.reading?.themes ?? (SongThemes.inTitle(song.title) + topics.read)
+                    for name in guessed where !themes.contains(name) { themes.append(name) }
                     point.themes = themes
-                    known[song.id] = (topics.facts, themes.filter { !topics.facts.contains($0) })
+                    known[song.id] = song.reading == nil
+                        ? (stated, themes.filter { !stated.contains($0) }) : (themes, [])
                 }
                 point.chords = song.harmony?.distinct
                 point.key = entry?.key ?? catalog.lentKey(song).flatMap(SongKey.init)

@@ -99,7 +99,7 @@ struct SongPageView: View {
         }
         .sheet(item: $editing) { note in
             let entry = store.built.entry(current)
-            SongNoteSheet(note: note, proposing: entry?.suggestedThemes ?? [], known: entry?.keys ?? [])
+            SongNoteSheet(note: note, proposing: entry?.proposedThemes ?? [], known: entry?.keys ?? [])
         }
         .navigationDestination(isPresented: $showsFlow) { SongFlowView(standalone: false) }
         .navigationDestination(item: $catalogSong) { pick in
@@ -209,6 +209,10 @@ struct SongPageView: View {
                 ForEach(entry.slots.sorted { $0.rawValue < $1.rawValue }) { SongTag(text: $0.rawValue) }
                 ForEach(entry.confirmedThemes, id: \.self) { SongTag(text: $0, tint: .primary) }
                 ForEach(entry.hymnThemes, id: \.self) { SongTag(text: "\($0) · 찬송가", tint: .primary) }
+                // Read of it, not said by anyone: dashed, with how it came.
+                ForEach(entry.readThemes, id: \.self) {
+                    SongTag(text: "\($0) · \(entry.readHow?.mark ?? "AI")", suggested: true, tint: .primary)
+                }
                 ForEach(entry.otherTags, id: \.self) { SongTag(text: $0, tint: .primary) }
                 ForEach(entry.suggestedThemes, id: \.self) { SongTag(text: $0, suggested: true, tint: .primary) }
                 // Lent by songs of the same passage: said with the passage.
@@ -235,7 +239,11 @@ struct SongPageView: View {
         if entry.isComing(after: now) { parts.append("곧 부를 예정") }
         if !entry.videos.isEmpty { parts.append("영상 \(entry.videos.count)개") }
         if !entry.unconfirmedThemes.isEmpty {
-            parts.append(entry.passageThemes.isEmpty ? "점선은 제안" : "점선은 제안 · 말씀은 같은 절의 곡에서")
+            var how = entry.passageThemes.isEmpty ? "점선은 제안" : "점선은 제안 · 말씀은 같은 절의 곡에서"
+            if let reading = entry.readHow, !entry.readThemes.isEmpty {
+                how += reading == .lyrics ? " · 가사는 AI가 가사를 읽고" : " · AI는 가사 없이 아는 곡이어서"
+            }
+            parts.append(how)
         }
         return parts.joined(separator: " · ")
     }
@@ -258,7 +266,7 @@ struct SongPageView: View {
                 // the signed up, as the sheet is theirs to write.
                 if team.isSignedUpMember {
                     Button { editing = notes.note(for: entry.title) ?? SongNote(title: entry.title) } label: {
-                        Label(entry.suggestedThemes.isEmpty ? "원키·빠르기·태그" : "주제 확정", systemImage: "checkmark.seal")
+                        Label(entry.proposedThemes.isEmpty ? "원키·빠르기·태그" : "주제 확정", systemImage: "checkmark.seal")
                     }
                     .buttonStyle(.bordered)
                 }

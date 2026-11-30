@@ -204,6 +204,26 @@ struct SongCatalog {
         let album: String?
     }
 
+    /// The themes a song was read to be about on the developer's Mac
+    /// (Tools/judge-song-themes.py), of the app's own themes, with how the
+    /// reading came about: nothing here is the hymnal's word or a
+    /// leader's, and it says so.
+    struct Read: Decodable, Equatable {
+        let themes: [String]
+        /// 「lyrics」: from the lyric lines under `video`. 「known」: no
+        /// lyrics were given; the model knows the song.
+        let how: String
+        /// Fairly sure, not sure.
+        let medium: Bool?
+        /// The video whose description the lyrics were read from.
+        let video: String?
+        /// What the song says, in a few words of the reader's own.
+        let note: String?
+        /// The day it was read, and by what.
+        let at: String?
+        let by: String?
+    }
+
     struct Song: Decodable, Identifiable, Equatable {
         let id: String
         let title: String
@@ -246,6 +266,8 @@ struct SongCatalog {
         let ccli: Int?
         /// What the hymnal or a publisher files it under: 「송영」「Easter」.
         let themes: [String]?
+        /// What it was read to be about, and how that came to be said.
+        let read: Read?
         /// The hymnal's time signature: 「4/4」.
         let time: String?
         /// The hymnal's credit lines as printed — a tune's source where no

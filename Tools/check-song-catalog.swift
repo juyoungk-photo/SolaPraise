@@ -280,6 +280,21 @@ enum CheckSongCatalog {
         let withMR = try? SongCatalog(data: Data(mrAlbum.utf8))
         expect(withMR.flatMap { $0.song("c1").flatMap($0.video) } == "sung" && withMR.flatMap { $0.song("c2").flatMap($0.video) } == "mr2",
                "an album of MR is passed over for a sung upload, and plays where there is nothing else")
+        // What a song was read to be about, and how that came to be said
+        // (Tools/judge-song-themes.py): beside `themes`, never in it.
+        let readFixture = #"{"version":1,"made":"2026-01-01","sources":[],"songs":["#
+            + #"{"id":"c1","title":"가나다","charts":[],"themes":["인도와 보호"],"#
+            + #""read":{"themes":["신뢰","위로"],"how":"lyrics","video":"vid1","note":"주만 바라봄","at":"2026-11-30","by":"m"}},"#
+            + #"{"id":"c2","title":"라마바","charts":[],"read":{"themes":["헌신"],"how":"known","medium":true}},"#
+            + #"{"id":"c3","title":"사아자","charts":[]}]}"#
+        let withRead = try? SongCatalog(data: Data(readFixture.utf8))
+        let readOne = withRead?.song("c1")?.read
+        expect(readOne?.themes == ["신뢰", "위로"] && readOne?.how == "lyrics" && readOne?.video == "vid1"
+               && readOne?.at == "2026-11-30" && withRead?.song("c1")?.themes == ["인도와 보호"],
+               "a reading with how it came — from which video's lyrics, when — beside what the hymnal files the song under")
+        expect(withRead?.song("c2")?.read?.how == "known" && withRead?.song("c2")?.read?.medium == true
+               && withRead?.song("c2")?.read?.video == nil && withRead?.song("c3")?.read == nil,
+               "a reading from knowing the song has no video; a song never read has none")
         // Every upload of the channels, attached where the catalog was
         // built (build-song-catalog.py attach_videos): newest first.
         expect(last.videos == ["up9", "vid2"] && catalog.song("c0003")?.videos == ["up3b", "up3a"] && first.videos == nil,

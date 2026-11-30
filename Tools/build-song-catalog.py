@@ -26,6 +26,10 @@ Steps (Tools/build-song-catalog.sh runs all three):
       (the channels' videos, read again and put into the catalog as it
        stands — Tools/build-video-index.sh; `build` puts in the ones last
        read by itself)
+  python3 -I Tools/build-song-catalog.py themes CONFIG [OUT]
+      (what Claude read each song to be about, and how — the answers of
+       Tools/judge-song-themes.py as they stand, put into the catalog as
+       it stands; `build` puts them in by itself)
 
 Sealed test pages (split.json) are not sent to OCR again; the titles read
 from them earlier are used as they were. Chords come from the Claude
@@ -1929,6 +1933,69 @@ def load_judged(config):
     return out
 
 
+def load_read_themes(config):
+    """What Claude read each song to be about, by song id
+    (judge-song-themes.py); a song judged twice goes by the later."""
+    spec = config.get("themes_read") or {"file": "catalog/themes-claude.jsonl"}
+    path = at(config, spec["file"])
+    out = {}
+    if not os.path.exists(path):
+        return out
+    for line in open(path, encoding="utf-8"):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        out[record["id"]] = record
+    return out
+
+
+def apply_read_themes(config, songs, aliases):
+    """Each song's `read`: the themes Claude read it to be about, and how
+    it came to say them — `how` "lyrics" (the lyric lines under `video`)
+    or "known" (no lyrics given; it knows the song) — with when, by what
+    and its note of a few words. Beside `themes`, never in it: `themes` is
+    what a hymnal or a publisher files the song under. Nothing for a song
+    it did not know. Returns the counts."""
+    by_id = {}
+    for sid, record in load_read_themes(config).items():
+        by_id.setdefault(aliases.get(sid, sid), record)
+    counts = Counter()
+    for song in songs:
+        song.pop("read", None)
+        record = by_id.get(song["id"])
+        if not record:
+            continue
+        counts["judged"] += 1
+        if record.get("basis") not in ("lyrics", "known") or not record.get("themes"):
+            counts["unknown"] += 1
+            continue
+        read = {"themes": record["themes"][:3], "how": record["basis"]}
+        if record.get("confidence") == "medium":
+            read["medium"] = True
+        source = record.get("from") or ""
+        if record["basis"] == "lyrics" and source.startswith("video:"):
+            read["video"] = source[len("video:"):]
+        for key, name in (("note", "note"), ("at", "at"), ("model", "by")):
+            if record.get(key):
+                read[name] = record[key]
+        song["read"] = read
+        counts[record["basis"]] += 1
+    return counts
+
+
+def cmd_themes(config, out_path):
+    """Claude's readings as they stand, into the catalog as it stands —
+    nothing else of it changes, and no id."""
+    out_path = out_path or default_out()
+    with open(out_path, encoding="utf-8") as f:
+        catalog = json.load(f)
+    counts = apply_read_themes(config, catalog["songs"], {})
+    write_catalog(catalog, out_path)
+    print(json.dumps({"out": os.path.abspath(out_path), "bytes": os.path.getsize(out_path), **counts},
+                     ensure_ascii=False, indent=1))
+
+
 def bigrams(text):
     letters = "".join(c for c in text if "가" <= c <= "힣")
     return {letters[i:i + 2] for i in range(len(letters) - 1)}
@@ -3190,6 +3257,8 @@ def cmd_build(config, out_path):
     if applied:
         review.append(f"song info applied: {applied}")
     apply_bible(config, songs, review, resolved_aliases(registry, {s["id"] for s in songs}))
+    read_counts = apply_read_themes(config, songs, resolved_aliases(registry, {s["id"] for s in songs}))
+    review.append("themes read: " + (", ".join(f"{k} {v}" for k, v in sorted(read_counts.items())) or "none yet"))
 
     sources = []
     for blog in config["blogs"]:
@@ -3250,7 +3319,7 @@ def cmd_build(config, out_path):
     for s in songs:
         stats["songs"] += 1
         for field in ("variants", "english", "by", "translated", "artists", "keys", "originalKey", "books",
-                      "bible", "harmony", "medley", "albums", "sung", "ccli", "themes", "refs"):
+                      "bible", "harmony", "medley", "albums", "sung", "ccli", "themes", "read", "refs"):
             if field in s:
                 stats[field] += 1
         if "hymn" in s:
@@ -3632,13 +3701,15 @@ def main():
     if len(sys.argv) == 2 and sys.argv[1] == "check-bible":
         cmd_check_bible()
         return
-    if len(sys.argv) < 3 or sys.argv[1] not in ("pages", "build", "videos"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("pages", "build", "videos", "themes"):
         sys.exit(__doc__)
     config = load_config(sys.argv[2])
     if sys.argv[1] == "pages":
         cmd_pages(config)
     elif sys.argv[1] == "videos":
         cmd_videos(config, sys.argv[3] if len(sys.argv) > 3 else None)
+    elif sys.argv[1] == "themes":
+        cmd_themes(config, sys.argv[3] if len(sys.argv) > 3 else None)
     else:
         cmd_build(config, sys.argv[3] if len(sys.argv) > 3 else None)
 

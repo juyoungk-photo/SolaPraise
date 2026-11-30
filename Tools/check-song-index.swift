@@ -733,6 +733,20 @@ expect(!SongIndex.sameSong("새벽의 노래", nil, "바람의 기도", nil), "d
         expect(SongThemes.hits(in: "오늘 주일예배를 드립니다 예배합니다 주여 임하소서 나는 믿네")["경배"] == nil
                && SongThemes.hits(in: "나는 믿네 주소서").isEmpty,
                "what only a title says is not read from a description: \(SongThemes.hits(in: "주일예배를 드립니다 주소서"))")
+        // A reading of the song (SongThemes.Reading) over what its words suggested.
+        var readOf = SongIndex.Entry(id: "시선", title: "시선")
+        readOf.confirmedThemes = ["경배"]
+        readOf.hymnThemes = ["위로"]
+        readOf.suggestedThemes = ["사랑", "승리"]
+        readOf.take(reading: ["신뢰", "경배", "위로", "신뢰"], how: .lyrics)
+        expect(readOf.readThemes == ["신뢰"] && readOf.readHow == .lyrics && readOf.suggestedThemes.isEmpty,
+               "a reading takes the place of the words' guess, and does not say again what is stated — \(readOf.readThemes)")
+        expect(readOf.themes == ["경배", "위로", "신뢰"] && readOf.statedThemes == ["경배", "위로"]
+               && readOf.proposedThemes == ["신뢰"] && readOf.unconfirmedThemes == ["신뢰"],
+               "a reading is no one's word: after the leader's and the hymnal's, and put to the leader to confirm")
+        expect(SongThemes.Reading(rawValue: "lyrics") == .lyrics && SongThemes.Reading(rawValue: "unknown") == nil
+               && SongThemes.Reading.known.mark != SongThemes.Reading.lyrics.mark,
+               "how a reading came: from the lyrics or as the reader knows the song — nothing else is one")
         expect(SongThemes.theme(forTopic: "창조와 섭리")?.name == "창조" && SongThemes.theme(forTopic: "시련과 극복")?.name == "위로"
                && SongThemes.theme(forTopic: "봉헌")?.name == "헌신" && SongThemes.theme(forTopic: "성자") == nil,
                "the hymnal's topics that say a theme; 성자 says none")

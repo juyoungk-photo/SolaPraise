@@ -245,6 +245,7 @@ final class SongIndexStore: ObservableObject {
                 for entry in built.entries where !entry.themes.isEmpty {
                     print("[SongIndex] \(entry.title) — \(entry.confirmedThemes) \(entry.suggestedThemes) key=\(entry.key?.name ?? "-")"
                           + (entry.hymnThemes.isEmpty ? "" : " hymn=\(entry.hymnThemes)")
+                          + (entry.readThemes.isEmpty ? "" : " read(\(entry.readHow?.rawValue ?? "-"))=\(entry.readThemes)")
                           + (entry.passageThemes.isEmpty ? "" : " lent=\(entry.passageThemes.map { "\($0.theme)·\($0.passage)" })"))
                 }
             }
@@ -403,6 +404,9 @@ extension SongIndex.Built {
                 entries[i].hymnThemes = said
                 entries[i].suggestedThemes.removeAll { said.contains($0) }
             }
+            // What the song was read to be about, from its lyrics or as
+            // the reader knows it: over what its words suggested here.
+            if let reading = song.reading { entries[i].take(reading: reading.themes, how: reading.how) }
         }
         lendPassageThemes(catalog)
     }
@@ -428,6 +432,8 @@ extension SongIndex.Built {
                                           : passage.display)
             }
             var (facts, suggested) = PassageThemes.themes(fromTopics: song.themes ?? [])
+            // A reading of the lyrics lends as a fact does.
+            facts += song.reading?.themes ?? []
             for i in byCatalog[song.id] ?? [] {
                 facts += entries[i].confirmedThemes
                 suggested += entries[i].suggestedThemes
