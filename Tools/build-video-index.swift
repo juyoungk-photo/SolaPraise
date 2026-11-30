@@ -108,9 +108,15 @@ enum BuildVideoIndex {
             guard Set(has) == of[song.id] ?? [], Set(has).count == has.count else {
                 fail("「\(song.title)」 has \(has.count) videos, the rows naming it \(of[song.id]?.count ?? 0)")
             }
-            let days = has.compactMap { found.video($0)?.published }
-            guard days.count == has.count, zip(days, days.dropFirst()).allSatisfy({ $0 >= $1 }) else {
-                fail("「\(song.title)」: its videos are not newest first")
+            // The sung ones newest first, then the backing tracks newest first.
+            let videos = has.compactMap { found.video($0) }
+            let kinds = [videos.filter { !$0.backing }, videos.filter(\.backing)]
+            let inOrder = kinds.allSatisfy { kind in
+                let days = kind.compactMap(\.published)
+                return days.count == kind.count && zip(days, days.dropFirst()).allSatisfy { $0 >= $1 }
+            }
+            guard videos.count == has.count, inOrder, videos.map(\.id) == kinds.flatMap({ $0.map(\.id) }) else {
+                fail("「\(song.title)」: its videos are not the sung ones newest first, then its backing tracks")
             }
             onSongs += has.count
         }
@@ -204,7 +210,11 @@ enum BuildVideoIndex {
                 if let at = videoPlace[upload.id] { places.append(at); continue }
                 videoPlace[upload.id] = videos.count
                 places.append(videos.count)
-                videos.append([upload.id, upload.title, upload.channel, upload.day, upload.seconds])
+                // The sixth: a backing track (MR, 연주) — said once, here,
+                // by the app's own rule; the catalog puts a song's sung
+                // videos before these (build-song-catalog.py attach_videos).
+                videos.append([upload.id, upload.title, upload.channel, upload.day, upload.seconds,
+                               FeedFilter.isBackingTrack(upload.title) ? 1 : 0])
                 kept[upload.channel] += 1
             }
             songs.append([entry.id, entry.title, entry.hymn ?? 0, entry.otherKeys[.video]?.name ?? "",

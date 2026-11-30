@@ -118,6 +118,9 @@ struct SongCatalog {
         let year: Int?
         let track: Int?
         let video: String
+        /// The track's video is a backing track (MR, 연주): an album of
+        /// them. Said by the build, where the videos' titles are.
+        let backing: Bool?
     }
 
     /// A team that sang it: its newest video of the song.
@@ -233,7 +236,8 @@ struct SongCatalog {
         let albums: [AlbumPlace]?
         let sung: [Sung]?
         /// Every video of it the app's worship channels have uploaded, by
-        /// id, newest first — what each is (whose, when) is in the
+        /// id: the sung ones newest first, then its backing tracks (MR,
+        /// 연주) — what each is (whose, when) is in the
         /// catalog's videos (VideoIndex). Attached by the song's name,
         /// never a reason two songs are one (build-song-catalog.py
         /// attach_videos).
@@ -665,9 +669,15 @@ struct SongCatalog {
     /// a team posted — of every upload read, where they were (`videos`,
     /// by the day); else of the one a team the catalog kept (`sung`, by
     /// the year: the first it met that year, not the newest).
+    ///
+    /// A sung one: an album of MR is passed over for an upload of the
+    /// song (`videos` has the sung ones first), and stands only where
+    /// there is nothing else (user, 2026-11-29).
     func video(_ song: Song) -> String? {
-        (song.albums ?? []).max { ($0.year ?? 0) < ($1.year ?? 0) }?.video
+        let albums = song.albums ?? []
+        return albums.filter { $0.backing != true }.max { ($0.year ?? 0) < ($1.year ?? 0) }?.video
             ?? song.videos?.first
+            ?? albums.max { ($0.year ?? 0) < ($1.year ?? 0) }?.video
             ?? (song.sung ?? []).max { ($0.year ?? 0) < ($1.year ?? 0) }?.video
     }
 

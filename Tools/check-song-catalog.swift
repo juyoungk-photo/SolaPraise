@@ -273,6 +273,13 @@ enum CheckSongCatalog {
         expect(onAlbum.map(\.song.id) == ["c0010"] && onAlbum.first?.link == .album && onAlbum.first?.reason == "첫 앨범",
                "one album's songs go together; 「작자미상」 connects no one: \(onAlbum.map(\.song.id))")
         expect(catalog.video(last) == "vid2", "the newest album's track to play — before a newer upload of it")
+        let mrAlbum = #"{"version":1,"made":"2026-01-01","sources":[],"songs":["#
+            + #"{"id":"c1","title":"가나다","charts":[],"videos":["sung","mr"],"#
+            + #""albums":[{"ch":"v1","list":"P","title":"MR 모음","year":2025,"video":"mr","backing":true}]},"#
+            + #"{"id":"c2","title":"라마바","charts":[],"albums":[{"ch":"v1","list":"P","title":"MR 모음","year":2025,"video":"mr2","backing":true}]}]}"#
+        let withMR = try? SongCatalog(data: Data(mrAlbum.utf8))
+        expect(withMR.flatMap { $0.song("c1").flatMap($0.video) } == "sung" && withMR.flatMap { $0.song("c2").flatMap($0.video) } == "mr2",
+               "an album of MR is passed over for a sung upload, and plays where there is nothing else")
         // Every upload of the channels, attached where the catalog was
         // built (build-song-catalog.py attach_videos): newest first.
         expect(last.videos == ["up9", "vid2"] && catalog.song("c0003")?.videos == ["up3b", "up3a"] && first.videos == nil,

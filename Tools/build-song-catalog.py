@@ -1283,19 +1283,147 @@ def attach_weak_releases(weak, mentions, clusters, review):
                 if len(norm(e)) >= 4:
                     by_english[norm(e)].add(root)
         teams[root] = {norm(a) for m in group for a in m["artists"]}
-    joined = dropped = 0
+    joined, left = 0, []
     for m in weak:
         roots = by_english.get(norm(m["title"]), set())
         if len(roots) > 1:
             same_team = {r for r in roots if norm(m["artists"][0]) in teams[r]}
             roots = same_team if len(same_team) == 1 else set()
         if len(roots) != 1:
-            dropped += 1
+            left.append(m)
             continue
         mentions.append(m)
         clusters[next(iter(roots))].append(len(mentions) - 1)
         joined += 1
-    review.append(f"english-titled tracks: {joined} joined a song known by that title, {dropped} left out")
+    review.append(f"english-titled tracks: {joined} joined a song known by that title, {len(left)} left out")
+    return left
+
+
+# One song under two names, a Korean and an English (user, 2026-11-29:
+# 「같은 노래인데 제목을 영어와 한국으로 표시할 수 있어 … 같은 노래면
+# 하나로」). A team's album in the store lists 「Abc Def」; the same team's
+# channel posts 「가나다 노래 Abc Def」. The video's title is the team
+# itself saying the two are one song — the only evidence there is: nothing
+# here translates a title, and a guessed join is silent and wrong.
+
+LATIN_RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ,.'’&!?-]*")
+RUN_TAIL = re.compile(r"(?i)(?:(?:^|\s+)(?:official|video|m/?v|lyrics?|live|cover|clip|audio|ver\.?|version|4k|hd|full))+\s*$")
+
+
+def latin_runs(title):
+    """The English names in a video's title, each as it stands between the
+    Korean and the marks around it: 「가나다 노래 Abc Def | Some Camp 2024
+    (Official Video)」 → 「Abc Def」, 「Some Camp 2024」, 「Official Video」."""
+    out = []
+    for piece in re.split(r"[|ㅣ│/()\[\]【】「」『』<>:;~·+]|\s[-–—]\s", title):
+        for run in LATIN_RUN.findall(piece):
+            run = tidy(RUN_TAIL.sub("", tidy(run)))
+            if latin(run) >= 3:
+                out.append(run)
+    return out
+
+
+def names_one_song(title):
+    """Whether a video's title is one song's: no 「+」 or 「 & 」 between
+    two, and a 「/」 only between its Korean title and its English —
+    「가나다 노래 / Abc Def - 팀」 — not between two songs (「가나 / 다라
+    Abc / Def」, 「01 Abc / 02 가나다」)."""
+    if re.search(r"\+|\s&\s", title):
+        return False
+    # What stands in brackets or after the song — 「(한국어 번안)」,
+    # 「| 팀」, 「- 팀」 — is not a second song.
+    head = re.split(r"\s[|ㅣ│]\s", title)[0]
+    head = re.sub(r"\s[-–—]\s[^/]*$", "", re.sub(r"[\(\[][^)\]]*[\)\]]", " ", head))
+    pieces = [p for p in head.split("/") if p.strip()]
+    numbered = sum(1 for p in pieces if re.match(r"\s*\d{1,2}[_.)]?\s", p))
+    return sum(1 for p in pieces if hangul(p)) < 2 and numbered < 2
+
+
+def same_team_name(a, b):
+    """A channel's name and a team's: the same, or one holding the other —
+    「WECCLESIA 위클레시아」, 「위클레시아」 — as the app pairs them
+    (TeamAlbums.sameName)."""
+    x, y = norm(a), norm(b)
+    return min(len(x), len(y)) >= 3 and (x == y or x in y or y in x)
+
+
+def attach_tracks_by_videos(left, mentions, clusters, section, sources, review):
+    """English-titled tracks no song was known by: each joins the one song
+    its own team's channel names beside that title, and is left out
+    otherwise. `section`: the channels' videos as last read to songs
+    (catalog/videos.json) — a song there is found here by its title."""
+    if not section or not left:
+        return left
+    by_title = defaultdict(set)
+    for root, ids in clusters.items():
+        for i in ids:
+            for t in [mentions[i]["title"]] + mentions[i]["alts"]:
+                if hangul(t) >= 2:
+                    by_title[norm(t)].add(root)
+    rows = section["videos"]
+    # A video of two songs — 「가나다 노래 + Abc Def」, a medley — says of
+    # neither that it is the other: 「Abc Def」 there is the second song.
+    # Only a video of one song, with that song's Korean title in its own,
+    # puts an English name beside it.
+    songs_of = Counter(place for row in section["songs"] for place in row[5])
+    sung = defaultdict(lambda: defaultdict(list))        # channel → song → its videos' titles
+    for row in section["songs"]:
+        roots = by_title.get(norm(row[1]), set())
+        if len(roots) != 1:
+            continue
+        for place in row[5]:
+            if not 0 <= place < len(rows):
+                continue
+            title = rows[place][1]
+            alone = songs_of[place] == 1 and names_one_song(title) and norm(row[1]) in norm(title)
+            # The channel has the song either way; the title speaks only alone.
+            sung[rows[place][2]][next(iter(roots))].append(title if alone else "")
+    # Whose channel each is: a team's by name, else by the songs they share.
+    released = defaultdict(set)
+    for root, ids in clusters.items():
+        for i in ids:
+            if mentions[i].get("release") and not mentions[i].get("canon"):
+                released[mentions[i]["src"]].add(root)
+    names = {s["id"]: s["name"] for s in sources if s.get("kind") == "discography"}
+    channel_of, taken = {}, set()
+    for at_, channel in enumerate(section["channels"]):
+        named = [src for src, name in names.items() if src not in channel_of and same_team_name(name, channel[1])]
+        if len(named) == 1:
+            channel_of[named[0]] = at_
+            taken.add(at_)
+    shared = []
+    for at_, songs in sung.items():
+        if at_ in taken:
+            continue
+        counts = sorted(((len(set(songs) & released[src]), src) for src in names if src not in channel_of), reverse=True)
+        if counts and counts[0][0] >= 5 and (len(counts) < 2 or counts[0][0] >= 2 * counts[1][0]):
+            shared.append((counts[0][0], at_, counts[0][1]))
+    for _, at_, src in sorted(shared, reverse=True):
+        if src not in channel_of and at_ not in taken:
+            channel_of[src] = at_
+            taken.add(at_)
+    beside = {}                                          # channel → an English name → the songs it stands beside
+    for at_, songs in sung.items():
+        index = defaultdict(set)
+        for root, titles in songs.items():
+            for title in titles:
+                for run in latin_runs(title):
+                    index[norm(run)].add(root)
+        beside[at_] = index
+    joined, still = 0, []
+    for m in left:
+        at_ = channel_of.get(m["src"])
+        key = norm(m["title"])
+        roots = beside.get(at_, {}).get(key, set()) if at_ is not None and len(key) >= 4 else set()
+        if len(roots) != 1:
+            still.append(m)
+            continue
+        mentions.append(m)
+        clusters[next(iter(roots))].append(len(mentions) - 1)
+        joined += 1
+    review.append(f"english-titled tracks, by the team's own videos: {joined} joined the song the video names beside "
+                  f"that title, {len(still)} left out ({len(channel_of)} of {len(names)} teams have a channel read)")
+    return still
 
 
 def release_facts(group):
@@ -1946,11 +2074,16 @@ def english_agrees(a, b):
 
 
 def voted_title(titles):
-    """The title most sources give a song. Called as often in Korean as in
-    English — a classic and its one translation — it goes by the Korean,
-    which is what it is sung as here; the count of spaces, which breaks
-    the other ties, gave it to the English for having more words."""
-    return max(titles, key=lambda t: (titles[t], hangul(t) > 0, t.count(" "), -len(t), t))
+    """The title most sources give a song — its Korean title, where any
+    source titles it in Korean: that is what it is sung as here, and its
+    English name stays a name of it (`english`, `variants`). The count
+    alone gave such a song to the English: a store lists a team's albums
+    in English, track after track, and five albums outvoted the songbook
+    (「For This Purpose」 for 「세상 권세 멸하시러」; user, 2026-11-29). A
+    song no source titles in Korean keeps its English title — a Korean
+    line beside it is a second title, not its name."""
+    korean = [t for t in titles if hangul(t)]
+    return max(korean or titles, key=lambda t: (titles[t], t.count(" "), -len(t), t))
 
 
 def attach_references(references, mentions, clusters, review, merges):
@@ -2418,6 +2551,10 @@ def load_videos(config):
     return section
 
 
+def is_backing(row):
+    return len(row) > 5 and row[5] == 1
+
+
 def attach_videos(catalog, section):
     """Puts the videos into a catalog: the list as its last key (the app
     finds it from the end of the file, VideoIndex.section), and under each
@@ -2427,9 +2564,18 @@ def attach_videos(catalog, section):
     counts = Counter()
     for song in catalog["songs"]:
         song.pop(VIDEOS_KEY, None)
+        for album in song.get("albums", []):
+            album.pop("backing", None)
     catalog.pop(VIDEOS_KEY, None)
     if not section:
         return counts
+    # An album whose track is a backing track — a team's MR album as a
+    # playlist: the app plays a sung video of the song before it.
+    backing = {row[0] for row in section["videos"] if is_backing(row)}
+    for song in catalog["songs"]:
+        for album in song.get("albums", []):
+            if album.get("video") in backing:
+                album["backing"] = True
     by_id = {song["id"]: song for song in catalog["songs"]}
     aliases = catalog.get("aliases", {})
     rows = section["videos"]
@@ -2449,8 +2595,12 @@ def attach_videos(catalog, section):
             if 0 <= place < len(rows) and place not in of[sid]:
                 of[sid].append(place)
     for sid, places in of.items():
-        # Newest first; within a day, as the ids fall — as the list is.
-        places.sort(key=lambda place: (rows[place][3], rows[place][0]), reverse=True)
+        # The sung ones, then the backing tracks (MR, 연주 — a row's sixth
+        # field, said where the titles were read): what plays a song takes
+        # its first video, and the newest of a song was often its MR
+        # (user, 2026-11-29). Each newest first; within a day, as the ids
+        # fall — as the list is.
+        places.sort(key=lambda place: (not is_backing(rows[place]), rows[place][3], rows[place][0]), reverse=True)
         by_id[sid][VIDEOS_KEY] = [rows[place][0] for place in places]
         counts["songs with videos"] += 1
         counts["videos on songs"] += len(places)
@@ -2783,10 +2933,11 @@ def cmd_build(config, out_path):
     # --- The hymnal, then a publisher's translated songs.
     references = load_hymnal(config, review) + load_translations(config, review)
     attach_references(references, mentions, clusters, review, merges)
-    attach_weak_releases(weak_releases, mentions, clusters, review)
+    left_tracks = attach_weak_releases(weak_releases, mentions, clusters, review)
     attach_canon(canon_releases, mentions, clusters, review, merges)
     song_merges, song_ask = close_songs(mentions, clusters, load_same_judged(judged_path))
     merges += song_merges
+    attach_tracks_by_videos(left_tracks, mentions, clusters, load_videos(config), release_sources, review)
     ask_path = at(config, config.get("same_songs", {}).get("ask", "catalog/same-song-candidates.jsonl"))
     with open(ask_path + ".part", "w", encoding="utf-8") as f:
         for item in to_judge + song_ask:
@@ -3321,8 +3472,48 @@ def cmd_check_joins():
     expect(known_by(listed[2:] + [{"title": "River Song", "by": "Chords\n   and the rest of a page"}], []) is None
            and known_by([], []) is None, "a choir setting or a page read past its end names nobody")
     expect(voted_title({"River Song At Evening": 3, "저녁 강": 3}) == "저녁 강"
-           and voted_title({"River Song": 6, "저녁 강": 3}) == "River Song",
-           "called as often in Korean as in English: the Korean; called in English more often: the English")
+           and voted_title({"River Song": 9, "저녁 강": 1, "저녁 강가": 3}) == "저녁 강가"
+           and voted_title({"River Song": 6, "River song": 3}) == "River Song",
+           "a song some source titles in Korean goes by its Korean title, however many call it in English; one none does keeps its English")
+
+    # A team's English-titled track and the song its own video names
+    # beside that title (2026-11-29). Made up.
+    expect(latin_runs("저녁 강 River Song | Some Camp 2024 (Official Video)") == ["River Song", "Some Camp 2024"]
+           and latin_runs("[At The Shore] 저녁 강 River Song Live") == ["At The Shore", "River Song"],
+           f"the English names in a video's title — {latin_runs('저녁 강 River Song | Some Camp 2024 (Official Video)')}")
+    expect(names_one_song("저녁 강 / River Song - 가나워십") and names_one_song("저녁 강 River Song | 가나워십 / 2024")
+           and not names_one_song("새벽 별 / 저녁 강 Morning Star / River Song - 가나워십")
+           and not names_one_song("01 Overture / 02 저녁 강 | 가나워십") and not names_one_song("저녁 강 + 새벽 별"),
+           "a slash between a song's two names is one song; between two songs, or two numbered tracks, it is a medley")
+    def track(title, src="d1"):
+        return release_mentions({"album": title + " - Single", "released": "2024-01-01", "kind": "single",
+                                 "tracks": [{"no": 1, "title": title}]}, src, "가나워십")
+    def by_videos(tracks, channel="가나워십 GANA WORSHIP"):
+        ms = [song_mention("저녁 강"), song_mention("새벽 별 노래"), song_mention("물가의 노래", src="d2")]
+        clusters = {0: [0], 1: [1], 2: [2]}
+        section = {"channels": [["UC1", channel], ["UC2", "다른 팀"]],
+                   "videos": [["v1", "저녁 강 River Song | 가나워십", 0, "2024-02-01", 300],
+                              ["v2", "새벽 별 노래 Morning Star (Live)", 0, "2024-03-01", 300],
+                              ["v3", "물가의 노래 Morning Star", 0, "2024-04-01", 300],
+                              ["v4", "물가의 노래 By The Water", 1, "2024-05-01", 300],
+                              ["v5", "저녁 강 + Shore Song", 0, "2024-06-01", 300]],
+                   "songs": [["저녁강", "저녁 강", 0, "", [], [0, 4], ""], ["새벽별노래", "새벽 별 노래", 0, "", [], [1], ""],
+                             ["물가의노래", "물가의 노래", 0, "", [], [2, 3], ""]]}
+        sources = [{"id": "d1", "kind": "discography", "name": "가나워십"}, {"id": "d2", "kind": "discography", "name": "라마 팀"}]
+        still = attach_tracks_by_videos(tracks, ms, clusters, section, sources, [])
+        return clusters, still, ms
+    clusters, still, ms = by_videos(track("River Song"))
+    expect(len(clusters[0]) == 2 and not still and ms[-1]["english"] == ["River Song"],
+           "a track joins the song its team's video names beside that title, and is its English name")
+    clusters, still, ms = by_videos(track("Morning Star"))
+    expect(len(still) == 1 and all(len(ids) == 1 for ids in clusters.values()),
+           "a title the team's videos put beside two songs joins neither")
+    clusters, still, ms = by_videos(track("By The Water"))
+    expect(len(still) == 1, "another team's video is no word of this team's track")
+    clusters, still, ms = by_videos(track("Shore Song"))
+    expect(len(still) == 1, "a medley's second title is not the first song's English name")
+    clusters, still, ms = by_videos(track("River Song"), channel="딴 이름")
+    expect(len(still) == 1, "a team with no channel read joins nothing")
     def reference(title, alts=(), english=()):
         return reference_mention("pc", title, alts=list(alts), english=list(english), by=["Jane Doe"])
     def attached(ref):
@@ -3355,14 +3546,17 @@ def cmd_check_videos():
     def catalog():
         return {"version": 1, "made": "2026-01-01", "sources": [],
                 "songs": [{"id": "c0001", "title": "가나다 노래", "charts": []},
-                          {"id": "c0002", "title": "라마바 노래", "charts": [], "videos": ["old"]},
+                          {"id": "c0002", "title": "라마바 노래", "charts": [], "videos": ["old"],
+                           "albums": [{"ch": "v1", "list": "P1", "title": "MR 모음", "video": "v7", "backing": True},
+                                      {"ch": "v1", "list": "P2", "title": "1집", "video": "v1", "backing": True}]},
                           {"id": "c0003", "title": "사아자 노래", "charts": []}],
                 "aliases": {"c0009": "c0003"}}
     section = {"version": 1, "made": "2026-01-02", "channels": [["UC1", "하나"], ["UC2", "둘"]],
-               "videos": [["v1", "가나다 노래", 0, "2026-01-01", 240], ["v2", "가나다 노래 (Live)", 1, "2026-03-01", 300],
+               "videos": [["v1", "가나다 노래", 0, "2026-01-01", 240, 0], ["v2", "가나다 노래 (Live)", 1, "2026-03-01", 300],
                           ["v3", "차카타", 0, "2025-01-01", 200], ["v4", "차카타", 1, "2025-02-01", 200],
-                          ["v5", "사아자 노래", 0, "2024-05-05", 250], ["v6", "Ga Na Da", 1, "2026-03-01", 260]],
-               "songs": [["가나다노래", "가나다 노래", 0, "", [], [0, 1], "c0001"],
+                          ["v5", "사아자 노래", 0, "2024-05-05", 250], ["v6", "Ga Na Da", 1, "2026-03-01", 260],
+                          ["v7", "가나다 노래 (MR)", 0, "2026-06-01", 240, 1]],
+               "songs": [["가나다노래", "가나다 노래", 0, "", [], [0, 1, 6], "c0001"],
                          ["ganada", "Ga Na Da", 0, "", [], [5, 0], "c0001"],
                          ["차카타", "차카타", 0, "", [], [3, 2], ""],
                          ["사아자노래", "사아자 노래", 0, "", [], [4], "c0009"],
@@ -3372,9 +3566,12 @@ def cmd_check_videos():
     counts = attach_videos(made, section)
     songs = {s["id"]: s for s in made["songs"]}
     expect(list(made)[-1] == VIDEOS_KEY and made[VIDEOS_KEY] is section, f"the list is the catalog's last key: {list(made)}")
-    expect(songs["c0001"].get("videos") == ["v6", "v2", "v1"],
-           f"a song's videos from every row that names it, each once, newest first: {songs['c0001'].get('videos')}")
+    expect(songs["c0001"].get("videos") == ["v6", "v2", "v1", "v7"],
+           f"a song's videos from every row that names it, each once, newest first — its MR last, though the newest: "
+           f"{songs['c0001'].get('videos')}")
     expect("videos" not in songs["c0002"], "a song no row names keeps no videos from the build before")
+    expect([a.get("backing") for a in songs["c0002"]["albums"]] == [True, None],
+           f"an album's track that is a backing track is marked, and a mark from the build before is not kept: {songs['c0002']['albums']}")
     expect(songs["c0003"].get("videos") == ["v5"], f"an id that merged since is followed: {songs['c0003'].get('videos')}")
     expect(counts["songs not named as a catalog song"] == 2 and counts["songs whose id is gone"] == 1,
            f"a row with no song, and one whose song is gone, are counted and attach nothing: {dict(counts)}")
@@ -3384,7 +3581,7 @@ def cmd_check_videos():
     expect(text.rfind(',"videos":{') > text.rfind('"aliases"') and text.endswith("}}"),
            "written, the list is found from the end of the file")
     again = attach_videos(made, {**section, "songs": section["songs"][:1]})
-    expect({s["id"]: s.get("videos") for s in made["songs"]} == {"c0001": ["v2", "v1"], "c0002": None, "c0003": None}
+    expect({s["id"]: s.get("videos") for s in made["songs"]} == {"c0001": ["v2", "v1", "v7"], "c0002": None, "c0003": None}
            and again["songs with videos"] == 1, "put in again, the videos are these and not the last ones too")
     bare = catalog()
     expect(not attach_videos(bare, None) and VIDEOS_KEY not in bare and "videos" not in bare["songs"][1],

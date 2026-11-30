@@ -87,6 +87,20 @@ struct CheckFeedFilter {
               FeedFilter.isSongLength(seconds: 1200, title: "곡") && !FeedFilter.isSongLength(seconds: 1201, title: "곡"))
         check("a video whose length is not known yet counts as a song", FeedFilter.isSongLength(seconds: nil, title: "곡"))
 
+        // A song's backing track is a video of the song, picked after a
+        // sung one (2026-11-29: a flow that played 「06. 곡(MR)」).
+        check("MR, inst, 반주 and an instrument's 연주 are backing tracks",
+              ["06. 새벽의 노래(MR) | 가나 캠프 2021", "[가나 캠프 2020★MR] 10. 새벽의 노래", "03 새벽의 노래 (MR+CHORD)",
+               "새벽의 노래 (inst.) - 가나워십", "새벽의 노래 Instrumental", "새벽의 노래-반주음악",
+               "가나워십 - 새벽의 노래 (Drums / 홍길동 연주)"].allSatisfy(FeedFilter.isBackingTrack))
+        check("a sung video is not one — nor a name with those letters in it",
+              !["06 새벽의 노래 (Official Video) | 가나 캠프 2021", "새벽의 노래 - Mrs. Morning", "Instead of Me 새벽의 노래",
+                "새벽의 노래 | 가나워십 Live"].contains(where: FeedFilter.isBackingTrack))
+        let picked = FeedFilter.sungFirst(["mr-new", "sung-old", "inst", "sung-older"]) { id in id.hasPrefix("sung") ? "곡" : "곡 (MR)" }
+        check("the sung videos first, each kind in its own order — \(picked)", picked == ["sung-old", "sung-older", "mr-new", "inst"])
+        check("only backing tracks, or none: as they came",
+              FeedFilter.sungFirst(["a", "b"]) { _ in "곡 (MR)" } == ["a", "b"] && FeedFilter.sungFirst(["a", "b"]) { _ in nil } == ["a", "b"])
+
         print(failures == 0 ? "\nall feed filter checks passed" : "\n\(failures) failure(s)")
         exit(failures == 0 ? 0 : 1)
     }

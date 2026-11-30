@@ -70,6 +70,31 @@ enum FeedFilter {
         title.lowercased().contains("#shorts") || isHashtagsOnly(title)
     }
 
+    /// A song's backing track or its instruments alone — 「곡 (MR)」
+    /// 「★MR」 「(MR+Chord)」 「(inst.)」 「Instrumental」 「반주」 「(Drums /
+    /// 누구 연주)」. It is a video of its song, not a song of its own; and
+    /// where the song is to be heard — a flow, a team's songs, an album's
+    /// track — a sung one comes before it (user, 2026-11-29: 「MR 노래는
+    /// 그냥 카탈로그의 곡에 연결할 뿐 … 흐름 보여줄 때는 MR을 고르지 말아
+    /// 줘」). By words, not a pattern: it is asked of every title read.
+    static func isBackingTrack(_ title: String) -> Bool {
+        let lower = title.lowercased()
+        if lower.contains("반주") || lower.contains("연주") || lower.contains("instrumental") || lower.contains("karaoke") {
+            return true
+        }
+        // 「MR」 and 「inst」 as words of their own: 「Mr」 in a longer
+        // word is somebody's name.
+        return lower.split(whereSeparator: { !($0.isLetter || $0.isNumber) }).contains { $0 == "mr" || $0 == "inst" }
+    }
+
+    /// The same videos, the sung ones first — each kind in the order it
+    /// came in. What picks one video of a song picks the first of these.
+    static func sungFirst<Video>(_ videos: [Video], title: (Video) -> String?) -> [Video] {
+        let backing = videos.map { title($0).map(isBackingTrack) ?? false }
+        guard backing.contains(true), backing.contains(false) else { return videos }
+        return videos.indices.filter { !backing[$0] }.map { videos[$0] } + videos.indices.filter { backing[$0] }.map { videos[$0] }
+    }
+
     static func isHashtagsOnly(_ title: String) -> Bool {
         let words = title.split(whereSeparator: \.isWhitespace)
         return !words.isEmpty && words.allSatisfy { $0.hasPrefix("#") }

@@ -317,10 +317,17 @@ final class SongIndexStore: ObservableObject {
                              durationSeconds: facts?.seconds, publishedAt: facts?.published)
     }
 
-    /// Each entry's newest video, in the entries' order; songs with none
-    /// are skipped.
+    /// Each entry's newest video — its newest sung one, where it has a
+    /// backing track too — in the entries' order; songs with none are
+    /// skipped.
     func queue(_ entries: [SongIndex.Entry]) -> [PlayableVideo] {
-        entries.compactMap { entry in entry.videos.first.map { playable($0, title: entry.title) } }
+        entries.compactMap { entry in sungFirst(entry.videos).first.map { playable($0, title: entry.title) } }
+    }
+
+    /// A song's videos, the sung ones before its MR and 연주
+    /// (FeedFilter.sungFirst), by the titles known here or in the catalog.
+    private func sungFirst(_ ids: [String]) -> [String] {
+        FeedFilter.sungFirst(ids) { id in videos[id]?.title ?? VideoIndex.bundled?.video(id)?.title }
     }
 
     /// Every video of the song there is: the feed's, then each worship
@@ -336,7 +343,8 @@ final class SongIndexStore: ObservableObject {
             let label = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             out.append(SongVersion(id: id, label: label.isEmpty ? "영상" : label))
         }
-        for id in entry.videos {
+        // The sung ones first: the first of these is the one a flow plays.
+        for id in sungFirst(entry.videos) {
             let facts = videos[id]
             add(id, [facts?.channel, year(facts?.published)])
         }

@@ -45,6 +45,10 @@ struct VideoIndex {
         /// Noon UTC of the day it was published: the index keeps the day.
         let published: Date?
         let seconds: Int
+        /// A backing track of its song — MR, 연주 (FeedFilter.isBackingTrack,
+        /// said where the videos were read). A song's sung videos come
+        /// before these in the catalog.
+        var backing = false
 
         var thumbnail: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg") }
     }
@@ -153,7 +157,8 @@ struct VideoIndex {
                   seen.insert(id).inserted else { place.append(nil); continue }
             place.append(read.count)
             read.append(Video(id: id, title: title, channelId: channel.id, channel: channel.title,
-                              published: Self.date(day), seconds: seconds))
+                              published: Self.date(day), seconds: seconds,
+                              backing: row.count > 5 && (row[5] as? Int) == 1))
         }
         videos = read
         byId = Dictionary(read.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
