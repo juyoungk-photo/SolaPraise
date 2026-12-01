@@ -585,6 +585,25 @@ enum SongIndex {
             guard usable(song) else { return nil }
             if let index = slot(for: song) {
                 if entries[index].hymn == nil { entries[index].hymn = split.hymn }
+                // Joined by how it begins to a title the catalog does not
+                // know, and itself the catalog's: the song is called by
+                // this one. The newest upload named the song, and one that
+                // wrote a church after it (「곡 어느교회」) gave a name the
+                // catalog has no song for — every team's videos of the
+                // song then stood apart from it (2026-12-01). Not a song
+                // the team sang or noted: theirs is the title they chose.
+                // The id stays the first one's; what the catalog is asked
+                // is the title.
+                // Only the shorter of the two: a title with more written
+                // after the song. The other way — 「Everyday」 called
+                // 「Everyday Christmas」 because the catalog has that one —
+                // gives a song the name of another (tried, 2026-12-01).
+                let id = identity(song)
+                if entries[index].id != id, entries[index].id.hasPrefix(id),
+                   !entries[index].isTeamSong, !entries[index].isNoted,
+                   SongSearchSuggestions.isKnown(song), !SongSearchSuggestions.isKnown(entries[index].title) {
+                    entries[index].title = song
+                }
                 return index
             }
             let id = identity(song)

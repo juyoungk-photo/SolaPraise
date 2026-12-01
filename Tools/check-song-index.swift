@@ -449,6 +449,38 @@ enum CheckSongIndex {
         let joined = SongIndex.build(services: [], videos: alike)
         expect(joined.entry(titled: "고요한 들판에서")?.videos.contains("long") == true,
                "a longer title the catalog does not know joins the song it begins with: \(joined.entries.map { ($0.title, $0.videos) })")
+        // The song is called by the title the catalog has, whichever
+        // upload is newest: one that writes a church after the song gave
+        // the song a name the catalog has none for.
+        SongSearchSuggestions.isKnownSong = { SongSearchSuggestions.normalised($0) == "고요한들판에서" }
+        for newestFirst in [true, false] {
+            let named = SongIndex.build(services: [], videos: [
+                .init(videoId: "church", title: "고요한 들판에서 새벽마을 | 넷째 팀", channel: "넷째 팀",
+                      published: day(newestFirst ? "2026-11-09" : "2026-10-01"), isSong: true),
+                .init(videoId: "plain", title: "고요한 들판에서 | 어느 팀", channel: "어느 팀", published: day("2026-11-03"), isSong: true),
+            ])
+            expect(named.entries.count == 1 && named.entries[0].title == "고요한 들판에서"
+                   && Set(named.entries[0].videos) == ["church", "plain"],
+                   "the catalog's title names the song, the longer one's video with it (longer one \(newestFirst ? "newer" : "older")): \(named.entries.map { ($0.title, $0.videos) })")
+        }
+        // Not the other way: a shorter title is not called by a longer
+        // one the catalog has — that is another song's name.
+        SongSearchSuggestions.isKnownSong = { SongSearchSuggestions.normalised($0) == "고요한들판에서부르는노래" }
+        let shorter = SongIndex.build(services: [], videos: [
+            .init(videoId: "short", title: "고요한 들판에서 | 어느 팀", channel: "어느 팀", published: day("2026-11-03"), isSong: true),
+            .init(videoId: "long", title: "고요한 들판에서 부르는 노래 | 다른 팀", channel: "다른 팀", published: day("2026-11-02"), isSong: true),
+        ])
+        expect(shorter.entries.first { $0.videos.contains("short") }?.title == "고요한 들판에서",
+               "a shorter title keeps its name beside a longer one the catalog has: \(shorter.entries.map { ($0.title, $0.videos) })")
+        SongSearchSuggestions.isKnownSong = { SongSearchSuggestions.normalised($0) == "고요한들판에서" }
+        // The team's own title stays theirs.
+        let teams = SongIndex.build(services: [
+            SongIndex.Service(date: day("2026-03-01"), songs: [.init(title: "고요한 들판에서 새벽마을")]),
+        ], videos: [
+            .init(videoId: "plain", title: "고요한 들판에서 | 어느 팀", channel: "어느 팀", published: day("2026-11-03"), isSong: true),
+        ])
+        expect(teams.entries.count == 1 && teams.entries[0].title == "고요한 들판에서 새벽마을",
+               "a title the team sang it under is kept: \(teams.entries.map(\.title))")
         // And knowing neither, as before too.
         SongSearchSuggestions.isKnownSong = nil
         let neither = SongIndex.build(services: [], videos: alike)
