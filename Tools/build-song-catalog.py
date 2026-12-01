@@ -1183,10 +1183,13 @@ def release_mentions(record, source_id, artist):
         # Dawn」): it makes no song of its own — it only joins a
         # song already known by that English title (`weak`).
         name = track.get("title", "")
-        weak = not hangul(name)
-        if weak and hangul(track.get("titleAlt") or ""):
-            name, weak = track["titleAlt"], False
+        # Korean in what is left of the title, not in 「(feat. 홍길동)」: a
+        # store's track named only by its singer (2026-12-01) is no title.
         parts = release_parts(name)
+        weak = not any(hangul(p) for p in parts)
+        if weak and any(hangul(p) for p in release_parts(track.get("titleAlt") or "")):
+            name, weak = track["titleAlt"], False
+            parts = release_parts(name)
         for part in parts:
             title, beside = split_scripts(part)
             m = re.match(r"^(.*?[가-힣].*?)\s*\(([A-Za-z][^)]*)\)$", title)
@@ -1228,11 +1231,25 @@ def load_releases(config, review, known_artists):
                 ministries[m["id"]] = m
         with open(at(config, spec["file"]), encoding="utf-8") as f:
             records = [json.loads(line) for line in f if line.strip()]
+        # A team's id is the one written beside it (ministries.json "src"):
+        # by position, a team taken out or added renumbered every team after
+        # it, and with them the keys their songs' ids rest on (2026-12-01).
+        # One without is given the next number no team has had.
+        prefix = spec.get("prefix", "d")
+        pinned = {k: m["src"] for k, m in ministries.items() if m.get("src")}
+        used = [int(v[len(prefix):]) for v in pinned.values() if v[len(prefix):].isdigit()]
+        next_no = max(used, default=0) + 1
         ids = {}
         for record in records:
             key = record.get("ministry") or record.get("artist")
+            if ministries.get(key, {}).get("dropped"):
+                continue
             if key not in ids:
-                ids[key] = f"{spec.get('prefix', 'd')}{len(ids) + 1}"
+                if key in pinned:
+                    ids[key] = pinned[key]
+                else:
+                    ids[key] = f"{prefix}{next_no}"
+                    next_no += 1
                 seed = ministries.get(key, {})
                 name = seed.get("name") or record.get("artist") or key
                 sources.append({"id": ids[key], "kind": "discography", "name": name, "short": name,
@@ -3634,6 +3651,8 @@ def cmd_check_releases():
     two = release_mentions({"album": "넷째", "collectionId": 9, "tracks": [{"no": 1, "title": "가나 + 다라"}, {"no": 2, "title": "마바 + 사아"}]},
                            "d1", "가나워십")
     expect(len({m["medley_key"] for m in two}) == 2, "two medley tracks of one album are two medleys, not one")
+    sung_by = release_mentions({"album": "다섯째", "tracks": [{"no": 2, "title": "Hong Gil Dong (feat. 홍길동)"}]}, "d1", "가나워십")
+    expect(all(m.get("weak") for m in sung_by), "a track named only by its singer, Korean only in 「(feat. …)」, makes no song")
     expect(release_parts("은혜의 강 (2015 Ver.)") == ["은혜의 강"], "a version is the same song")
     record = {"album": "첫 앨범", "released": "2012-03-01", "officialDate": "2004-05-01", "kind": "album",
               "tracks": [{"no": 1, "title": "새벽의 노래 (Morning Song)"}, {"no": 2, "title": "은혜의 강", "mr": True}]}
