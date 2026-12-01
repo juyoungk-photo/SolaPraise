@@ -388,6 +388,15 @@ enum CheckSongIndex {
         let jamo = "어느팀 9집 '새벽의 노래' (가사)".decomposedStringWithCanonicalMapping
         expect(SongIndex.songParts(jamo, channel: "어느팀 Official") == ["새벽의 노래"],
                "a decomposed title reads as its composed one: \(SongIndex.songParts(jamo, channel: "어느팀 Official"))")
+        // A title YouTube cut at a hundred letters, inside a bracket: the
+        // song before it is still the song.
+        let cut = "고요한 들판에서 부르는 노래 (Feat. 어느 가수, 다른 가수) A Song Sung In The Quiet Field, Again (Feat...."
+        expect(SongIndex.songParts(cut, channel: "어느 가수") == ["고요한 들판에서 부르는 노래"],
+               "a title cut inside its last bracket reads as its song: \(SongIndex.songParts(cut, channel: "어느 가수"))")
+        expect(SongIndex.withoutCutBracket("새벽의 노래 (Live) ...") == "새벽의 노래 (Live) ..."
+               && SongIndex.withoutCutBracket("새벽의 노래 (Feat. 누구…") == "새벽의 노래"
+               && SongIndex.withoutCutBracket("새벽의 노래 (Feat. 누구)") == "새벽의 노래 (Feat. 누구)",
+               "only a bracket left open before the dots is dropped")
         // A track of a numbered volume: 「9-2 곡」.
         expect(SongIndex.songParts("9-2 새벽의 노래ㅣSome Instrumental Series Vol.9", channel: "어느 팀") == ["새벽의 노래"],
                "a volume's track number is not the song: \(SongIndex.songParts("9-2 새벽의 노래ㅣSome Instrumental Series Vol.9", channel: "어느 팀"))")

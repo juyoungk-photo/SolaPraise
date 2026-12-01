@@ -358,12 +358,26 @@ enum SongIndex {
         autoreleasepool { readSongParts(raw, channel: channel, published: published) }
     }
 
+    /// A title YouTube cut at a hundred letters, without the bracket it
+    /// was cut inside: 「곡 (Feat. 누구) Song (Feat....」. What is left of
+    /// that bracket says nothing, and its dots read as a caption trailing
+    /// off — three of a singer's own album tracks were no song for it
+    /// (2026-12-01). A title that only ends in dots is left as it is.
+    static func withoutCutBracket(_ title: String) -> String {
+        guard title.hasSuffix("...") || title.hasSuffix("…") else { return title }
+        guard let open = title.lastIndex(where: { $0 == "(" || $0 == "[" }) else { return title }
+        guard !title[open...].contains(where: { $0 == ")" || $0 == "]" }) else { return title }
+        var kept = title[..<open]
+        while kept.last == " " { kept.removeLast() }
+        return String(kept)
+    }
+
     private static func readSongParts(_ raw: String, channel: String?, published: Date?) -> [String] {
         guard !isAboutTheMinistry(raw), !isAhead(raw, published: published) else { return [] }
         // Written whole: some uploads spell their Korean in separate jamo,
         // and nothing here took those for Korean — a whole album's lyric
         // videos went unread.
-        let whole = raw.precomposedStringWithCanonicalMapping
+        let whole = Self.withoutCutBracket(raw.precomposedStringWithCanonicalMapping)
         var line = String(String.UnicodeScalarView(whole.unicodeScalars.filter { !(0xFE00...0xFE0F).contains($0.value) }))
         // A place in the service before the song: 「결단찬양 : 곡」「Ending. 곡」
         // 「축복. 곡」「결단찬양 곡」.
