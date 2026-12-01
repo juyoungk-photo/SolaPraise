@@ -36,7 +36,16 @@ enum CheckWorshipChannels {
         expect(Set(read.map(\.title)).count == read.count, "and under a title of its own")
         for channel in read {
             expect(channel.id.hasPrefix("UC") && channel.id.count == 24, "「\(channel.title)」 has a channel's id: \(channel.id)")
+        }
+        // A handle is what a device shows when it offers the channel. One
+        // read for the catalog alone may have none: YouTube's own channel
+        // for an artist (「- Topic」) has no handle, no uploads list, no feed.
+        for channel in device {
             expect(channel.handle.hasPrefix("@") && channel.handle.count > 1, "「\(channel.title)」 has its handle")
+        }
+        for channel in WorshipChannelList.catalogOnly {
+            expect(channel.handle.isEmpty || (channel.handle.hasPrefix("@") && channel.handle.count > 1),
+                   "「\(channel.title)」 has its handle, or none at all")
         }
         let deviceIds = Set(device.map(\.id)), readIds = Set(read.map(\.id))
         expect(deviceIds.isSubset(of: readIds), "every channel a device starts with is read for the catalog")
@@ -61,7 +70,20 @@ enum CheckWorshipChannels {
                    && !WorshipChannelList.keeps(title: "", of: channel.id),
                    "「\(channel.title)」 gives up a video with none of its marks")
         }
-        if let whole = read.first(where: { $0.only.isEmpty }) {
+        // Among the videos its marks let in, the ones that are no song.
+        let excepting = read.filter { !$0.except.isEmpty }
+        expect(excepting.allSatisfy { $0.except.allSatisfy { $0.count >= 3 } }, "what is left out is said in three letters or more")
+        for channel in excepting {
+            let mark = channel.only.first ?? ""
+            for word in channel.except {
+                expect(!WorshipChannelList.keeps(title: "\(mark) \(word)", of: channel.id)
+                       && !WorshipChannelList.keeps(title: "\(mark) 새벽 별 노래 \(word.uppercased())", of: channel.id),
+                       "「\(channel.title)」 gives up a video that says 「\(word)」, marked or not, however it is cased")
+            }
+            expect(WorshipChannelList.keeps(title: "\(mark) 새벽 별 노래 | Morning Star Song", of: channel.id),
+                   "「\(channel.title)」 keeps a marked song that says none of them")
+        }
+        if let whole = read.first(where: { $0.only.isEmpty && $0.except.isEmpty }) {
             expect(WorshipChannelList.keeps(title: "무엇이든", of: whole.id) && WorshipChannelList.keeps(title: "", of: whole.id),
                    "a channel taken whole keeps every video")
         }

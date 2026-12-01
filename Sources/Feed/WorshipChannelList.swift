@@ -28,6 +28,11 @@ enum WorshipChannelList {
         /// of these is taken from it (`keeps`). Empty for a channel taken
         /// whole.
         var only: [String] = []
+        /// What the titles of its videos that are no song have, among the
+        /// ones `only` lets in: a teaser, a review, a talk under the same
+        /// heading as the songs. A video whose title has one of these is
+        /// not taken.
+        var except: [String] = []
     }
 
     /// The channel whose newest upload gets the big card on a new device.
@@ -94,6 +99,15 @@ enum WorshipChannelList {
              only: ["【쉐키나 주일찬양】", "【쉐키나 라이브】"]),
         // Hymns and songs sung, each signed so. Not the half-hours of piano.
         Item(id: "UCXrHUng3QOT9g0JnIYUT7AQ", title: "Gina", handle: "@ginaworship", only: ["by Gina"]),
+        // Worship leaders gathered in one city after another, a song or
+        // two a video (user, 2026-12-01: 「여기에 찬양 꽤 있어」) — some
+        // forty of its ninety-five. Not its lectures, interviews and
+        // notices, and not what stands under a city's name without being
+        // a song: the teaser, the review, a talk.
+        Item(id: "UCOUdyBF8YrG8HOyHyVQ0nmw", title: "워.리.커", handle: "@w.l.community",
+             only: ["in SEOUL |", "in GWANGJU |", "in DAEGU |", "in BUSAN |", "in JEJU |", "in JEJU Full",
+                    "Dear,Worship Leaders | #2"],
+             except: ["Teaser", "Review", "워십리더 커뮤니티 | Worship Leader Community", "Flip the table", "할까요"]),
     ]
 
     /// Referred to the same way, but read into the catalog only — their
@@ -107,6 +121,14 @@ enum WorshipChannelList {
         Item(id: "UCZb0kqrQd47-D6ZpEdNY1bw", title: "찬양의 빛", handle: "@찬양의빛"),
         Item(id: "UCaEvxatHSuWQ9YtlNUH95kw", title: "은혜로워십", handle: "@passage-grace"),
         Item(id: "UC56veFHRO58k6-FkBt8rc1Q", title: "Pneuma Worship", handle: "@pneumaworship"),
+        // A songwriter's three albums and a single (user, 2026-12-01: 「내가
+        // 예전에 많이 듣던 채널. 앨범 3개」). The channel is YouTube's own
+        // for the artist (「- Topic」): it has no uploads list and its feed
+        // is empty, so no device can follow it and the weekly reading
+        // finds nothing there — its tracks were put among the kept uploads
+        // by hand (37, 2026-12-01), and a new album is put there the same
+        // way.
+        Item(id: "UC7o-xjzclYRy3j2M5o5DSVA", title: "김민영 KIM MIN YOUNG", handle: ""),
     ]
 
     /// The channels a device starts with.
@@ -116,8 +138,9 @@ enum WorshipChannelList {
     /// the ones read for the catalog alone.
     static var read: [Item] { all + catalogOnly }
 
-    private static let marks: [String: [String]] = Dictionary(
-        read.filter { !$0.only.isEmpty }.map { ($0.id, $0.only) }, uniquingKeysWith: { a, _ in a })
+    private static let marks: [String: (only: [String], except: [String])] = Dictionary(
+        read.filter { !$0.only.isEmpty || !$0.except.isEmpty }.map { ($0.id, ($0.only, $0.except)) },
+        uniquingKeysWith: { a, _ in a })
 
     /// Whether a video of this channel is taken at all — by a device into
     /// its feed (FeedStore), and by the catalog into its videos
@@ -126,7 +149,8 @@ enum WorshipChannelList {
     /// with `only`, the videos whose titles are marked as its songs (user,
     /// 2026-11-27: 「찬양곡 영상들만」).
     static func keeps(title: String, of channelId: String?) -> Bool {
-        guard let channelId, let only = marks[channelId] else { return true }
-        return only.contains { title.range(of: $0, options: .caseInsensitive) != nil }
+        guard let channelId, let mark = marks[channelId] else { return true }
+        func has(_ words: [String]) -> Bool { words.contains { title.range(of: $0, options: .caseInsensitive) != nil } }
+        return (mark.only.isEmpty || has(mark.only)) && !has(mark.except)
     }
 }
